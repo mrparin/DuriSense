@@ -8,7 +8,7 @@
 
 ## สถานะปัจจุบัน
 
-วันที่ตรวจสถานะ: 23 สิงหาคม 2026
+วันที่ตรวจสถานะ: 5 ธันวาคม 2026
 
 | Phase / Milestone | สถานะ | ขอบเขต |
 | --- | --- | --- |
@@ -17,7 +17,7 @@
 | Phase 1B: Identity and Isolation | เสร็จ | Identity, Admin approval UI, SMTP outbox, MFA lifecycle, RBAC และ tenant isolation ใช้งานและทดสอบแล้ว |
 | Phase 1C: Farm and Device Registry | เสร็จ | Registry, Farm membership, Calibration metadata, Edit/Archive UI ครบทุก flow |
 | Phase 1D: Telemetry Vertical Slice | เสร็จ | Mosquitto, MQTT ingestion, validation, TimescaleDB, simulator, Farmer dashboard และ Admin monitor |
-| Phase 1E: Relay Control and Activity Tracking | เสร็จ | Relay command/ACK, pulse timers, 4-channel control, audit trail และ farm activity logs |
+| Phase 1E: Relay Control and Activity Tracking | เสร็จ | Relay command/ACK, pulse timers พร้อม live countdown, 4-channel control รายแปลง, audit trail และ farm activity logs |
 | Phase 2A: Alert Rules & Notifications | เสร็จ | กฎเตือนภัย, hysteresis/debounce, วงจรชีวิตเหตุการณ์ (Open/Ack/Resolve), In-app bell, quiet hours และ preferences |
 | Phase 2B: Device Health & Data Gap | เสร็จ | ตรวจจับสถานีออฟไลน์, รายงานข้อมูลขาดช่วง (Data gap report), data quality, battery/RSSI health |
 | Phase 2C: Export & Summary Reports | เสร็จ | ส่งออกข้อมูล CSV/XLSX แบบหลายชีต, รายงานสรุปภาพรวมรายวัน/สัปดาห์/เดือน, ค่า VPD และประวัติการส่งออก |
@@ -93,7 +93,7 @@ Phase 1 จะถือว่าเสร็จเมื่อ vertical slice �
 - ตารางฐานข้อมูล `relay_channels`, `relay_commands`, `relay_command_events`, และ `farm_activities` พร้อม Alembic migration `20260823_10`
 - REST APIs สำหรับ Relay Control (`/relays`, `/relays/{id}/command`) และ Farm Activity Logs (`/activities`)
 - MQTT Relay Command Dispatcher: ส่งสัญญาณคำสั่งเปิด/ปิดไปยัง MQTT Broker และรองรับ Pulse Duration Timers (5m, 15m, 30m, 1h)
-- Relay Control Center UI (`/relays`): ปุ่มควบคุมสวิตช์กำลังขนาดใหญ่ (Power Switch) พร้อมไฟ LED สัญลักษณ์ Real-Time 🟢 ON / ⚪ OFF / 🟡 PENDING, Floating Toast Notifications แบบมุมขวาล่าง, และประวัติสั่งการ
+- Relay Control Center UI (`/relays`): จัดกลุ่ม 4 ช่องแยกตามแปลง/สถานี, ปุ่มควบคุมสวิตช์กำลังขนาดใหญ่ (Power Switch) พร้อมไฟ LED สัญลักษณ์ Real-Time 🟢 ON / ⚪ OFF / 🟡 PENDING, ตัวนับถอยหลังเวลาปิดอัตโนมัติแบบเรียลไทม์รายวินาทีพร้อมแถบ Progress Bar, Floating Toast Notifications และประวัติสั่งการ
 - Farm Activity Journal UI (`/activities`): บันทึกและติดตามประวัติการให้น้ำ ใส่ปุ๋ย ฉีดพ่นสารเคมี ตัดแต่งกิ่ง และผลผลิตเก็บเกี่ยวแบบ Timeline
 - Pytest Unit Tests (`test_operations.py`) และ Frontend Lint/Typecheck ผ่าน 0 errors
 
@@ -133,7 +133,7 @@ Phase 1 จะถือว่าเสร็จเมื่อ vertical slice �
 - ระบบคำนวณรายงานสรุปภาพรวมสวน (`daily`, `weekly`, `monthly`, `custom`): สรุป KPI คุณภาพและความสมบูรณ์ข้อมูล, ค่าต่ำสุด/เฉลี่ย/สูงสุด/ล่าสุดรายตัวแปร, ค่าคำนวณ **VPD (kPa)**, การเปรียบเทียบรายแปลง และสรุปกิจกรรมให้น้ำ/ใส่ปุ๋ย/เก็บเกี่ยว/การแจ้งเตือน
 - REST APIs (`/farms/{id}/reports/summary`, `/farms/{id}/exports`, `/exports/{id}/download`, `/farms/{id}/telemetry/export`, `/telemetry/export`) พร้อมบังคับตรวจสิทธิ์รายสวนและบันทึก `AuditLog`
 - หน้าจอ Frontend `/reports` (`ReportsCenter`) และเมนูนำทางใน `FarmerShell` รองรับทั้งการดูรายงานสรุปพร้อมกราฟแนวโน้มและการส่งออกชุดข้อมูลแบบกำหนดเงื่อนไขละเอียด
-- Automated Tests (`test_reports.py`, รวมทั้งระบบ 25/25 passed) และ Frontend Lint/Typecheck ผ่าน 0 errors
+- Automated Tests (`test_reports.py` และ `test_operations.py`, รวมทั้งระบบ 26/26 passed, 0 warnings) และ Frontend Lint/Typecheck ผ่าน 0 errors
 
 ## Phase 3: Research and Automation
 

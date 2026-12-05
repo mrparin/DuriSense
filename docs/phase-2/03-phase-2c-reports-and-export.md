@@ -2,7 +2,7 @@
 
 **วันที่ส่งมอบ**: 5 ธันวาคม 2026  
 **โครงการ**: DuriSense Portal  
-**สถานะ**: ส่งมอบเสร็จสมบูรณ์ 100% (Passed Pytest 25/25 & Frontend Lint/Typecheck 0 Errors)
+**สถานะ**: ส่งมอบเสร็จสมบูรณ์ 100% (Passed Pytest 26/26, 0 Warnings & Frontend Lint/Typecheck 0 Errors)
 
 ---
 
@@ -55,9 +55,17 @@ Phase 2C ปิดงานหมวด **Phase 2: Field Operations** โดย�
    - ทดสอบโครงสร้างไฟล์ `.xlsx` (ZIP / Workbook / Multi-sheet XML) และ `.csv` (UTF-8 BOM + Formula Injection Protection)
    - ทดสอบสูตรคำนวณ `calculate_vpd_kpa`
    - ทดสอบ Integration ครบวงจรสำหรับ Summary Reports (`daily`, `weekly`, `monthly`, `plot_id`), การสร้างและดาวน์โหลด Export Jobs, การบันทึก `AuditLog` และการป้องกันเข้าถึงข้อมูลข้ามสวน (`404` Cross-Tenant Isolation)
-   - ผลลัพธ์รวมทั้งโปรเจกต์: **25 passed, 0 failed**
+   - ผลลัพธ์รวมทั้งโปรเจกต์: **26 passed, 0 failed, 0 warnings**
 2. **Database Migration**:
    - `alembic upgrade head` อัปเกรดถึง `20260825_12` สำเร็จบน PostgreSQL 17
 3. **Frontend Typecheck & Linting**:
    - `npm run typecheck`: **0 errors**
    - `npm run lint`: **0 errors, 0 warnings**
+
+---
+
+## 3. การปรับปรุงเพิ่มเติมในรอบส่งมอบเดียวกัน (5 ธันวาคม 2026)
+
+- **Relay Pulse Timer Live Countdown (`/relays`)**:
+  - ขยาย API `GET /api/v1/farms/{farm_id}/relays` และ `POST /api/v1/farms/{farm_id}/relays/{channel_id}/command` ให้ส่งคืน `active_duration_seconds`, `auto_off_at` และ `remaining_seconds` พร้อมอัปเกรด Pydantic Schemas เป็น `ConfigDict(from_attributes=True)` (ลด Deprecation Warnings เหลือ 0)
+  - เพิ่มกล่องแสดงเวลานับถอยหลังรายวินาที (`MM:SS` / `HH:MM:SS`), แถบความคืบหน้า (Progress Bar), การเปลี่ยนสีแจ้งเตือนเมื่อเหลือเวลา $\le 60$ วินาที, ป้ายสถานะโหมดเปิดค้างไว้ และการซิงก์ปิดสถานะอัตโนมัติทันทีที่ครบกำหนดเวลา พร้อมชุดทดสอบ `test_relay_pulse_timer_countdown_metadata` ใน `backend/tests/test_operations.py`
