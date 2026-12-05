@@ -272,7 +272,7 @@ export function DeviceHealthCenter({
       setNotice(
         `ตรวจสอบสถานะอุปกรณ์ ${res.total_devices_checked} ตัวเรียบร้อย: พบออฟไลน์ ${res.offline_devices_count} ตัว, สร้างแจ้งเตือนใหม่ ${res.alerts_triggered} รายการ`
       );
-      await loadHealthSummary();
+      refreshAll();
     } catch {
       setError("เกิดข้อผิดพลาดในการตรวจสอบสถานะออฟไลน์");
     } finally {

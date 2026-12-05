@@ -46,3 +46,33 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   if (!response.ok) throw new ApiError(response.status, body as ApiErrorBody);
   return body as T;
 }
+
+export async function apiDownload(path: string, fallbackFilename: string): Promise<string> {
+  const response = await fetch(`/api/v1${path}`, {
+    method: "GET",
+    credentials: "same-origin",
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    let errBody: ApiErrorBody = { code: "EXPORT_FAILED", message: "ไม่สามารถดาวน์โหลดไฟล์ได้" };
+    try {
+      errBody = (await response.json()) as ApiErrorBody;
+    } catch {
+      // keep fallback error body
+    }
+    throw new ApiError(response.status, errBody);
+  }
+  const disposition = response.headers.get("Content-Disposition") ?? "";
+  const match = disposition.match(/filename="([^"]+)"/i);
+  const filename = match?.[1] || fallbackFilename;
+  const blob = await response.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = objectUrl;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  URL.revokeObjectURL(objectUrl);
+  return filename;
+}
