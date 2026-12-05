@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import logging
 from uuid import UUID
@@ -26,6 +26,10 @@ logger = logging.getLogger("durisense-operations")
 
 def now_utc() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def ensure_utc(dt: datetime) -> datetime:
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
 
 
 async def check_farm_access(db: AsyncSession, farm_id: UUID, user: User) -> Farm | None:
@@ -107,8 +111,11 @@ async def get_farm_relay_channels(db: AsyncSession, farm_id: UUID, user: User) -
     channels = await ensure_default_relay_channels(db, farm_id)
     now = now_utc()
     updated = False
+    active_timer_info: dict[UUID, tuple[int, datetime, int]] = {}
+
     for ch in channels:
         if ch.reported_state == "ON" and ch.last_command_at:
+            cmd_at = ensure_utc(ch.last_command_at)
             last_cmd = await db.scalar(
                 select(RelayCommand)
                 .where(RelayCommand.channel_id == ch.id)
@@ -116,7 +123,7 @@ async def get_farm_relay_channels(db: AsyncSession, farm_id: UUID, user: User) -
                 .limit(1)
             )
             if last_cmd and last_cmd.duration_seconds and last_cmd.target_state == "ON":
-                elapsed = (now - ch.last_command_at).total_seconds()
+                elapsed = (now - cmd_at).total_seconds()
                 if elapsed >= last_cmd.duration_seconds:
                     ch.reported_state = "OFF"
                     ch.desired_state = "OFF"
@@ -127,6 +134,10 @@ async def get_farm_relay_channels(db: AsyncSession, farm_id: UUID, user: User) -
                         created_at=now,
                     ))
                     updated = True
+                else:
+                    auto_off = cmd_at + timedelta(seconds=last_cmd.duration_seconds)
+                    rem_sec = max(1, int(round(last_cmd.duration_seconds - elapsed)))
+                    active_timer_info[ch.id] = (last_cmd.duration_seconds, auto_off, rem_sec)
 
     if updated:
         await db.commit()
@@ -137,6 +148,7 @@ async def get_farm_relay_channels(db: AsyncSession, farm_id: UUID, user: User) -
     res: list[RelayChannelResponse] = []
     for ch in channels:
         st = stations.get(ch.station_id)
+        timer_tuple = active_timer_info.get(ch.id)
         res.append(RelayChannelResponse(
             id=ch.id,
             farm_id=ch.farm_id,
@@ -150,8 +162,11 @@ async def get_farm_relay_channels(db: AsyncSession, farm_id: UUID, user: User) -
             description=ch.description,
             desired_state=ch.desired_state,
             reported_state=ch.reported_state,
-            last_command_at=ch.last_command_at,
-            last_ack_at=ch.last_ack_at,
+            last_command_at=ensure_utc(ch.last_command_at) if ch.last_command_at else None,
+            last_ack_at=ensure_utc(ch.last_ack_at) if ch.last_ack_at else None,
+            active_duration_seconds=timer_tuple[0] if timer_tuple else None,
+            auto_off_at=timer_tuple[1] if timer_tuple else None,
+            remaining_seconds=timer_tuple[2] if timer_tuple else None,
         ))
 
     return res
@@ -255,7 +270,16 @@ async def dispatch_relay_command(
         await db.commit()
         await db.refresh(command)
 
-    return RelayCommandResponse.model_validate(command)
+    auto_off_at = None
+    remaining_seconds = None
+    if req.target_state == "ON" and req.duration_seconds:
+        auto_off_at = ensure_utc(command.created_at) + timedelta(seconds=req.duration_seconds)
+        remaining_seconds = max(0, int(round((auto_off_at - now_utc()).total_seconds())))
+
+    resp = RelayCommandResponse.model_validate(command)
+    resp.auto_off_at = auto_off_at
+    resp.remaining_seconds = remaining_seconds
+    return resp
 
 
 async def get_farm_activities(db: AsyncSession, farm_id: UUID, user: User) -> list[FarmActivityResponse] | None:

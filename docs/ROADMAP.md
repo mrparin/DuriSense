@@ -20,8 +20,8 @@
 | Phase 1E: Relay Control and Activity Tracking | เสร็จ | Relay command/ACK, pulse timers, 4-channel control, audit trail และ farm activity logs |
 | Phase 2A: Alert Rules & Notifications | เสร็จ | กฎเตือนภัย, hysteresis/debounce, วงจรชีวิตเหตุการณ์ (Open/Ack/Resolve), In-app bell, quiet hours และ preferences |
 | Phase 2B: Device Health & Data Gap | เสร็จ | ตรวจจับสถานีออฟไลน์, รายงานข้อมูลขาดช่วง (Data gap report), data quality, battery/RSSI health |
-| Phase 2C: Export & Summary Reports | ถัดไป | ส่งออกข้อมูล CSV/XLSX, รายงานสรุปภาพรวมรายวัน/สัปดาห์/เดือน |
-| Phase 3: Research and Automation | ยังไม่เริ่ม | Dataset governance, analytics, forecast/recommendation และ automation ที่ผ่าน risk assessment |
+| Phase 2C: Export & Summary Reports | เสร็จ | ส่งออกข้อมูล CSV/XLSX แบบหลายชีต, รายงานสรุปภาพรวมรายวัน/สัปดาห์/เดือน, ค่า VPD และประวัติการส่งออก |
+| Phase 3: Research and Automation | ถัดไป | Dataset governance, analytics, forecast/recommendation และ automation ที่ผ่าน risk assessment |
 
 ## Phase 1: Foundation and Vertical Slice
 
@@ -125,9 +125,15 @@ Phase 1 จะถือว่าเสร็จเมื่อ vertical slice �
   - เชื่อมโยงเข้ากับ `/devices` ผ่าน `DevicesWorkspace`
 - Automated Tests (`test_telemetry.py`) ครอบคลุม 7 รายการ และ Frontend Lint/Typecheck ผ่าน 0 errors
 
-### Phase 2C: Export & Summary Reports — ถัดไป
-- CSV / XLSX export ตามช่วงเวลาและแปลง
-- รายงานสรุปภาพรวมรายวัน/สัปดาห์/เดือนของแต่ละสวน
+### Phase 2C: Export & Summary Reports — Complete
+
+ส่งมอบแล้ว (5 ธันวาคม 2026):
+- ตารางฐานข้อมูล `export_jobs` พร้อม Alembic migration `20260825_12` เก็บประวัติและสถานะรายการส่งออก (`QUEUED`, `READY`, `FAILED`)
+- เอนจินส่งออกไฟล์ **Excel (`.xlsx` OpenXML หลายชีต)** และ **CSV (`UTF-8 BOM`)** พร้อมระบบป้องกัน Formula Injection และการแนบข้อมูลอ้างอิงโซนเวลาสวน/UTC/หน่วยวัด
+- ระบบคำนวณรายงานสรุปภาพรวมสวน (`daily`, `weekly`, `monthly`, `custom`): สรุป KPI คุณภาพและความสมบูรณ์ข้อมูล, ค่าต่ำสุด/เฉลี่ย/สูงสุด/ล่าสุดรายตัวแปร, ค่าคำนวณ **VPD (kPa)**, การเปรียบเทียบรายแปลง และสรุปกิจกรรมให้น้ำ/ใส่ปุ๋ย/เก็บเกี่ยว/การแจ้งเตือน
+- REST APIs (`/farms/{id}/reports/summary`, `/farms/{id}/exports`, `/exports/{id}/download`, `/farms/{id}/telemetry/export`, `/telemetry/export`) พร้อมบังคับตรวจสิทธิ์รายสวนและบันทึก `AuditLog`
+- หน้าจอ Frontend `/reports` (`ReportsCenter`) และเมนูนำทางใน `FarmerShell` รองรับทั้งการดูรายงานสรุปพร้อมกราฟแนวโน้มและการส่งออกชุดข้อมูลแบบกำหนดเงื่อนไขละเอียด
+- Automated Tests (`test_reports.py`, รวมทั้งระบบ 25/25 passed) และ Frontend Lint/Typecheck ผ่าน 0 errors
 
 ## Phase 3: Research and Automation
 

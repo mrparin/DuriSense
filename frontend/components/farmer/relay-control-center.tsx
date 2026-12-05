@@ -7,10 +7,11 @@ import {
   LoaderCircle,
   Power,
   RefreshCw,
+  Timer,
   X,
   Zap,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
 
 type Farm = { id: string; name: string };
@@ -30,6 +31,10 @@ type RelayChannel = {
   reported_state: "ON" | "OFF";
   last_command_at: string | null;
   last_ack_at: string | null;
+  active_duration_seconds: number | null;
+  auto_off_at: string | null;
+  remaining_seconds: number | null;
+  client_deadline_ms?: number | null;
 };
 
 type RelayCommandResponse = {
@@ -40,6 +45,8 @@ type RelayCommandResponse = {
   state: string;
   created_at: string;
   acknowledged_at: string | null;
+  auto_off_at: string | null;
+  remaining_seconds: number | null;
 };
 
 type ToastNotification = {
@@ -49,6 +56,47 @@ type ToastNotification = {
   detail: string;
 };
 
+function getNowMs(): number {
+  return Date.now();
+}
+
+function attachClientDeadlines(items: RelayChannel[]): RelayChannel[] {
+  const fetchedAt = getNowMs();
+  return items.map((ch) => {
+    if (ch.reported_state === "ON" && ch.active_duration_seconds != null) {
+      if (ch.remaining_seconds != null) {
+        return { ...ch, client_deadline_ms: fetchedAt + ch.remaining_seconds * 1000 };
+      }
+      if (ch.auto_off_at) {
+        return { ...ch, client_deadline_ms: new Date(ch.auto_off_at).getTime() };
+      }
+    }
+    return { ...ch, client_deadline_ms: null };
+  });
+}
+
+function formatCountdown(totalSeconds: number): string {
+  const secs = Math.max(0, Math.floor(totalSeconds));
+  const hrs = Math.floor(secs / 3600);
+  const mins = Math.floor((secs % 3600) / 60);
+  const remSecs = secs % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  if (hrs > 0) {
+    return `${pad(hrs)}:${pad(mins)}:${pad(remSecs)}`;
+  }
+  return `${pad(mins)}:${pad(remSecs)}`;
+}
+
+function formatDurationLabel(durationSeconds: number): string {
+  if (durationSeconds >= 3600 && durationSeconds % 3600 === 0) {
+    return `${durationSeconds / 3600} ชม.`;
+  }
+  if (durationSeconds >= 60) {
+    return `${Math.round(durationSeconds / 60)} นาที`;
+  }
+  return `${durationSeconds} วินาที`;
+}
+
 export function RelayControlCenter() {
   const [farms, setFarms] = useState<Farm[]>([]);
   const [farmId, setFarmId] = useState("");
@@ -57,15 +105,17 @@ export function RelayControlCenter() {
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
   const [selectedDuration, setSelectedDuration] = useState<number | null>(900); // Default 15 mins (900s)
   const [toasts, setToasts] = useState<ToastNotification[]>([]);
+  const [nowMs, setNowMs] = useState<number>(getNowMs);
+  const expirySyncGuardRef = useRef<number>(0);
 
   // Toast Helper
-  const addToast = (type: "success" | "error", title: string, detail: string) => {
+  const addToast = useCallback((type: "success" | "error", title: string, detail: string) => {
     const id = Math.random().toString(36).substring(2, 9);
     setToasts((prev) => [...prev, { id, type, title, detail }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 4000); // Auto dismiss 4s
-  };
+    }, 4000);
+  }, []);
 
   const removeToast = (id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -93,20 +143,21 @@ export function RelayControlCenter() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [addToast]);
 
-  // Load relay channels callback for manual refresh
+  // Load relay channels callback for manual refresh & auto-expiry sync
   const loadRelayChannels = useCallback(async () => {
     if (!farmId) return;
     try {
       const items = await apiFetch<RelayChannel[]>(`/farms/${farmId}/relays`);
-      setChannels(items);
+      setChannels(attachClientDeadlines(items));
+      setNowMs(getNowMs());
     } catch {
       addToast("error", "เกิดข้อผิดพลาด", "ไม่สามารถดึงข้อมูลแชนเนลรีเลย์ของสวนนี้ได้");
     } finally {
       setLoading(false);
     }
-  }, [farmId]);
+  }, [farmId, addToast]);
 
   useEffect(() => {
     let cancelled = false;
@@ -114,7 +165,10 @@ export function RelayControlCenter() {
 
     apiFetch<RelayChannel[]>(`/farms/${farmId}/relays`)
       .then((items) => {
-        if (!cancelled) setChannels(items);
+        if (!cancelled) {
+          setChannels(attachClientDeadlines(items));
+          setNowMs(getNowMs());
+        }
       })
       .catch(() => {
         if (!cancelled) addToast("error", "เกิดข้อผิดพลาด", "ไม่สามารถดึงข้อมูลแชนเนลรีเลย์ของสวนนี้ได้");
@@ -126,7 +180,10 @@ export function RelayControlCenter() {
     const interval = setInterval(() => {
       apiFetch<RelayChannel[]>(`/farms/${farmId}/relays`)
         .then((items) => {
-          if (!cancelled) setChannels(items);
+          if (!cancelled) {
+            setChannels(attachClientDeadlines(items));
+            setNowMs(getNowMs());
+          }
         })
         .catch(() => {});
     }, 8000);
@@ -135,7 +192,34 @@ export function RelayControlCenter() {
       cancelled = true;
       clearInterval(interval);
     };
-  }, [farmId]);
+  }, [farmId, addToast]);
+
+  // Live 1-second ticker when at least one channel has an active countdown timer
+  const hasActiveCountdown = useMemo(
+    () => channels.some((ch) => ch.reported_state === "ON" && ch.client_deadline_ms != null),
+    [channels]
+  );
+
+  useEffect(() => {
+    if (!hasActiveCountdown) return;
+    const ticker = setInterval(() => {
+      const current = getNowMs();
+      setNowMs(current);
+
+      const anyJustExpired = channels.some(
+        (ch) =>
+          ch.reported_state === "ON" &&
+          ch.client_deadline_ms != null &&
+          current >= ch.client_deadline_ms
+      );
+      if (anyJustExpired && current - expirySyncGuardRef.current > 2500) {
+        expirySyncGuardRef.current = current;
+        loadRelayChannels();
+      }
+    }, 1000);
+
+    return () => clearInterval(ticker);
+  }, [hasActiveCountdown, channels, loadRelayChannels]);
 
   // Group channels by Plot / Zone / Station
   const groupedChannels = useMemo(() => {
@@ -168,7 +252,6 @@ export function RelayControlCenter() {
     for (const g of groups) {
       g.channels.sort((a, b) => a.channel_number - b.channel_number);
     }
-    // Sort groups alphabetically by plotName
     groups.sort((a, b) => a.plotName.localeCompare(b.plotName));
     return groups;
   }, [channels]);
@@ -204,6 +287,13 @@ export function RelayControlCenter() {
         }
       );
 
+      const now = getNowMs();
+      setNowMs(now);
+      const effectiveRemaining =
+        targetState === "ON" && durationSeconds != null
+          ? res.remaining_seconds ?? durationSeconds
+          : null;
+
       // Successfully dispatched and confirmed
       setChannels((prev) =>
         prev.map((c) =>
@@ -214,6 +304,11 @@ export function RelayControlCenter() {
                 reported_state: targetState,
                 last_command_at: res.created_at,
                 last_ack_at: res.acknowledged_at,
+                active_duration_seconds: targetState === "ON" ? durationSeconds : null,
+                auto_off_at: targetState === "ON" ? res.auto_off_at : null,
+                remaining_seconds: effectiveRemaining,
+                client_deadline_ms:
+                  effectiveRemaining != null ? now + effectiveRemaining * 1000 : null,
               }
             : c
         )
@@ -222,8 +317,8 @@ export function RelayControlCenter() {
       const durationText =
         targetState === "ON"
           ? durationSeconds
-            ? ` (ตั้งเวลาปิดอัตโนมัติ ${Math.round(durationSeconds / 60)} นาที)`
-            : " (เปิดต่อเนื่อง)"
+            ? ` (ตั้งเวลาปิดอัตโนมัติ ${formatDurationLabel(durationSeconds)})`
+            : " (เปิดค้างไว้ต่อเนื่อง)"
           : "";
 
       addToast(
@@ -243,7 +338,7 @@ export function RelayControlCenter() {
             : c
         )
       );
-      addToast("error", "สั่งงานไม่สำเร็จ", `ไม่สามารถส่งคำสั่งไปยังกล่องควบคุมได้ กรุณาลองใหม่อีกครั้ง`);
+      addToast("error", "สั่งงานไม่สำเร็จ", "ไม่สามารถส่งคำสั่งไปยังกล่องควบคุมได้ กรุณาลองใหม่อีกครั้ง");
     } finally {
       setActionLoadingId(null);
     }
@@ -506,6 +601,20 @@ export function RelayControlCenter() {
                     const isPending = ch.desired_state !== ch.reported_state;
                     const isLoadingThis = actionLoadingId === ch.id;
 
+                    const hasPulseTimer =
+                      isOn && ch.active_duration_seconds != null && ch.client_deadline_ms != null;
+                    const liveRemainingSec = hasPulseTimer
+                      ? Math.max(0, Math.ceil((ch.client_deadline_ms! - nowMs) / 1000))
+                      : null;
+                    const isClosingSoon = liveRemainingSec != null && liveRemainingSec <= 60;
+                    const progressPct =
+                      hasPulseTimer && ch.active_duration_seconds
+                        ? Math.max(
+                            0,
+                            Math.min(100, (liveRemainingSec! / ch.active_duration_seconds) * 100)
+                          )
+                        : 0;
+
                     return (
                       <div
                         key={ch.id}
@@ -561,9 +670,120 @@ export function RelayControlCenter() {
                           <h3 style={{ fontSize: "1.05rem", fontWeight: 700, margin: "0 0 4px", color: "var(--ink-950)" }}>
                             {ch.display_name}
                           </h3>
-                          <p style={{ fontSize: "0.85rem", color: "var(--ink-600)", margin: "0 0 1rem", minHeight: 36 }}>
+                          <p style={{ fontSize: "0.85rem", color: "var(--ink-600)", margin: "0 0 0.85rem", minHeight: 36 }}>
                             {ch.description || `ควบคุมระบบสำหรับแปลง ${ch.plot_name || "ส่วนกลาง"}`}
                           </p>
+
+                          {/* Live Auto-Off Countdown Banner when ON */}
+                          {isOn && hasPulseTimer && liveRemainingSec != null && (
+                            <div
+                              role="timer"
+                              aria-live="off"
+                              style={{
+                                marginBottom: "0.85rem",
+                                padding: "0.6rem 0.75rem",
+                                borderRadius: "8px",
+                                background: isClosingSoon ? "#fffbeb" : "#ecfdf5",
+                                border: `1px solid ${isClosingSoon ? "#fde68a" : "#a7f3d0"}`,
+                              }}
+                            >
+                              <div
+                                style={{
+                                  display: "flex",
+                                  justifyContent: "space-between",
+                                  alignItems: "center",
+                                  gap: "0.5rem",
+                                }}
+                              >
+                                <span
+                                  style={{
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    gap: "5px",
+                                    fontSize: "0.8rem",
+                                    fontWeight: 700,
+                                    color: isClosingSoon ? "#b45309" : "#065f46",
+                                  }}
+                                >
+                                  <Timer size={15} />
+                                  <span>{isClosingSoon ? "ใกล้ครบเวลาปิด:" : "ปิดอัตโนมัติใน:"}</span>
+                                </span>
+                                <span
+                                  style={{
+                                    fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+                                    fontVariantNumeric: "tabular-nums",
+                                    fontSize: "1.05rem",
+                                    fontWeight: 800,
+                                    color: isClosingSoon ? "#b45309" : "#047857",
+                                    letterSpacing: "0.5px",
+                                  }}
+                                >
+                                  {formatCountdown(liveRemainingSec)}
+                                </span>
+                              </div>
+
+                              {/* Countdown Progress Bar */}
+                              <div
+                                style={{
+                                  marginTop: "0.45rem",
+                                  height: "6px",
+                                  borderRadius: "999px",
+                                  background: isClosingSoon ? "#fef3c7" : "#d1fae5",
+                                  overflow: "hidden",
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    width: `${progressPct}%`,
+                                    height: "100%",
+                                    borderRadius: "999px",
+                                    background: isClosingSoon ? "#f59e0b" : "#10b981",
+                                    transition: "width 0.9s linear",
+                                  }}
+                                />
+                              </div>
+
+                              <div
+                                style={{
+                                  marginTop: "0.35rem",
+                                  display: "flex",
+                                  justifyContent: "space-between",
+                                  fontSize: "0.73rem",
+                                  color: isClosingSoon ? "#92400e" : "#065f46",
+                                  opacity: 0.9,
+                                }}
+                              >
+                                <span>ตั้งไว้ {formatDurationLabel(ch.active_duration_seconds!)}</span>
+                                {ch.auto_off_at && (
+                                  <span>
+                                    ปิดเวลา {new Date(ch.auto_off_at).toLocaleTimeString("th-TH")}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Continuous ON indicator when turned ON without Pulse Timer */}
+                          {isOn && !hasPulseTimer && (
+                            <div
+                              style={{
+                                marginBottom: "0.85rem",
+                                padding: "0.5rem 0.75rem",
+                                borderRadius: "8px",
+                                background: "#f0fdf4",
+                                border: "1px dashed #86efac",
+                                fontSize: "0.78rem",
+                                fontWeight: 600,
+                                color: "#166534",
+                                display: "flex",
+                                alignItems: "center",
+                                gap: "6px",
+                              }}
+                            >
+                              <Clock size={14} />
+                              <span>เปิดค้างไว้ต่อเนื่อง (ไม่มีเวลาปิดอัตโนมัติ)</span>
+                            </div>
+                          )}
                         </div>
 
                         {/* Power Button & Timestamp */}

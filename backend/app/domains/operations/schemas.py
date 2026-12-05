@@ -1,12 +1,14 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.domains.operations.models import ActivityType, RelayCommandState
 
 
 class RelayChannelResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: UUID
     farm_id: UUID
     plot_id: UUID | None
@@ -21,9 +23,9 @@ class RelayChannelResponse(BaseModel):
     reported_state: str
     last_command_at: datetime | None
     last_ack_at: datetime | None
-
-    class Config:
-        from_attributes = True
+    active_duration_seconds: int | None = None
+    auto_off_at: datetime | None = None
+    remaining_seconds: int | None = None
 
 
 class DispatchRelayCommandRequest(BaseModel):
@@ -32,6 +34,8 @@ class DispatchRelayCommandRequest(BaseModel):
 
 
 class RelayCommandResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: UUID
     channel_id: UUID
     issued_by_id: UUID
@@ -41,9 +45,8 @@ class RelayCommandResponse(BaseModel):
     failure_reason: str | None
     created_at: datetime
     acknowledged_at: datetime | None
-
-    class Config:
-        from_attributes = True
+    auto_off_at: datetime | None = None
+    remaining_seconds: int | None = None
 
 
 class FarmActivityCreate(BaseModel):
@@ -59,6 +62,8 @@ class FarmActivityCreate(BaseModel):
 
 
 class FarmActivityResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: UUID
     farm_id: UUID
     plot_id: UUID | None
@@ -74,6 +79,3 @@ class FarmActivityResponse(BaseModel):
     amount_kg: float | None
     harvest_weight_kg: float | None
     created_at: datetime
-
-    class Config:
-        from_attributes = True
