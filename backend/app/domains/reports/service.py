@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.errors import APIError
 from app.core.timezones import resolve_tz
 from app.domains.alerts.models import AlertEvent, AlertSeverity, AlertState
+from app.domains.alerts.service import UNTRUSTED_QUALITIES
 from app.domains.identity.models import User
 from app.domains.identity.service import audit
 from app.domains.operations.models import ActivityType, FarmActivity, RelayCommand, RelayCommandState
@@ -56,6 +57,18 @@ METRIC_METADATA: dict[str, tuple[str, str, str]] = {
     "soil_k": ("โพแทสเซียมในดิน (K)", "SOIL", "mg/kg"),
     "vpd_kpa": ("แรงดึงระเหยน้ำของอากาศ (VPD)", "DERIVED", "kPa"),
 }
+
+# The ingestor marks readings of a calibrated sensor "calculated". They are as good as "valid" ones.
+NORMAL_QUALITIES = ("valid", "calculated")
+
+
+def usable_value(reading: SensorReading) -> float | None:
+    """The calibrated value if there is one, or None when the reading must not be used in a calculation."""
+    if reading.quality in UNTRUSTED_QUALITIES:
+        return None
+    value = reading.normalized_value if reading.normalized_value is not None else reading.raw_value
+    return None if value is None else float(value)
+
 
 ACTIVITY_LABELS_TH: dict[str, str] = {
     ActivityType.IRRIGATION.value: "การให้น้ำ",
@@ -288,7 +301,7 @@ async def get_farm_summary_report(
 
     # Compute executive telemetry quality & completeness
     total_readings = len(readings)
-    valid_count = sum(1 for r in readings if r.quality == "valid" and (r.normalized_value is not None or r.raw_value is not None))
+    valid_count = sum(1 for r in readings if r.quality in NORMAL_QUALITIES and (r.normalized_value is not None or r.raw_value is not None))
     valid_readings_pct = round((valid_count / total_readings) * 100.0, 2) if total_readings > 0 else 100.0
     completeness_pct, total_gaps = _compute_station_completeness(
         [st.id for st in scoped_stations],
@@ -307,17 +320,17 @@ async def get_farm_summary_report(
     vpd_pair_buckets: dict[tuple[UUID, int], dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
 
     for r in readings:
-        val = r.normalized_value if r.normalized_value is not None else r.raw_value
+        val = usable_value(r)
         if r.unit:
             metric_units[r.metric_key] = r.unit
-        if val is None or r.quality in ("missing", "error", "out_of_bounds", "suspect"):
+        if val is None:
             metric_missing_suspect[r.metric_key] += 1
-        if val is not None and r.quality in ("valid", "degraded", "calibrated"):
-            metric_values[r.metric_key].append(float(val))
-            metric_latest[r.metric_key] = float(val)
+        else:
+            metric_values[r.metric_key].append(val)
+            metric_latest[r.metric_key] = val
             if r.metric_key in ("air_temperature", "air_relative_humidity"):
                 ts_bucket = int(ensure_utc(r.observed_at).timestamp()) // 300
-                vpd_pair_buckets[(r.station_id, ts_bucket)][r.metric_key].append(float(val))
+                vpd_pair_buckets[(r.station_id, ts_bucket)][r.metric_key].append(val)
 
     vpd_series: list[float] = []
     for pair in vpd_pair_buckets.values():
@@ -364,9 +377,9 @@ async def get_farm_summary_report(
         p_readings = [r for r in readings if r.plot_id == p.id]
         p_by_metric: dict[str, list[float]] = defaultdict(list)
         for r in p_readings:
-            v = r.normalized_value if r.normalized_value is not None else r.raw_value
-            if v is not None and r.quality in ("valid", "degraded", "calibrated"):
-                p_by_metric[r.metric_key].append(float(v))
+            v = usable_value(r)
+            if v is not None:
+                p_by_metric[r.metric_key].append(v)
 
         def _avg_or_none(items: list[float]) -> float | None:
             return round(sum(items) / len(items), 2) if items else None
@@ -408,9 +421,9 @@ async def get_farm_summary_report(
     for r in readings:
         b_ts = (int(ensure_utc(r.observed_at).timestamp()) // bucket_sec) * bucket_sec
         bucket_counts[b_ts] += 1
-        v = r.normalized_value if r.normalized_value is not None else r.raw_value
-        if v is not None and r.quality in ("valid", "degraded", "calibrated"):
-            bucket_metrics[b_ts][r.metric_key].append(float(v))
+        v = usable_value(r)
+        if v is not None:
+            bucket_metrics[b_ts][r.metric_key].append(v)
 
     for a in alerts:
         b_ts = (int(ensure_utc(a.created_at).timestamp()) // bucket_sec) * bucket_sec
@@ -622,11 +635,11 @@ async def _build_telemetry_export_data(
         grouped: dict[tuple[int, UUID | None, UUID, UUID | None, str], list[float]] = defaultdict(list)
         unit_lookup: dict[str, str] = {}
         for r in readings:
-            val = r.normalized_value if r.normalized_value is not None else r.raw_value
-            if val is None or r.quality not in ("valid", "degraded", "calibrated"):
+            val = usable_value(r)
+            if val is None:
                 continue
             b_ts = (int(ensure_utc(r.observed_at).timestamp()) // bucket_sec) * bucket_sec
-            grouped[(b_ts, r.plot_id, r.station_id, r.sensor_id, r.metric_key)].append(float(val))
+            grouped[(b_ts, r.plot_id, r.station_id, r.sensor_id, r.metric_key)].append(val)
             unit_lookup[r.metric_key] = r.unit
 
         rows = []

@@ -1,3 +1,4 @@
+import csv
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import io
@@ -340,3 +341,51 @@ async def test_summary_reports_exports_audit_and_tenant_isolation(client):
     )).status_code == 404
     assert (await client.get(f"/api/v1{xlsx_job['download_url']}")).status_code == 404
     assert (await client.get(f"/api/v1/telemetry/export?farm_id={farm_id}")).status_code == 404
+
+
+async def test_calibrated_readings_count_in_reports_and_averaged_exports(client):
+    await register_and_activate(client)
+    auth = (await login(client)).json()
+    headers = mutation_headers(auth["csrf_token"])
+    farm_id = (await client.get("/api/v1/farms")).json()[0]["id"]
+    plot = (await client.post(f"/api/v1/farms/{farm_id}/plots", json={"name": "แปลง 1", "area_rai": 5.0}, headers=headers)).json()
+    place = {"farm_id": farm_id, "plot_id": plot["id"]}
+    station = (await client.post(
+        "/api/v1/weather-stations", json={**place, "device_code": "WS-CAL-01", "display_name": "สถานี"}, headers=headers,
+    )).json()
+    sensor = (await client.post(
+        "/api/v1/soil-sensors",
+        json={**place, "device_code": "SOIL-CAL-01", "display_name": "ดิน", "sensor_type": "SOIL_7_IN_1", "modbus_address": 1},
+        headers=headers,
+    )).json()
+
+    # What the ingestor stores for a calibrated sensor, plus one adjusted value that is outside the possible range.
+    observed = datetime.now(timezone.utc) - timedelta(minutes=5)
+    async with SessionLocal() as db:
+        db.add_all([
+            SensorReading(
+                tenant_id=UUID(auth["user"]["tenants"][0]["id"]), farm_id=UUID(farm_id), plot_id=UUID(plot["id"]),
+                station_id=UUID(station["id"]), sensor_id=UUID(sensor["id"]), publisher_type="SOIL_SENSOR",
+                sensor_type="SOIL_7_IN_1", metric_key="soil_moisture", raw_value=raw, normalized_value=adjusted,
+                unit="%", quality=quality, observed_at=observed, received_at=observed, message_id=f"msg-{raw}",
+            )
+            for raw, adjusted, quality in (
+                (50.0, 52.0, "calculated"), (52.0, 54.0, "calculated"), (54.0, 56.0, "calculated"), (99.0, 101.0, "out_of_bounds"),
+            )
+        ])
+        await db.commit()
+
+    report = (await client.get(f"/api/v1/farms/{farm_id}/reports/summary?period=daily")).json()
+    moisture = next(item for item in report["metrics_summary"] if item["metric_key"] == "soil_moisture")
+    assert (moisture["min_value"], moisture["avg_value"], moisture["max_value"]) == (52.0, 54.0, 56.0)
+    assert (moisture["sample_count"], moisture["missing_or_suspect_count"]) == (3, 1)
+    assert report["plots_summary"][0]["avg_soil_moisture"] == 54.0
+    assert [bucket["avg_soil_moisture"] for bucket in report["period_buckets"]] == [54.0]
+    assert report["valid_readings_pct"] == 75.0
+
+    export = await client.get(f"/api/v1/telemetry/export?farm_id={farm_id}&file_format=CSV&interval=1h")
+    rows = list(csv.reader(io.StringIO(export.content.decode("utf-8-sig"))))
+    header = next(row for row in rows if "ค่าเฉลี่ย (Avg)" in row)
+    data = [row for row in rows if "soil_moisture" in row]
+    assert len(data) == 1
+    assert float(data[0][header.index("ค่าเฉลี่ย (Avg)")]) == 54.0
