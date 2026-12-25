@@ -67,7 +67,7 @@ async def expire_pending_commands(db: AsyncSession, now: datetime, *, farm_id: U
     commands = (await db.scalars(stmt.with_for_update(skip_locked=True))).all()
     for command in commands:
         command.state = RelayCommandState.TIMEOUT
-        command.failure_reason = "อุปกรณ์ไม่ตอบรับภายในเวลาที่กำหนด"
+        command.failure_reason = "อุปกรณ์ไม่ตอบกลับในเวลาที่กำหนด"
         db.add(_event(command.id, "TIMEOUT", "No ACK received from the device in time", now))
     return len(commands)
 
@@ -98,10 +98,10 @@ async def apply_relay_ack(
         if not accepted:
             expired = error_code == "COMMAND_EXPIRED"
             command.state = RelayCommandState.EXPIRED if expired else RelayCommandState.FAILED
-            command.failure_reason = (message or error_code or "อุปกรณ์ปฏิเสธคำสั่ง")[:255]
+            command.failure_reason = (message or (f"อุปกรณ์ไม่ทำตามคำสั่ง (รหัส {error_code})" if error_code else "อุปกรณ์ไม่ทำตามคำสั่ง"))[:255]
         elif reported_state != command.target_state:
             command.state = RelayCommandState.STATE_MISMATCH
-            command.failure_reason = f"อุปกรณ์รายงานสถานะ {reported_state} ไม่ตรงกับคำสั่ง {command.target_state}"
+            command.failure_reason = ("สั่งเปิดแล้ว แต่อุปกรณ์แจ้งว่ายังปิดอยู่" if command.target_state == "ON" else "สั่งปิดแล้ว แต่อุปกรณ์แจ้งว่ายังเปิดอยู่")
         else:
             command.state = RelayCommandState.ACKNOWLEDGED
             command.acknowledged_at = received_at

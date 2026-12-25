@@ -31,28 +31,28 @@ const capabilities = [
     number: "01",
     title: "เห็นสภาพแปลงจากข้อมูลล่าสุด",
     description:
-      "ติดตามอุณหภูมิ ความชื้นอากาศ ความชื้นดิน ลม แสง และธาตุอาหาร พร้อมหน่วย คุณภาพ และเวลาอัปเดต",
+      "ดูอุณหภูมิ ความชื้นอากาศ ความชื้นดิน ลม แสง และธาตุอาหารในดิน พร้อมเวลาที่วัด",
     icon: ChartNoAxesCombined,
   },
   {
     number: "02",
     title: "รู้เมื่อข้อมูลหรืออุปกรณ์ผิดปกติ",
     description:
-      "แยกสถานะออนไลน์ ข้อมูลเก่า ข้อมูลขาด และค่าที่ควรตรวจสอบ เพื่อให้เริ่มแก้ปัญหาจากจุดที่สำคัญก่อน",
+      "บอกให้รู้ว่าอุปกรณ์ไหนขาดการติดต่อ แบตเตอรี่ต่ำ หรือค่าไหนผิดปกติ จะได้แก้จุดสำคัญก่อน",
     icon: BellRing,
   },
   {
     number: "03",
-    title: "จัดการสถานีและเซนเซอร์ตามแปลงจริง",
+    title: "ดูแลได้หลายสวน หลายแปลง",
     description:
-      "รองรับหลายสวน หลายแปลง Weather Station และ Soil Sensor หลายตัว พร้อมประวัติการย้ายอุปกรณ์",
+      "แยกสถานีตรวจอากาศและเซนเซอร์วัดดินตามแปลงที่ติดตั้งจริง ย้ายอุปกรณ์ได้โดยประวัติไม่หาย",
     icon: RadioTower,
   },
   {
     number: "04",
-    title: "เตรียมควบคุมอุปกรณ์อย่างตรวจสอบได้",
+    title: "สั่งปั๊มน้ำและวาล์วจากหน้าจอ",
     description:
-      "คำสั่งรีเลย์รอการตอบรับจากอุปกรณ์ก่อนยืนยันผล และเก็บประวัติการสั่งงานทุกครั้ง",
+      "สถานะเปลี่ยนเมื่ออุปกรณ์ยืนยันกลับมาแล้วเท่านั้น และเก็บประวัติการสั่งงานทุกครั้ง",
     icon: ShieldCheck,
   },
 ];
@@ -60,17 +60,17 @@ const capabilities = [
 const flow = [
   {
     step: "รับข้อมูล",
-    detail: "Weather Station และ Soil Sensor ส่งข้อมูลผ่าน MQTT/TLS",
+    detail: "สถานีตรวจอากาศและเซนเซอร์วัดดินส่งข้อมูลเข้าระบบแบบเข้ารหัส",
     icon: Wifi,
   },
   {
     step: "ตรวจและจัดเก็บ",
-    detail: "DuriSense ตรวจตัวตน รูปแบบ หน่วย เวลา และข้อมูลซ้ำก่อนบันทึก",
+    detail: "ระบบตรวจว่าข้อมูลมาจากอุปกรณ์ที่ลงทะเบียนไว้ ไม่ซ้ำ และอยู่ในช่วงที่วัดได้จริง",
     icon: Database,
   },
   {
-    step: "แสดงผลเพื่อดำเนินการ",
-    detail: "Farmer เห็นสถานะ กราฟ การแจ้งเตือน และอุปกรณ์เฉพาะสวนที่ได้รับสิทธิ์",
+    step: "แสดงผลให้ใช้งาน",
+    detail: "ดูสถานะ กราฟ และการแจ้งเตือนได้เฉพาะสวนที่คุณเป็นสมาชิก",
     icon: Smartphone,
   },
 ];
@@ -79,37 +79,37 @@ const supportedDevices = [
   {
     number: "01",
     category: "สถานีหลัก",
-    title: "Weather Station / Gateway",
+    title: "สถานีตรวจอากาศ",
     description:
-      "รวบรวมข้อมูลสภาพอากาศและส่งข้อมูลเข้าสู่ DuriSense ผ่านการเชื่อมต่อที่ยืนยันตัวตนอุปกรณ์",
-    readings: ["อุณหภูมิอากาศ", "ความชื้นสัมพัทธ์", "ลม", "แสง"],
+      "วัดสภาพอากาศในแปลง และส่งข้อมูลของเซนเซอร์ที่ต่ออยู่เข้าระบบ",
+    readings: ["อุณหภูมิอากาศ", "ความชื้นอากาศ", "ลม", "แสง"],
     icon: RadioTower,
   },
   {
     number: "02",
-    category: "เซนเซอร์ดิน",
-    title: "SOIL_TH",
+    category: "เซนเซอร์วัดดิน",
+    title: "เซนเซอร์วัดดินแบบ 2 ค่า",
     description:
-      "เซนเซอร์สำหรับติดตามสองค่าพื้นฐานของดิน เหมาะกับการเฝ้าดูสภาวะในแต่ละจุดของแปลง",
+      "วัดอุณหภูมิและความชื้นดิน เหมาะกับการวางหลายจุดในแปลงเพื่อดูว่าตรงไหนแห้งหรือแฉะ",
     readings: ["อุณหภูมิดิน", "ความชื้นดิน"],
     icon: ThermometerSun,
   },
   {
     number: "03",
-    category: "เซนเซอร์ดิน",
-    title: "SOIL_7_IN_1",
+    category: "เซนเซอร์วัดดิน",
+    title: "เซนเซอร์วัดดินแบบ 7 ค่า",
     description:
-      "รองรับข้อมูลดินแบบหลายค่า โดยผูก Sensor ID กับสถานีและเก็บประวัติการย้ายตำแหน่ง",
+      "วัดความชื้น ความเป็นกรด-ด่าง ความเค็ม และธาตุอาหารหลักได้ในตัวเดียว",
     readings: ["อุณหภูมิ", "ความชื้น", "EC", "pH", "N", "P", "K"],
     icon: Sprout,
   },
   {
     number: "04",
     category: "อุปกรณ์ควบคุม",
-    title: "Relay Controller 4 ช่อง",
+    title: "กล่องควบคุม 4 ช่อง",
     description:
-      "ส่งคำสั่งเปิดหรือปิดและรอ ACK พร้อม reported state ก่อนยืนยันผลบนหน้าจอ",
-    readings: ["Relay 1-4", "Command ACK", "สถานะล่าสุด"],
+      "เปิดหรือปิดปั๊มน้ำและวาล์ว ตั้งให้ปิดเองตามเวลาได้ และดูได้ว่าอุปกรณ์ทำตามคำสั่งแล้วหรือยัง",
+    readings: ["เปิด / ปิด", "ตั้งเวลาปิด", "สถานะล่าสุด"],
     icon: ToggleLeft,
   },
 ];
@@ -117,27 +117,27 @@ const supportedDevices = [
 const quickStart = [
   {
     step: "สมัครสมาชิก",
-    detail: "สร้างบัญชีด้วยอีเมลและข้อมูลที่จำเป็นสำหรับการขอใช้งานระบบ",
+    detail: "กรอกชื่อ อีเมล และรหัสผ่าน",
     icon: UserPlus,
   },
   {
     step: "ยืนยันบัญชีและเข้าสู่ระบบ",
-    detail: "เปิดใช้งานบัญชีผ่านอีเมลหรือรอผู้ดูแลระบบอนุมัติก่อนเข้าสู่พื้นที่ผู้ใช้งาน",
+    detail: "กดลิงก์ยืนยันในอีเมล หรือรอผู้ดูแลระบบอนุมัติ แล้วเข้าสู่ระบบ",
     icon: LogIn,
   },
   {
-    step: "สร้างสวนและแปลง",
-    detail: "กำหนดโครงสร้างพื้นที่เพื่อใช้เป็นขอบเขตของสถานี เซนเซอร์ และสมาชิกในสวน",
+    step: "เพิ่มสวนและแปลง",
+    detail: "แบ่งแปลงให้ตรงกับพื้นที่จริง และเพิ่มคนที่ช่วยดูแลสวน",
     icon: MapPinned,
   },
   {
-    step: "เพิ่มและเชื่อมอุปกรณ์",
-    detail: "ลงทะเบียน Weather Station เพิ่ม Soil Sensor และกำหนด Sensor ให้กับสถานีที่ติดตั้งจริง",
+    step: "เพิ่มอุปกรณ์",
+    detail: "เพิ่มสถานีตรวจอากาศและเซนเซอร์วัดดิน แล้วบันทึกว่าติดตั้งไว้ที่ไหน",
     icon: Settings2,
   },
   {
-    step: "ติดตามและดำเนินการ",
-    detail: "ตรวจค่าล่าสุด กราฟ สถานะอุปกรณ์ การแจ้งเตือน และรีเลย์ตามสิทธิ์ของบัญชี",
+    step: "ติดตามและดูแลสวน",
+    detail: "ดูค่าล่าสุด กราฟ และการแจ้งเตือน แล้วสั่งปั๊มน้ำหรือวาล์วได้จากหน้าจอ",
     icon: Activity,
   },
 ];
@@ -150,11 +150,11 @@ export default function HomePage() {
         <div className="hero__overlay" aria-hidden="true" />
         <div className="container hero__content">
           <div className="hero__copy">
-            <p className="eyebrow eyebrow--light">ระบบบริการจัดการแปลงทุเรียนอัจฉริยะ</p>
+            <p className="eyebrow eyebrow--light">ระบบดูแลแปลงทุเรียนอัจฉริยะ</p>
             <h1 id="hero-title">DuriSense</h1>
             <p className="hero__lead">
-              มองเห็นสภาพแปลงจากข้อมูลอากาศ ดิน และอุปกรณ์ เพื่อวางแผนดูแลสวนได้ชัดเจนขึ้น
-              บนหน้าจอที่ออกแบบสำหรับการใช้งานภาคสนาม
+              รู้สภาพอากาศ ความชื้นดิน และธาตุอาหารของแต่ละแปลงจากมือถือ
+              จะได้วางแผนให้น้ำและดูแลสวนได้ถูกจังหวะ
             </p>
             <div className="hero__actions">
               <Link className="button button--accent button--large" href="/register">
@@ -169,9 +169,9 @@ export default function HomePage() {
         </div>
         <div className="hero__facts" aria-label="ข้อมูลสำคัญของระบบ">
           <div className="container hero__facts-inner">
-            <span><CheckCircle2 aria-hidden="true" />ภาษาไทยและรองรับมือถือ</span>
-            <span><Cpu aria-hidden="true" />เริ่มด้วยอุปกรณ์จำลอง</span>
-            <span><Wifi aria-hidden="true" />พร้อมเชื่อมฮาร์ดแวร์ผ่าน MQTT/TLS</span>
+            <span><CheckCircle2 aria-hidden="true" />ภาษาไทย ใช้บนมือถือได้</span>
+            <span><Cpu aria-hidden="true" />ลองใช้กับข้อมูลจำลองก่อนได้</span>
+            <span><Wifi aria-hidden="true" />รองรับอุปกรณ์จริง</span>
           </div>
         </div>
       </section>
@@ -180,12 +180,12 @@ export default function HomePage() {
         <div className="container intro-band__grid">
           <div>
             <p className="eyebrow">ดูแลสวนจากสิ่งที่กำลังเกิดขึ้นจริง</p>
-            <h2 id="intro-title">ข้อมูลที่อ่านง่าย<br />และพาไปสู่การลงมือทำ</h2>
+            <h2 id="intro-title">ข้อมูลที่อ่านง่าย<br />และนำไปใช้ได้ทันที</h2>
           </div>
           <div className="intro-band__copy">
             <p>
-              DuriSense เชื่อมโครงสร้างสวน แปลง สถานีตรวจอากาศ และเซนเซอร์ดินเข้าด้วยกัน
-              เพื่อให้ผู้ดูแลสวนเห็นทั้งค่าปัจจุบัน ประวัติ และสถานะอุปกรณ์ในบริบทเดียว
+              DuriSense รวมข้อมูลจากสถานีตรวจอากาศและเซนเซอร์วัดดินของทุกแปลงไว้ที่เดียว
+              ผู้ดูแลสวนจึงเห็นค่าล่าสุด ประวัติย้อนหลัง และสถานะอุปกรณ์พร้อมกัน
             </p>
             <Link className="text-link" href="/about">
               รู้จักโครงการ DuriSense
@@ -202,7 +202,7 @@ export default function HomePage() {
               <p className="eyebrow">ความสามารถหลัก</p>
               <h2 id="capabilities-title">ออกแบบตามงานของคนดูแลแปลง</h2>
             </div>
-            <p>เริ่มจากการติดตามที่เชื่อถือได้ และเตรียมเส้นทางสู่การควบคุมอุปกรณ์อย่างปลอดภัย</p>
+            <p>ดูข้อมูลสวน รับการแจ้งเตือน และสั่งอุปกรณ์ได้จากที่เดียว</p>
           </header>
 
           <div className="capability-list">
@@ -226,10 +226,10 @@ export default function HomePage() {
         <div className="container devices-section__layout">
           <header className="devices-section__heading">
             <p className="eyebrow">อุปกรณ์ที่รองรับ</p>
-            <h2 id="devices-title">เชื่อมสถานีและเซนเซอร์ตามโครงสร้างของแปลง</h2>
+            <h2 id="devices-title">เลือกอุปกรณ์ให้เหมาะกับแต่ละแปลง</h2>
             <p>
-              ระยะแรกสามารถทดสอบระบบด้วย Sensor Simulator และ Relay Simulator
-              ก่อนใช้ contract เดียวกันกับฮาร์ดแวร์จริง
+              ลองใช้กับข้อมูลจำลองก่อนได้ เมื่อติดตั้งอุปกรณ์จริงแล้ว
+              ก็ใช้หน้าจอเดิมได้เลย
             </p>
           </header>
 
@@ -258,12 +258,12 @@ export default function HomePage() {
           <div className="device-connection__title">
             <Cable aria-hidden="true" />
             <div>
-              <span>มาตรฐานการเชื่อมต่อ</span>
-              <strong>MQTT/TLS</strong>
+              <span>การเชื่อมต่อของอุปกรณ์</span>
+              <strong>เข้ารหัสด้วย MQTT/TLS</strong>
             </div>
           </div>
-          <p>ใช้ credential แยกรายอุปกรณ์และจำกัด topic ตามสถานี</p>
-          <p><ShieldCheck aria-hidden="true" />Simulator และฮาร์ดแวร์จริงใช้รูปแบบข้อมูลเดียวกัน</p>
+          <p>แต่ละสถานีมีรหัสเชื่อมต่อของตัวเอง</p>
+          <p><ShieldCheck aria-hidden="true" />ข้อมูลจำลองและอุปกรณ์จริงใช้รูปแบบเดียวกัน</p>
         </div>
       </section>
 
@@ -271,7 +271,7 @@ export default function HomePage() {
         <div className="container">
           <header className="section-heading section-heading--centered">
             <p className="eyebrow">จากเซนเซอร์ถึงหน้าจอ</p>
-            <h2 id="flow-title">ข้อมูลผ่านการตรวจสอบก่อนถึงผู้ใช้งาน</h2>
+            <h2 id="flow-title">ตรวจข้อมูลก่อนแสดงผลทุกครั้ง</h2>
           </header>
           <ol className="flow-list">
             {flow.map((item, index) => {
@@ -294,13 +294,13 @@ export default function HomePage() {
           <header className="guide-section__heading">
             <BookOpenCheck aria-hidden="true" />
             <p className="eyebrow">คู่มือเริ่มต้นใช้งาน</p>
-            <h2 id="guide-title">เริ่มจากบัญชีผู้ใช้ ไปจนถึงการติดตามแปลง</h2>
+            <h2 id="guide-title">เริ่มใช้งานได้ใน 5 ขั้นตอน</h2>
             <p>
-              ลำดับนี้เป็นภาพรวมสำหรับเริ่มใช้งาน DuriSense
-              โดยรายละเอียดของสวนและอุปกรณ์จะแสดงหลังเข้าสู่ระบบเท่านั้น
+              ทำตามลำดับนี้เพื่อเริ่มใช้งาน DuriSense
+              หากต้องการรายละเอียดเพิ่มเติม ดูได้ในคู่มือ
             </p>
             <Link className="text-link" href="/guide">
-              อ่านคู่มือฉบับละเอียด
+              อ่านคู่มือฉบับเต็ม
               <ArrowRight aria-hidden="true" />
             </Link>
           </header>
@@ -325,8 +325,8 @@ export default function HomePage() {
         <div className="container public-data-note">
           <LockKeyhole aria-hidden="true" />
           <div>
-            <strong>ข้อมูลส่วนตัวของสวนอยู่หลังการเข้าสู่ระบบ</strong>
-            <span>ชื่อสวน ข้อมูลแปลง ค่าเซนเซอร์ สถานะอุปกรณ์ และประวัติคำสั่งไม่แสดงในพื้นที่สาธารณะ</span>
+            <strong>ข้อมูลสวนของคุณเป็นส่วนตัว</strong>
+            <span>ต้องเข้าสู่ระบบจึงจะเห็นชื่อสวน ค่าที่วัดได้ สถานะอุปกรณ์ และประวัติการสั่งงาน</span>
           </div>
           <Link className="text-link" href="/login">
             เข้าสู่ระบบ
@@ -340,7 +340,7 @@ export default function HomePage() {
           <div className="project-section__mark" aria-hidden="true">DS</div>
           <div>
             <p className="eyebrow">โครงการเพื่อการจัดการสวนและงานบริการวิชาการ</p>
-            <h2 id="project-title">DuriSense พัฒนาเพื่อเชื่อมข้อมูลภาคสนามกับการตัดสินใจที่ตรวจสอบได้</h2>
+            <h2 id="project-title">DuriSense ช่วยให้ตัดสินใจดูแลสวนจากข้อมูลจริง</h2>
           </div>
           <div className="project-section__meta">
             <p><span>ออกแบบระบบโดย</span><strong>Parinya Jansengrat</strong></p>
@@ -353,20 +353,20 @@ export default function HomePage() {
         <div className="container contact-section__grid">
           <div>
             <p className="eyebrow">ติดต่อและหน่วยงาน</p>
-            <h2 id="contact-title">ข้อมูลโครงการและช่องทางติดต่อทางการ</h2>
+            <h2 id="contact-title">ติดต่อเรา</h2>
             <p>
-              ช่องทางติดต่อเฉพาะของ DuriSense อยู่ระหว่างกำหนด
-              โดยสามารถตรวจข้อมูลหน่วยงานและช่องทางส่วนกลางของมหาวิทยาลัยได้จากเว็บไซต์ทางการ
+              DuriSense ยังไม่มีช่องทางติดต่อของโครงการโดยตรง
+              ระหว่างนี้ติดต่อผ่านช่องทางของมหาวิทยาลัยได้
             </p>
           </div>
           <div className="contact-links">
             <a href="https://www.rmutt.ac.th/contact/" target="_blank" rel="noreferrer">
               <span>มหาวิทยาลัยเทคโนโลยีราชมงคลธัญบุรี</span>
-              <strong>หน้าติดต่อทางการ</strong>
+              <strong>ช่องทางติดต่อมหาวิทยาลัย</strong>
               <ExternalLink aria-hidden="true" />
             </a>
             <Link href="/about">
-              <span>ผู้พัฒนาและแนวคิดโครงการ</span>
+              <span>ผู้พัฒนาและที่มาของโครงการ</span>
               <strong>เกี่ยวกับ DuriSense</strong>
               <ArrowRight aria-hidden="true" />
             </Link>
@@ -378,7 +378,7 @@ export default function HomePage() {
         <div className="container cta-section__inner">
           <div>
             <p className="eyebrow eyebrow--light">เริ่มต้นกับ DuriSense</p>
-            <h2 id="cta-title">เตรียมพื้นที่จัดการแปลงของคุณ</h2>
+            <h2 id="cta-title">เริ่มดูแลแปลงของคุณ</h2>
           </div>
           <div className="cta-section__actions">
             <Link className="button button--accent button--large" href="/register">

@@ -105,7 +105,7 @@ export function FarmWorkspace() {
     const formElement = event.currentTarget;
     const form = new FormData(formElement);
     const firstTenant = tenantId || farms[0]?.tenant_id;
-    if (!firstTenant) { setError("ไม่พบบริบทองค์กรสำหรับสร้างสวน"); return; }
+    if (!firstTenant) { setError("บัญชีนี้ยังไม่ได้อยู่ในองค์กรใด จึงเพิ่มสวนไม่ได้"); return; }
     setError("");
     try {
       const farm = await apiFetch<Farm>("/farms", { method: "POST", body: JSON.stringify({
@@ -148,16 +148,16 @@ export function FarmWorkspace() {
   }
 
   async function archiveFarm(farm: Farm) {
-    if (!window.confirm(`คุณแน่ใจหรือไม่ว่าต้องการจัดเก็บสวน “${farm.name}”?`)) return;
+    if (!window.confirm(`เลิกใช้สวน “${farm.name}” หรือไม่? ข้อมูลเดิมยังเก็บไว้`)) return;
     setError("");
     try {
       await apiFetch(`/farms/${farm.id}`, { method: "DELETE" });
       setFarms((current) => current.filter((f) => f.id !== farm.id));
       const remaining = farms.filter((f) => f.id !== farm.id);
       setSelectedFarmId(remaining[0]?.id ?? "");
-      setNotice(`จัดเก็บสวน “${farm.name}” แล้ว`);
+      setNotice(`เลิกใช้สวน “${farm.name}” แล้ว`);
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason.body.message : "จัดเก็บสวนไม่สำเร็จ");
+      setError(reason instanceof ApiError ? reason.body.message : "เลิกใช้สวนไม่สำเร็จ");
     }
   }
 
@@ -204,19 +204,19 @@ export function FarmWorkspace() {
   }
 
   async function archivePlot(plot: Plot) {
-    if (!window.confirm(`คุณแน่ใจหรือไม่ว่าต้องการจัดเก็บแปลง “${plot.name}”?`)) return;
+    if (!window.confirm(`เลิกใช้แปลง “${plot.name}” หรือไม่? ข้อมูลเดิมยังเก็บไว้`)) return;
     setError("");
     try {
       await apiFetch(`/plots/${plot.id}`, { method: "DELETE" });
       setPlots((current) => current.filter((p) => p.id !== plot.id));
-      setNotice(`จัดเก็บแปลง “${plot.name}” แล้ว`);
+      setNotice(`เลิกใช้แปลง “${plot.name}” แล้ว`);
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason.body.message : "จัดเก็บแปลงไม่สำเร็จ");
+      setError(reason instanceof ApiError ? reason.body.message : "เลิกใช้แปลงไม่สำเร็จ");
     }
   }
 
-  if (state === "loading") return <WorkspaceState icon={LoaderCircle} title="กำลังโหลดโครงสร้างสวน" spinning />;
-  if (state === "unauthorized") return <WorkspaceState icon={AlertCircle} title="กรุณาเข้าสู่ระบบ" detail="พื้นที่นี้แสดงเฉพาะสวนที่บัญชีของคุณมีสิทธิ์เข้าถึง" action={<Link className="button button--primary" href="/login">เข้าสู่ระบบ</Link>} danger />;
+  if (state === "loading") return <WorkspaceState icon={LoaderCircle} title="กำลังโหลดข้อมูลสวน" spinning />;
+  if (state === "unauthorized") return <WorkspaceState icon={AlertCircle} title="กรุณาเข้าสู่ระบบ" detail="หน้านี้แสดงเฉพาะสวนที่บัญชีของคุณมีสิทธิ์ดู" action={<Link className="button button--primary" href="/login">เข้าสู่ระบบ</Link>} danger />;
   if (state === "error") return <WorkspaceState icon={AlertCircle} title="โหลดข้อมูลสวนไม่สำเร็จ" action={<button className="button button--secondary" onClick={loadFarms}><RefreshCw />ลองอีกครั้ง</button>} danger />;
 
   const selectedFarm = farms.find((farm) => farm.id === selectedFarmId);
@@ -226,9 +226,9 @@ export function FarmWorkspace() {
     <>
       <div className="workspace-heading">
         <div>
-          <p className="eyebrow">Farm registry</p>
+          <p className="eyebrow">สวนของคุณ</p>
           <h1>สวนและแปลง</h1>
-          <p>จัดโครงสร้างพื้นที่ก่อนเชื่อมสถานีและเซนเซอร์ ทุกข้อมูลถูกจำกัดตามสิทธิ์ของสมาชิกสวน</p>
+          <p>เพิ่มสวนและแบ่งแปลงให้ตรงกับพื้นที่จริงก่อนติดตั้งอุปกรณ์ เฉพาะสมาชิกของสวนเท่านั้นที่เห็นข้อมูล</p>
         </div>
         <div className="workspace-heading__actions">
           <button className="button button--primary" type="button" onClick={() => setShowFarmForm((value) => !value)}>
@@ -244,8 +244,8 @@ export function FarmWorkspace() {
         <form className="registry-form" onSubmit={createFarm}>
           <div className="registry-form__heading">
             <div>
-              <p className="eyebrow">New farm</p>
-              <h2>เพิ่มสวนในองค์กรเดิม</h2>
+              <p className="eyebrow">สวนใหม่</p>
+              <h2>เพิ่มสวน</h2>
             </div>
             <button className="text-action" type="button" onClick={() => setShowFarmForm(false)}>ยกเลิก</button>
           </div>
@@ -258,11 +258,11 @@ export function FarmWorkspace() {
       )}
 
       {farms.length === 0 ? (
-        <WorkspaceState icon={LandPlot} title="ยังไม่มีสวนในบัญชีนี้" detail="เพิ่มสวนแรกเพื่อเริ่มสร้างแปลงและลงทะเบียนอุปกรณ์" />
+        <WorkspaceState icon={LandPlot} title="ยังไม่มีสวนในบัญชีนี้" detail="เพิ่มสวนแรก แล้วจึงแบ่งแปลงและเพิ่มอุปกรณ์" />
       ) : (
         <div className="registry-layout">
           <aside className="farm-selector" aria-label="เลือกสวน">
-            <p className="registry-label">สวนที่เข้าถึงได้</p>
+            <p className="registry-label">สวนทั้งหมด</p>
             {farms.map((farm) => (
               <button
                 key={farm.id}
@@ -290,7 +290,7 @@ export function FarmWorkspace() {
               <div>
                 <p className="registry-kicker"><MapPinned />{selectedFarm?.membership_role === "OWNER" ? "เจ้าของสวน" : "สมาชิกสวน"}</p>
                 <h2 id="selected-farm-title">{selectedFarm?.name}</h2>
-                <p>{[selectedFarm?.subdistrict, selectedFarm?.district, selectedFarm?.province].filter(Boolean).join(", ") || "ยังไม่ระบุที่ตั้ง"} · {selectedFarm?.timezone} · {selectedFarm?.status === "ACTIVE" ? "กำลังใช้งาน" : "เก็บถาวร"}</p>
+                <p>{[selectedFarm?.subdistrict, selectedFarm?.district, selectedFarm?.province].filter(Boolean).join(", ") || "ยังไม่ระบุที่ตั้ง"} · {selectedFarm?.timezone} · {selectedFarm?.status === "ACTIVE" ? "ใช้งานอยู่" : "เลิกใช้แล้ว"}</p>
               </div>
               <div style={{ display: "flex", gap: "var(--space-2)", alignItems: "center", flexWrap: "wrap" }}>
                 {canManageFarm && (
@@ -308,9 +308,9 @@ export function FarmWorkspace() {
                         className="button button--danger"
                         type="button"
                         onClick={() => selectedFarm && archiveFarm(selectedFarm)}
-                        title="จัดเก็บสวน"
+                        title="เลิกใช้สวนนี้"
                       >
-                        <Archive style={{ width: 16 }} />เก็บถาวร
+                        <Archive style={{ width: 16 }} />เลิกใช้สวน
                       </button>
                     )}
                     <button className="button button--primary" type="button" onClick={() => setShowPlotForm((value) => !value)}>
@@ -325,7 +325,7 @@ export function FarmWorkspace() {
               <form className="registry-form registry-form--nested" onSubmit={updateFarm}>
                 <div className="registry-form__heading">
                   <div>
-                    <p className="eyebrow">Edit farm</p>
+                    <p className="eyebrow">{selectedFarm?.name}</p>
                     <h3>แก้ไขข้อมูลสวน</h3>
                   </div>
                   <button className="text-action" type="button" onClick={() => setShowEditFarm(false)}>ปิด</button>
@@ -354,8 +354,8 @@ export function FarmWorkspace() {
               <form className="registry-form registry-form--nested" onSubmit={createPlot}>
                 <div className="registry-form__heading">
                   <div>
-                    <p className="eyebrow">New plot</p>
-                    <h3>เพิ่มแปลงใหม่</h3>
+                    <p className="eyebrow">แปลงใหม่</p>
+                    <h3>เพิ่มแปลง</h3>
                   </div>
                   <button className="text-action" type="button" onClick={() => setShowPlotForm(false)}>ปิด</button>
                 </div>
@@ -376,7 +376,7 @@ export function FarmWorkspace() {
               <form className="registry-form registry-form--nested" onSubmit={updatePlot}>
                 <div className="registry-form__heading">
                   <div>
-                    <p className="eyebrow">Edit plot</p>
+                    <p className="eyebrow">{selectedFarm?.name}</p>
                     <h3>แก้ไขแปลง “{editingPlot.name}”</h3>
                   </div>
                   <button className="text-action" type="button" onClick={() => setEditingPlot(null)}>ปิด</button>
@@ -388,16 +388,16 @@ export function FarmWorkspace() {
                   <div className="form-field registry-form__wide"><label htmlFor="edit-plot-notes">หมายเหตุ</label><input id="edit-plot-notes" name="notes" defaultValue={editingPlot.notes ?? ""} /></div>
                 </div>
                 <div className="registry-form__actions">
-                  <button className="button button--primary" type="submit">บันทึกการแก้ไขแปลง</button>
+                  <button className="button button--primary" type="submit">บันทึกการแก้ไข</button>
                   <button className="button button--secondary" type="button" onClick={() => setEditingPlot(null)}>ยกเลิก</button>
                 </div>
               </form>
             )}
 
             {plotsLoading ? (
-              <div className="registry-empty"><LoaderCircle className="is-spinning" /><p>กำลังโหลดแปลง</p></div>
+              <div className="registry-empty"><LoaderCircle className="is-spinning" /><p>กำลังโหลดแปลง...</p></div>
             ) : plots.length === 0 ? (
-              <div className="registry-empty"><Sprout /><h3>สวนนี้ยังไม่มีแปลง</h3><p>เพิ่มแปลงเพื่อกำหนดตำแหน่งติดตั้งอุปกรณ์</p></div>
+              <div className="registry-empty"><Sprout /><h3>สวนนี้ยังไม่มีแปลง</h3><p>เพิ่มแปลงเพื่อระบุว่าอุปกรณ์แต่ละตัวติดตั้งอยู่ที่ไหน</p></div>
             ) : (
               <div className="plot-list" role="list">
                 {plots.map((plot, index) => (
@@ -409,7 +409,7 @@ export function FarmWorkspace() {
                       {plot.notes && <small>{plot.notes}</small>}
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: "var(--space-2)" }}>
-                      <span className="registry-status registry-status--active">ใช้งาน</span>
+                      <span className="registry-status registry-status--active">ใช้งานอยู่</span>
                       {canManageFarm && (
                         <>
                           <button
@@ -426,7 +426,7 @@ export function FarmWorkspace() {
                             className="button button--danger"
                             style={{ minHeight: 38, padding: "4px 10px" }}
                             onClick={() => archivePlot(plot)}
-                            title="จัดเก็บแปลง"
+                            title="เลิกใช้แปลงนี้"
                           >
                             <Trash2 style={{ width: 14 }} />
                           </button>

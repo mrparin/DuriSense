@@ -8,7 +8,7 @@ export function SiteFooter() {
       <div className="container site-footer__grid">
         <div className="site-footer__brand">
           <BrandLogo />
-          <p>ระบบบริการจัดการแปลงทุเรียนอัจฉริยะสำหรับการติดตามและตัดสินใจจากข้อมูลภาคสนาม</p>
+          <p>ระบบดูแลแปลงทุเรียนอัจฉริยะ ช่วยตัดสินใจจากข้อมูลจริงในสวน</p>
         </div>
 
         <div>

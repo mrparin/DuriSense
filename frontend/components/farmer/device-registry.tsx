@@ -24,6 +24,13 @@ import {
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { ApiError, apiFetch } from "@/lib/api";
+import { SENSOR_TYPE_LABELS } from "./device-labels";
+
+const CALIBRATION_LABELS: Record<string, string> = {
+  LINEAR: "น้ำยา 2 ค่า",
+  OFFSET_ONLY: "น้ำยา 1 ค่า",
+  POLYNOMIAL: "พหุนาม",
+};
 
 type Farm = { id: string; name: string };
 type Plot = { id: string; name: string };
@@ -108,7 +115,7 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
       ]);
       setPlots(plotItems);
       setDevices(deviceItems);
-    } catch { setError("โหลดทะเบียนอุปกรณ์ไม่สำเร็จ"); }
+    } catch { setError("โหลดรายการอุปกรณ์ไม่สำเร็จ"); }
   }, []);
 
   useEffect(() => {
@@ -138,7 +145,7 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
         setPlots(plotItems);
         setDevices(deviceItems);
       })
-      .catch(() => { if (!cancelled) setError("โหลดทะเบียนอุปกรณ์ไม่สำเร็จ"); });
+      .catch(() => { if (!cancelled) setError("โหลดรายการอุปกรณ์ไม่สำเร็จ"); });
     return () => { cancelled = true; };
   }, [farmId]);
 
@@ -160,9 +167,9 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
         : await apiFetch<Device>("/soil-sensors", { method: "POST", body: JSON.stringify({ ...common, sensor_type: form.get("sensor_type"), modbus_address: form.get("modbus_address") ? Number(form.get("modbus_address")) : null }) });
       setDevices((current) => [...current, item]);
       setShowForm(null);
-      setNotice(`ลงทะเบียน “${item.display_name}” แล้ว`);
+      setNotice(`เพิ่ม “${item.display_name}” แล้ว`);
       formElement.reset();
-    } catch (reason) { setError(reason instanceof ApiError ? reason.body.message : "ลงทะเบียนอุปกรณ์ไม่สำเร็จ"); }
+    } catch (reason) { setError(reason instanceof ApiError ? reason.body.message : "เพิ่มอุปกรณ์ไม่สำเร็จ"); }
   }
 
   async function updateDevice(event: FormEvent<HTMLFormElement>) {
@@ -197,10 +204,10 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
         installation_depth_cm: form.get("installation_depth_cm") ? Number(form.get("installation_depth_cm")) : null,
         note: form.get("note") || null,
       }) });
-      setNotice("บันทึกการติดตั้งเซนเซอร์และประวัติ assignment แล้ว");
+      setNotice("บันทึกการติดตั้งเซนเซอร์แล้ว");
       setShowAssignment(false);
       await loadRegistry(farmId);
-    } catch (reason) { setError(reason instanceof ApiError ? reason.body.message : "บันทึก assignment ไม่สำเร็จ"); }
+    } catch (reason) { setError(reason instanceof ApiError ? reason.body.message : "บันทึกการติดตั้งไม่สำเร็จ"); }
   }
 
   async function openCalibration(sensor: Device) {
@@ -247,7 +254,7 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
       const items = await apiFetch<Assignment[]>(`/sensor-assignments?sensor_id=${sensor.id}`);
       setAssignments(items);
     } catch {
-      setError("โหลดประวัติ assignment ไม่สำเร็จ");
+      setError("โหลดประวัติการติดตั้งไม่สำเร็จ");
     } finally {
       setAssignmentsLoading(false);
     }
@@ -258,27 +265,27 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
     setCredential(null);
     try {
       setCredential(await apiFetch<Credential>(`/weather-stations/${device.id}/credentials`, { method: "POST" }));
-    } catch (reason) { setError(reason instanceof ApiError ? reason.body.message : "ออก credential ไม่สำเร็จ"); }
+    } catch (reason) { setError(reason instanceof ApiError ? reason.body.message : "สร้างรหัสเชื่อมต่อไม่สำเร็จ"); }
     finally { setWorkingId(null); }
   }
 
   async function decommission(device: Device) {
-    const reason = window.prompt(`ระบุเหตุผลที่ยกเลิกการใช้งาน ${device.display_name}`);
+    const reason = window.prompt(`เหตุผลที่เลิกใช้ “${device.display_name}” (อย่างน้อย 3 ตัวอักษร)`);
     if (!reason || reason.trim().length < 3) return;
-    if (!window.confirm("อุปกรณ์จะหยุดใช้งาน credential และปิด assignment ปัจจุบัน ดำเนินการต่อหรือไม่")) return;
+    if (!window.confirm("เมื่อเลิกใช้แล้ว รหัสเชื่อมต่อของอุปกรณ์นี้จะใช้ไม่ได้อีก และการติดตั้งปัจจุบันจะสิ้นสุดลง ต้องการเลิกใช้หรือไม่")) return;
     setWorkingId(device.id);
     try {
       await apiFetch(`/devices/${device.id}`, { method: "DELETE", body: JSON.stringify({ reason }) });
       setCredential((current) => current?.device_id === device.id ? null : current);
-      setNotice(`ยกเลิกการใช้งาน “${device.display_name}” แล้ว โดยยังเก็บประวัติไว้`);
+      setNotice(`เลิกใช้ “${device.display_name}” แล้ว ประวัติเดิมยังอยู่`);
       await loadRegistry(farmId);
-    } catch (reasonValue) { setError(reasonValue instanceof ApiError ? reasonValue.body.message : "ยกเลิกอุปกรณ์ไม่สำเร็จ"); }
+    } catch (reasonValue) { setError(reasonValue instanceof ApiError ? reasonValue.body.message : "เลิกใช้อุปกรณ์ไม่สำเร็จ"); }
     finally { setWorkingId(null); }
   }
 
-  if (state === "loading") return <RegistryState icon={LoaderCircle} title="กำลังโหลดทะเบียนอุปกรณ์" spinning />;
+  if (state === "loading") return <RegistryState icon={LoaderCircle} title="กำลังโหลดรายการอุปกรณ์" spinning />;
   if (state === "unauthorized") return <RegistryState icon={AlertCircle} title="กรุณาเข้าสู่ระบบ" action={<Link className="button button--primary" href="/login">เข้าสู่ระบบ</Link>} danger />;
-  if (state === "error") return <RegistryState icon={AlertCircle} title="โหลดทะเบียนไม่สำเร็จ" action={<button className="button button--secondary" onClick={loadFarms}><RefreshCw />ลองอีกครั้ง</button>} danger />;
+  if (state === "error") return <RegistryState icon={AlertCircle} title="โหลดรายการอุปกรณ์ไม่สำเร็จ" action={<button className="button button--secondary" onClick={loadFarms}><RefreshCw />ลองอีกครั้ง</button>} danger />;
 
   const activeStations = devices.filter((item) => item.kind === "WEATHER_STATION" && item.status === "ACTIVE");
   const activeSensors = devices.filter((item) => item.kind === "SOIL_SENSOR" && item.status === "ACTIVE");
@@ -287,11 +294,11 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
   return (
     <>
       <div className="workspace-heading">
-        <div><p className="eyebrow">Device registry</p><h1>ทะเบียนอุปกรณ์</h1><p>ลงทะเบียน Weather Station และ Soil Sensor ด้วยรหัสที่ตรวจสอบย้อนกลับได้ พร้อมประวัติการติดตั้ง สอบเทียบ และยกเลิกใช้งาน</p></div>
+        <div><p className="eyebrow">อุปกรณ์ในสวน</p><h1>จัดการอุปกรณ์</h1><p>เพิ่มสถานีตรวจอากาศและเซนเซอร์วัดดิน กำหนดแปลงที่ติดตั้ง สอบเทียบค่า และเลิกใช้อุปกรณ์ที่ไม่ต้องการแล้ว</p></div>
         <div className="workspace-heading__actions">
           {onSwitchToHealth && (
             <button className="button button--secondary" type="button" onClick={onSwitchToHealth}>
-              <Activity />สุขภาพ & Data Gap
+              <Activity />ดูสถานะอุปกรณ์
             </button>
           )}
           <button className="button button--secondary" onClick={() => { setShowForm("sensor"); setEditingDevice(null); }}><Plus />เพิ่มเซนเซอร์</button>
@@ -300,14 +307,14 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
       </div>
 
       <div className="registry-toolbar">
-        <label htmlFor="device-farm">บริบทสวน</label>
+        <label htmlFor="device-farm">สวน</label>
         <select id="device-farm" value={farmId} onChange={(event) => { setFarmId(event.target.value); setShowDecommissioned(false); setCredential(null); setEditingDevice(null); setCalibrationSensor(null); setHistorySensor(null); }}>
           {farms.map((farm) => <option value={farm.id} key={farm.id}>{farm.name}</option>)}
         </select>
-        <span>{activeStations.length} สถานี · {activeSensors.length} เซนเซอร์ที่ใช้งาน</span>
+        <span>{activeStations.length} สถานี · {activeSensors.length} เซนเซอร์</span>
         {decommissionedDevices.length > 0 && (
           <button className="button button--secondary registry-history-toggle" type="button" aria-expanded={showDecommissioned} aria-controls="decommissioned-devices" onClick={() => setShowDecommissioned((value) => !value)}>
-            <History aria-hidden="true" />{showDecommissioned ? "ซ่อนประวัติ" : `แสดงประวัติ (${decommissionedDevices.length})`}
+            <History aria-hidden="true" />{showDecommissioned ? "ซ่อนอุปกรณ์ที่เลิกใช้" : `ดูอุปกรณ์ที่เลิกใช้ (${decommissionedDevices.length})`}
           </button>
         )}
       </div>
@@ -327,9 +334,9 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
             <button className="text-action" type="button" onClick={() => setEditingDevice(null)}>ปิด</button>
           </div>
           <div className="registry-form__grid">
-            <div className="form-field"><label htmlFor="edit-device-name">ชื่อเรียก</label><input id="edit-device-name" name="display_name" defaultValue={editingDevice.display_name} required /></div>
-            <div className="form-field"><label htmlFor="edit-device-plot">แปลงติดตั้ง</label><select id="edit-device-plot" name="plot_id" defaultValue={editingDevice.plot_id || ""}><option value="">ยังไม่กำหนด</option>{plots.map((plot) => <option key={plot.id} value={plot.id}>{plot.name}</option>)}</select></div>
-            <div className="form-field"><label htmlFor="edit-firmware">Firmware version</label><input id="edit-firmware" name="firmware_version" defaultValue={editingDevice.firmware_version || ""} /></div>
+            <div className="form-field"><label htmlFor="edit-device-name">ชื่ออุปกรณ์</label><input id="edit-device-name" name="display_name" defaultValue={editingDevice.display_name} required /></div>
+            <div className="form-field"><label htmlFor="edit-device-plot">แปลงที่ติดตั้ง</label><select id="edit-device-plot" name="plot_id" defaultValue={editingDevice.plot_id || ""}><option value="">ยังไม่กำหนด</option>{plots.map((plot) => <option key={plot.id} value={plot.id}>{plot.name}</option>)}</select></div>
+            <div className="form-field"><label htmlFor="edit-firmware">เวอร์ชันเฟิร์มแวร์</label><input id="edit-firmware" name="firmware_version" defaultValue={editingDevice.firmware_version || ""} /></div>
           </div>
           <div className="registry-form__actions">
             <button className="button button--primary" type="submit">บันทึกการแก้ไข</button>
@@ -342,9 +349,9 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
         <section className="registry-form" style={{ marginTop: "var(--space-6)" }}>
           <div className="registry-form__heading">
             <div>
-              <p className="eyebrow">Calibration metadata</p>
+              <p className="eyebrow">สอบเทียบเซนเซอร์</p>
               <h2>การสอบเทียบเซนเซอร์: {calibrationSensor.display_name} ({calibrationSensor.device_code})</h2>
-              <p style={{ color: "var(--ink-600)", margin: "4px 0 0" }}>บันทึกค่าชดเชย (offset/scale) เพื่อความถูกต้องของข้อมูลตามมาตรฐาน</p>
+              <p style={{ color: "var(--ink-600)", margin: "4px 0 0" }}>ปรับค่าที่เซนเซอร์อ่านได้ให้ตรงกับค่าจริงของสารมาตรฐาน</p>
             </div>
             <button className="text-action" type="button" onClick={() => setCalibrationSensor(null)}>ปิด</button>
           </div>
@@ -354,13 +361,13 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", cursor: "pointer" }} onClick={() => setShowCalGuide((v) => !v)}>
               <div style={{ display: "flex", alignItems: "center", gap: "var(--space-2)", fontWeight: 750, color: "var(--brand-800)" }}>
                 <Info style={{ width: 18 }} />
-                <span>คำแนะนำวิธีเลือกสูตรสอบเทียบและการคำนวณ</span>
+                <span>วิธีเลือกสูตรและคำนวณค่า</span>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: "var(--space-2)" }}>
                 <Link href="/guide#calibration" target="_blank" rel="noopener noreferrer" style={{ display: "flex", alignItems: "center", gap: "4px", fontSize: 13, color: "var(--brand-700)", textDecoration: "underline" }} onClick={(e) => e.stopPropagation()}>
                   <BookOpen style={{ width: 14 }} />อ่านคู่มือฉบับเต็ม <ExternalLink style={{ width: 12 }} />
                 </Link>
-                <button type="button" style={{ border: 0, background: "transparent", cursor: "pointer", padding: "2px" }} aria-label="Toggle guide">
+                <button type="button" style={{ border: 0, background: "transparent", cursor: "pointer", padding: "2px" }} aria-label={showCalGuide ? "ซ่อนวิธีคำนวณ" : "แสดงวิธีคำนวณ"}>
                   {showCalGuide ? <ChevronUp style={{ width: 18 }} /> : <ChevronDown style={{ width: 18 }} />}
                 </button>
               </div>
@@ -370,22 +377,22 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
               <div style={{ marginTop: "var(--space-3)", fontSize: 14, lineHeight: 1.6, color: "var(--ink-800)", borderTop: "1px solid var(--line)", paddingTop: "var(--space-3)" }}>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "var(--space-4)" }}>
                   <div style={{ background: "#fff", padding: "var(--space-3)", border: "1px solid var(--line)", borderRadius: "var(--radius-sm)" }}>
-                    <strong style={{ color: "var(--brand-800)" }}>1. ทดสอบน้ำยา 1 ค่า (Offset Only / ชดเชยคงที่):</strong>
-                    <p style={{ margin: "4px 0", color: "var(--ink-600)" }}>เหมาะสำหรับปรับแก้ค่าเบี่ยงเบนคงที่ เช่น น้ำยา pH 7.00 หรือ EC 1413 µS/cm</p>
+                    <strong style={{ color: "var(--brand-800)" }}>1. ทดสอบกับน้ำยา 1 ค่า</strong>
+                    <p style={{ margin: "4px 0", color: "var(--ink-600)" }}>ใช้เมื่อเซนเซอร์อ่านเพี้ยนไปเท่า ๆ กันทุกค่า เช่น ทดสอบกับน้ำยา pH 7.00 หรือ EC 1413 µS/cm</p>
                     <ul style={{ margin: "4px 0 0", paddingLeft: "var(--space-4)" }}>
-                      <li><strong>สูตร:</strong> <code>y = x + b</code> (Scale a = 1.0)</li>
-                      <li><strong>คำนวณ Offset (b):</strong> <code>ค่าน้ำยาจริง - ค่าที่อ่านได้</code></li>
-                      <li><em>ตัวอย่าง:</em> น้ำยา pH 7.00 เซนเซอร์อ่านได้ 6.80 &rarr; ใส่ <code>Offset = +0.20</code></li>
+                      <li><strong>สูตร:</strong> <code>y = x + b</code> (ตัวคูณ a = 1)</li>
+                      <li><strong>ค่าชดเชย (b):</strong> <code>ค่าน้ำยา - ค่าที่อ่านได้</code></li>
+                      <li><em>ตัวอย่าง:</em> น้ำยา pH 7.00 เซนเซอร์อ่านได้ 6.80 &rarr; ใส่ค่าชดเชย <code>0.20</code></li>
                     </ul>
                   </div>
 
                   <div style={{ background: "#fff", padding: "var(--space-3)", border: "1px solid var(--line)", borderRadius: "var(--radius-sm)" }}>
-                    <strong style={{ color: "var(--brand-800)" }}>2. ทดสอบน้ำยา 2 ค่า (Linear: y = ax + b):</strong>
-                    <p style={{ margin: "4px 0", color: "var(--ink-600)" }}>ความแม่นยำสูงตลอดช่วง เช่น น้ำยา pH 4.01 และ pH 7.00</p>
+                    <strong style={{ color: "var(--brand-800)" }}>2. ทดสอบกับน้ำยา 2 ค่า</strong>
+                    <p style={{ margin: "4px 0", color: "var(--ink-600)" }}>แม่นยำกว่าตลอดช่วงการวัด เช่น ทดสอบกับน้ำยา pH 4.01 และ pH 7.00</p>
                     <ul style={{ margin: "4px 0 0", paddingLeft: "var(--space-4)" }}>
-                      <li><strong>Scale (a):</strong> <code>(ค่าน้ำยา2 - ค่าน้ำยา1) / (ค่าอ่าน2 - ค่าอ่าน1)</code></li>
-                      <li><strong>Offset (b):</strong> <code>ค่าน้ำยา1 - (a × ค่าอ่าน1)</code></li>
-                      <li><strong>ชดเชยอุณหภูมิ:</strong> เปิดใช้งานเมื่อต้องการปรับเทียบที่ 25°C</li>
+                      <li><strong>ตัวคูณ (a):</strong> <code>(ค่าน้ำยา2 - ค่าน้ำยา1) / (ค่าอ่าน2 - ค่าอ่าน1)</code></li>
+                      <li><strong>ค่าชดเชย (b):</strong> <code>ค่าน้ำยา1 - (a × ค่าอ่าน1)</code></li>
+                      <li><strong>สูตร:</strong> <code>y = ax + b</code></li>
                     </ul>
                   </div>
                 </div>
@@ -395,11 +402,11 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
 
           <form className="registry-form registry-form--nested" onSubmit={createCalibration} style={{ marginBottom: "var(--space-6)" }}>
             <div className="registry-form__grid">
-              <div className="form-field"><label htmlFor="formula-type">สูตรสอบเทียบ (Formula)</label><select id="formula-type" name="formula_type"><option value="LINEAR">เชิงเส้น (Linear: y = ax + b)</option><option value="OFFSET_ONLY">ชดเชยค่าคงที่ (Offset only: y = x + b)</option><option value="POLYNOMIAL">พหุนาม (Polynomial)</option></select></div>
-              <div className="form-field"><label htmlFor="scale-factor">Scale factor (a) <small style={{ color: "var(--ink-500)" }}>(ค่าเริ่มต้น 1.0)</small></label><input id="scale-factor" name="scale_factor" type="number" step="0.0001" defaultValue="1.0" /></div>
-              <div className="form-field"><label htmlFor="offset-value">Offset value (b) <small style={{ color: "var(--ink-500)" }}>(ค่าน้ำยา - ค่าที่อ่านได้)</small></label><input id="offset-value" name="offset_value" type="number" step="0.0001" defaultValue="0.0" /></div>
-              <div className="form-field"><label htmlFor="temp-comp">การชดเชยอุณหภูมิ</label><select id="temp-comp" name="temperature_compensation"><option value="false">ปิด (No compensation)</option><option value="true">เปิด (Temperature compensated)</option></select></div>
-              <div className="form-field registry-form__wide"><label htmlFor="cal-notes">บันทึก/สารมาตรฐานที่ใช้</label><input id="cal-notes" name="notes" placeholder="เช่น สารละลายมาตรฐาน pH 7.00 Lot 2026/08, ค่าความชื้นอิ่มตัว" /></div>
+              <div className="form-field"><label htmlFor="formula-type">สูตรสอบเทียบ</label><select id="formula-type" name="formula_type"><option value="LINEAR">น้ำยา 2 ค่า (y = ax + b)</option><option value="OFFSET_ONLY">น้ำยา 1 ค่า (y = x + b)</option><option value="POLYNOMIAL">พหุนาม</option></select></div>
+              <div className="form-field"><label htmlFor="scale-factor">ตัวคูณ (a) <small style={{ color: "var(--ink-500)" }}>(ปกติใช้ 1)</small></label><input id="scale-factor" name="scale_factor" type="number" step="0.0001" defaultValue="1.0" /></div>
+              <div className="form-field"><label htmlFor="offset-value">ค่าชดเชย (b) <small style={{ color: "var(--ink-500)" }}>(ค่าน้ำยา - ค่าที่อ่านได้)</small></label><input id="offset-value" name="offset_value" type="number" step="0.0001" defaultValue="0.0" /></div>
+              <div className="form-field"><label htmlFor="temp-comp">เซนเซอร์ชดเชยอุณหภูมิ</label><select id="temp-comp" name="temperature_compensation"><option value="false">ไม่ชดเชย</option><option value="true">ชดเชยแล้ว</option></select></div>
+              <div className="form-field registry-form__wide"><label htmlFor="cal-notes">น้ำยามาตรฐานที่ใช้หรือหมายเหตุ</label><input id="cal-notes" name="notes" placeholder="เช่น น้ำยา pH 7.00 ล็อต 2026/08" /></div>
             </div>
             <button className="button button--primary" type="submit">บันทึกผลการสอบเทียบ</button>
           </form>
@@ -415,10 +422,10 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
                 {calibrations.map((cal) => (
                   <div key={cal.id} style={{ padding: "var(--space-3) var(--space-4)", background: "var(--canvas-soft)", border: "1px solid var(--line)", borderRadius: "var(--radius-sm)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                     <div>
-                      <strong>{new Date(cal.calibrated_at).toLocaleString("th-TH")}</strong> — {cal.formula_type || "LINEAR"} (Scale: {cal.scale_factor ?? 1}, Offset: {cal.offset_value ?? 0})
+                      <strong>{new Date(cal.calibrated_at).toLocaleString("th-TH")}</strong> — {CALIBRATION_LABELS[cal.formula_type || "LINEAR"] ?? cal.formula_type} (ตัวคูณ {cal.scale_factor ?? 1}, ค่าชดเชย {cal.offset_value ?? 0})
                       {cal.notes && <p style={{ margin: "2px 0 0", color: "var(--ink-600)", fontSize: 13 }}>{cal.notes}</p>}
                     </div>
-                    {cal.temperature_compensation && <span className="registry-status registry-status--active" style={{ fontSize: 12 }}>Temp comp</span>}
+                    {cal.temperature_compensation && <span className="registry-status registry-status--active" style={{ fontSize: 12 }}>ชดเชยอุณหภูมิแล้ว</span>}
                   </div>
                 ))}
               </div>
@@ -431,7 +438,7 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
         <section className="registry-form" style={{ marginTop: "var(--space-6)" }}>
           <div className="registry-form__heading">
             <div>
-              <p className="eyebrow">Assignment history</p>
+              <p className="eyebrow">ประวัติอุปกรณ์</p>
               <h2>ประวัติการติดตั้ง: {historySensor.display_name} ({historySensor.device_code})</h2>
             </div>
             <button className="text-action" type="button" onClick={() => setHistorySensor(null)}>ปิด</button>
@@ -450,7 +457,7 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                       <strong>สถานี: {st} · แปลง: {p}</strong>
                       <span className={`registry-status${item.valid_to ? "" : " registry-status--active"}`}>
-                        {item.valid_to ? "ปิดช่วงแล้ว" : "ติดตั้งปัจจุบัน"}
+                        {item.valid_to ? "สิ้นสุดแล้ว" : "ติดตั้งอยู่"}
                       </span>
                     </div>
                     <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--ink-600)" }}>
@@ -469,8 +476,8 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
         <div className="credential-result" role="status">
           <KeyRound />
           <div>
-            <strong>คัดลอก credential ตอนนี้</strong>
-            <p>ระบบจัดเก็บเฉพาะ hash และจะไม่แสดง secret นี้ซ้ำ</p>
+            <strong>คัดลอกรหัสเชื่อมต่อเก็บไว้ตอนนี้</strong>
+            <p>ระบบแสดงรหัสนี้เพียงครั้งเดียว ถ้าทำหายต้องสร้างใหม่ ส่วนรหัสเดิมของสถานีนี้ใช้ไม่ได้แล้ว</p>
             <code>{credential.secret}</code>
           </div>
           <button className="button button--secondary" onClick={() => navigator.clipboard.writeText(credential.secret)}><Copy />คัดลอก</button>
@@ -478,7 +485,7 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
       )}
 
       <section className="device-section" aria-labelledby="stations-title">
-        <div className="device-section__heading"><div><p className="registry-label">Gateway layer</p><h2 id="stations-title">Weather Station</h2></div></div>
+        <div className="device-section__heading"><div><h2 id="stations-title">สถานีตรวจอากาศ</h2></div></div>
         <DeviceList
           devices={activeStations}
           plots={plots}
@@ -486,13 +493,13 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
           onCredential={issueCredential}
           onDecommission={decommission}
           onEdit={(dev) => { setEditingDevice(dev); setCalibrationSensor(null); setHistorySensor(null); }}
-          emptyTitle="ยังไม่มีสถานีที่ใช้งาน"
+          emptyTitle="ยังไม่มีสถานีตรวจอากาศ"
         />
       </section>
 
       <section className="device-section" aria-labelledby="sensors-title">
         <div className="device-section__heading">
-          <div><p className="registry-label">Field layer</p><h2 id="sensors-title">Soil Sensor</h2></div>
+          <div><h2 id="sensors-title">เซนเซอร์วัดดิน</h2></div>
           {activeStations.length > 0 && activeSensors.length > 0 && plots.length > 0 && (
             <button className="button button--secondary" onClick={() => setShowAssignment((value) => !value)}>กำหนดการติดตั้ง</button>
           )}
@@ -504,7 +511,7 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
             <div className="form-field"><label htmlFor="assign-plot">แปลง</label><select id="assign-plot" name="plot_id" required>{plots.map((plot) => <option key={plot.id} value={plot.id}>{plot.name}</option>)}</select></div>
             <div className="form-field"><label htmlFor="depth">ความลึก (ซม.)</label><input id="depth" name="installation_depth_cm" type="number" min="0" max="500" step="0.1" /></div>
             <div className="form-field assignment-form__note"><label htmlFor="assign-note">หมายเหตุ</label><input id="assign-note" name="note" /></div>
-            <button className="button button--primary" type="submit">บันทึก assignment</button>
+            <button className="button button--primary" type="submit">บันทึกการติดตั้ง</button>
           </form>
         )}
         <DeviceList
@@ -516,12 +523,12 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
           onEdit={(dev) => { setEditingDevice(dev); setCalibrationSensor(null); setHistorySensor(null); }}
           onCalibrate={openCalibration}
           onHistory={openHistory}
-          emptyTitle="ยังไม่มีเซนเซอร์ที่ใช้งาน"
+          emptyTitle="ยังไม่มีเซนเซอร์วัดดิน"
         />
       </section>
 
       <section className="device-section device-section--history" id="decommissioned-devices" aria-labelledby="decommissioned-title" hidden={!showDecommissioned}>
-        <div className="device-section__heading"><div><p className="registry-label">Lifecycle history</p><h2 id="decommissioned-title">ประวัติอุปกรณ์ที่ยกเลิก</h2><p>เก็บไว้สำหรับตรวจสอบย้อนหลัง โดย credential และ assignment ปัจจุบันถูกปิดแล้ว</p></div></div>
+        <div className="device-section__heading"><div><h2 id="decommissioned-title">อุปกรณ์ที่เลิกใช้แล้ว</h2><p>เก็บไว้ให้ดูย้อนหลัง อุปกรณ์เหล่านี้เชื่อมต่อกับระบบไม่ได้แล้ว</p></div></div>
         <DeviceList devices={decommissionedDevices} plots={plots} workingId={workingId} onCredential={issueCredential} onDecommission={decommission} />
       </section>
     </>
@@ -530,15 +537,15 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
 
 function DeviceForm({ kind, plots, onSubmit, onCancel }: { kind: "station" | "sensor"; plots: Plot[]; onSubmit: (event: FormEvent<HTMLFormElement>, kind: "station" | "sensor") => void; onCancel: () => void }) {
   return <form className="registry-form" onSubmit={(event) => onSubmit(event, kind)}>
-    <div className="registry-form__heading"><div><p className="eyebrow">{kind === "station" ? "Weather station" : "Soil sensor"}</p><h2>ลงทะเบียน{kind === "station" ? "สถานีตรวจอากาศ" : "เซนเซอร์ดิน"}</h2></div><button className="text-action" type="button" onClick={onCancel}>ยกเลิก</button></div>
+    <div className="registry-form__heading"><div><h2>เพิ่ม{kind === "station" ? "สถานีตรวจอากาศ" : "เซนเซอร์วัดดิน"}</h2></div><button className="text-action" type="button" onClick={onCancel}>ยกเลิก</button></div>
     <div className="registry-form__grid">
-      <div className="form-field"><label htmlFor="device-code">รหัสอุปกรณ์</label><input id="device-code" name="device_code" pattern="[A-Za-z0-9._-]+" required placeholder={kind === "station" ? "WS-001" : "SOIL-001"} /></div>
-      <div className="form-field"><label htmlFor="display-name">ชื่อที่แสดง</label><input id="display-name" name="display_name" required /></div>
-      <div className="form-field"><label htmlFor="device-plot">แปลง</label><select id="device-plot" name="plot_id"><option value="">ยังไม่กำหนด</option>{plots.map((plot) => <option key={plot.id} value={plot.id}>{plot.name}</option>)}</select></div>
-      <div className="form-field"><label htmlFor="firmware">Firmware</label><input id="firmware" name="firmware_version" placeholder="เช่น 2.0.0" /></div>
-      {kind === "station" ? <><div className="form-field"><label htmlFor="model">รุ่น</label><input id="model" name="model" /></div><div className="form-field"><label htmlFor="serial">Serial number</label><input id="serial" name="serial_number" /></div></> : <><div className="form-field"><label htmlFor="sensor-type">ชนิดเซนเซอร์</label><select id="sensor-type" name="sensor_type"><option value="SOIL_TH">SOIL_TH</option><option value="SOIL_7_IN_1">SOIL_7_IN_1</option></select></div><div className="form-field"><label htmlFor="modbus">Modbus address</label><input id="modbus" name="modbus_address" type="number" min="1" max="247" /></div></>}
+      <div className="form-field"><label htmlFor="device-code">รหัสอุปกรณ์</label><input id="device-code" name="device_code" pattern="[A-Za-z0-9._-]+" title="ใช้ได้เฉพาะตัวอักษรอังกฤษ ตัวเลข และเครื่องหมาย . _ -" required placeholder={kind === "station" ? "WS-001" : "SOIL-001"} /></div>
+      <div className="form-field"><label htmlFor="display-name">ชื่ออุปกรณ์</label><input id="display-name" name="display_name" required /></div>
+      <div className="form-field"><label htmlFor="device-plot">แปลงที่ติดตั้ง</label><select id="device-plot" name="plot_id"><option value="">ยังไม่กำหนด</option>{plots.map((plot) => <option key={plot.id} value={plot.id}>{plot.name}</option>)}</select></div>
+      <div className="form-field"><label htmlFor="firmware">เวอร์ชันเฟิร์มแวร์</label><input id="firmware" name="firmware_version" placeholder="เช่น 2.0.0" /></div>
+      {kind === "station" ? <><div className="form-field"><label htmlFor="model">รุ่น</label><input id="model" name="model" /></div><div className="form-field"><label htmlFor="serial">หมายเลขเครื่อง (Serial number)</label><input id="serial" name="serial_number" /></div></> : <><div className="form-field"><label htmlFor="sensor-type">ชนิดเซนเซอร์</label><select id="sensor-type" name="sensor_type">{Object.entries(SENSOR_TYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></div><div className="form-field"><label htmlFor="modbus">หมายเลข Modbus (1–247)</label><input id="modbus" name="modbus_address" type="number" min="1" max="247" /></div></>}
     </div>
-    <button className="button button--primary" type="submit">ลงทะเบียนอุปกรณ์</button>
+    <button className="button button--primary" type="submit">บันทึกอุปกรณ์</button>
   </form>;
 }
 
@@ -551,7 +558,7 @@ function DeviceList({
   onEdit,
   onCalibrate,
   onHistory,
-  emptyTitle = "ยังไม่มีอุปกรณ์ประเภทนี้",
+  emptyTitle = "ยังไม่มีอุปกรณ์",
 }: {
   devices: Device[];
   plots: Plot[];
@@ -563,7 +570,7 @@ function DeviceList({
   onHistory?: (device: Device) => void;
   emptyTitle?: string;
 }) {
-  if (devices.length === 0) return <div className="registry-empty"><Cpu /><h3>{emptyTitle}</h3><p>รายการที่ลงทะเบียนจะปรากฏพร้อมรหัสและสถานะการใช้งาน</p></div>;
+  if (devices.length === 0) return <div className="registry-empty"><Cpu /><h3>{emptyTitle}</h3><p>เมื่อเพิ่มอุปกรณ์แล้ว รายการจะแสดงที่นี่</p></div>;
   return (
     <div className="device-table" role="list">
       {devices.map((device) => {
@@ -577,14 +584,14 @@ function DeviceList({
               <code>{device.device_code}</code>
             </div>
             <div>
-              <span className="device-row__label">ตำแหน่ง</span>
-              <strong>{plotName || "ยังไม่กำหนดแปลง"}</strong>
+              <span className="device-row__label">แปลงที่ติดตั้ง</span>
+              <strong>{plotName || "ยังไม่กำหนด"}</strong>
             </div>
             <div>
               <span className="device-row__label">รายละเอียด</span>
-              <strong>{device.kind === "SOIL_SENSOR" ? `${device.sensor_type}${device.modbus_address ? ` · Addr ${device.modbus_address}` : ""}` : device.model || "ไม่ระบุรุ่น"}</strong>
+              <strong>{device.kind === "SOIL_SENSOR" ? `${SENSOR_TYPE_LABELS[device.sensor_type ?? ""] ?? "ไม่ระบุชนิด"}${device.modbus_address ? ` · Modbus ${device.modbus_address}` : ""}` : device.model || "ไม่ระบุรุ่น"}</strong>
             </div>
-            <span className={`registry-status${device.status === "ACTIVE" ? " registry-status--active" : " registry-status--off"}`}>{device.status === "ACTIVE" ? "ใช้งาน" : "ยกเลิกแล้ว"}</span>
+            <span className={`registry-status${device.status === "ACTIVE" ? " registry-status--active" : " registry-status--off"}`}>{device.status === "ACTIVE" ? "ใช้งานอยู่" : "เลิกใช้แล้ว"}</span>
             <div className="device-row__actions" style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
               {device.status === "ACTIVE" && onEdit && (
                 <button className="button button--secondary" style={{ minHeight: 38, padding: "4px 8px" }} onClick={() => onEdit(device)} title="แก้ไข">
@@ -603,12 +610,12 @@ function DeviceList({
               )}
               {device.kind === "WEATHER_STATION" && device.status === "ACTIVE" && (
                 <button className="button button--secondary" disabled={workingId === device.id} onClick={() => onCredential(device)}>
-                  <KeyRound />Credential
+                  <KeyRound />สร้างรหัสเชื่อมต่อใหม่
                 </button>
               )}
               {device.status === "ACTIVE" && (
                 <button className="button button--danger" disabled={workingId === device.id} onClick={() => onDecommission(device)}>
-                  <Unplug />ยกเลิก
+                  <Unplug />เลิกใช้
                 </button>
               )}
             </div>

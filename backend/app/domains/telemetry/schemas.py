@@ -155,7 +155,7 @@ class DataGapItem(BaseModel):
     duration_seconds: float
     duration_formatted: str
     severity: str = "MINOR"  # MINOR, MODERATE, CRITICAL
-    probable_cause: str = "ขาดการส่งข้อมูล (No Telemetry)"
+    probable_cause: str = "ไม่มีข้อมูลส่งเข้ามา"
 
 
 class StationGapSummary(BaseModel):

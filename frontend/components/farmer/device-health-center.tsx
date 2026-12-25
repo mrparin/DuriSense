@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import { DEVICE_STATUS_LABELS, SENSOR_TYPE_LABELS } from "./device-labels";
 
 export type Farm = { id: string; name: string };
 
@@ -134,6 +135,11 @@ export type OfflineCheckResult = {
   alerts_triggered: number;
 };
 
+const BATTERY_LABELS: Record<string, string> = { GOOD: "ดี", FAIR: "พอใช้", LOW: "ต่ำ", CRITICAL: "ต่ำมาก" };
+const SIGNAL_LABELS: Record<string, string> = { EXCELLENT: "ดีมาก", GOOD: "ดี", FAIR: "พอใช้", POOR: "อ่อนมาก" };
+const SEVERITY_LABELS: Record<string, string> = { CRITICAL: "รุนแรง", MODERATE: "ปานกลาง", MINOR: "เล็กน้อย" };
+const NO_DATA = "ไม่มีข้อมูล";
+
 export function DeviceHealthCenter({
   farms,
   selectedFarmId,
@@ -180,7 +186,7 @@ export function DeviceHealthCenter({
       })
       .catch(() => {
         if (!cancelled) {
-          setError("ไม่สามารถโหลดข้อมูลสรุปสุขภาพอุปกรณ์ได้");
+          setError("โหลดสถานะอุปกรณ์ไม่สำเร็จ");
           setLoading(false);
         }
       });
@@ -209,7 +215,7 @@ export function DeviceHealthCenter({
       })
       .catch(() => {
         if (!cancelled) {
-          setError("ไม่สามารถโหลดรายงานข้อมูลขาดช่วงได้");
+          setError("โหลดรายการช่วงที่ข้อมูลขาดหายไม่สำเร็จ");
           setGapsLoading(false);
         }
       });
@@ -226,7 +232,7 @@ export function DeviceHealthCenter({
         setSummary(data);
         setError("");
       })
-      .catch(() => setError("ไม่สามารถโหลดข้อมูลสรุปสุขภาพอุปกรณ์ได้"))
+      .catch(() => setError("โหลดสถานะอุปกรณ์ไม่สำเร็จ"))
       .finally(() => setLoading(false));
 
     if (activeTab === "gaps") {
@@ -240,7 +246,7 @@ export function DeviceHealthCenter({
       }`;
       apiFetch<DataGapReport>(url)
         .then((data) => setGapReport(data))
-        .catch(() => setError("ไม่สามารถโหลดรายงานข้อมูลขาดช่วงได้"))
+        .catch(() => setError("โหลดรายการช่วงที่ข้อมูลขาดหายไม่สำเร็จ"))
         .finally(() => setGapsLoading(false));
     }
   }, [selectedFarmId, activeTab, timeRangeHours, thresholdMinutes, filterStationId]);
@@ -254,7 +260,7 @@ export function DeviceHealthCenter({
       const data = await apiFetch<DeviceHealthDetail>(`/devices/${stationId}/health/detail`);
       setHealthDetail(data);
     } catch {
-      setError("ไม่สามารถโหลดรายละเอียดสุขภาพอุปกรณ์ได้");
+      setError("โหลดประวัติอุปกรณ์ไม่สำเร็จ");
     } finally {
       setDetailLoading(false);
     }
@@ -270,11 +276,11 @@ export function DeviceHealthCenter({
         { method: "POST" }
       );
       setNotice(
-        `ตรวจสอบสถานะอุปกรณ์ ${res.total_devices_checked} ตัวเรียบร้อย: พบออฟไลน์ ${res.offline_devices_count} ตัว, สร้างแจ้งเตือนใหม่ ${res.alerts_triggered} รายการ`
+        `ตรวจแล้ว ${res.total_devices_checked} สถานี ขาดการติดต่อ ${res.offline_devices_count} สถานี และแจ้งเตือนใหม่ ${res.alerts_triggered} รายการ`
       );
       refreshAll();
     } catch {
-      setError("เกิดข้อผิดพลาดในการตรวจสอบสถานะออฟไลน์");
+      setError("ตรวจสอบการเชื่อมต่อไม่สำเร็จ กรุณาลองอีกครั้ง");
     } finally {
       setCheckingOffline(false);
     }
@@ -347,14 +353,14 @@ export function DeviceHealthCenter({
                 letterSpacing: "0.05em",
               }}
             >
-              Phase 2B: Device Health & Data Gap
+              อุปกรณ์ในสวน
             </span>
           </div>
           <h1 style={{ fontSize: "1.75rem", fontWeight: 800, color: "var(--text-primary)", margin: 0 }}>
-            สุขภาพอุปกรณ์ & สัญญาณขาดช่วง
+            สถานะอุปกรณ์
           </h1>
           <p style={{ fontSize: "0.95rem", color: "var(--text-secondary)", margin: "0.25rem 0 0" }}>
-            ตรวจสอบการเชื่อมต่อ แบตเตอรี่ ระดับสัญญาณ RSSI และตรวจจับช่องว่างเวลาข้อมูลเซนเซอร์ขาดหาย — {selectedFarmName}
+            ดูว่าอุปกรณ์ยังส่งข้อมูลตามปกติหรือไม่ แบตเตอรี่เหลือเท่าไร สัญญาณแรงแค่ไหน และข้อมูลขาดหายไปช่วงใดบ้าง · {selectedFarmName}
           </p>
         </div>
 
@@ -406,7 +412,7 @@ export function DeviceHealthCenter({
             ) : (
               <Radio style={{ width: 16, height: 16 }} />
             )}
-            ตรวจสถานะออฟไลน์ทันที
+            ตรวจสอบการเชื่อมต่อ
           </button>
 
           {/* Switch to Registry button if provided */}
@@ -428,7 +434,7 @@ export function DeviceHealthCenter({
               }}
             >
               <Cpu style={{ width: 16, height: 16 }} />
-              จัดการทะเบียนอุปกรณ์
+              เพิ่มหรือแก้ไขอุปกรณ์
             </button>
           )}
 
@@ -446,7 +452,7 @@ export function DeviceHealthCenter({
               background: "var(--surface-card)",
               cursor: "pointer",
             }}
-            title="รีเฟรชข้อมูล"
+            title="โหลดข้อมูลใหม่"
           >
             <RefreshCw style={{ width: 16, height: 16, color: "var(--text-secondary)" }} />
           </button>
@@ -535,7 +541,7 @@ export function DeviceHealthCenter({
           }}
         >
           <Activity style={{ width: 18, height: 18 }} />
-          สุขภาพอุปกรณ์และระดับสัญญาณ
+          การเชื่อมต่อและแบตเตอรี่
         </button>
 
         <button
@@ -556,7 +562,7 @@ export function DeviceHealthCenter({
           }}
         >
           <WifiOff style={{ width: 18, height: 18 }} />
-          รายงานสัญญาณและข้อมูลขาดช่วง (Data Gap)
+          ช่วงที่ข้อมูลขาดหาย
         </button>
       </div>
 
@@ -586,7 +592,7 @@ export function DeviceHealthCenter({
             >
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                 <span style={{ fontSize: "0.85rem", fontWeight: 700, color: "var(--text-secondary)" }}>
-                  สถานีออนไลน์ปกติ
+                  ทำงานปกติ
                 </span>
                 <span
                   style={{
@@ -610,7 +616,7 @@ export function DeviceHealthCenter({
                 </span>
               </div>
               <div style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
-                ส่งข้อมูลสม่ำเสมอภายใน 15 นาที
+                ส่งข้อมูลเข้ามาภายใน 15 นาทีที่ผ่านมา
               </div>
             </div>
 
@@ -629,7 +635,7 @@ export function DeviceHealthCenter({
             >
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                 <span style={{ fontSize: "0.85rem", fontWeight: 700, color: "var(--text-secondary)" }}>
-                  เฝ้าระวัง (เสื่อมถอย)
+                  ควรตรวจสอบ
                 </span>
                 <span
                   style={{
@@ -653,7 +659,7 @@ export function DeviceHealthCenter({
                 </span>
               </div>
               <div style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
-                แบตเตอรี่ต่ำกว่า 20% หรือ RSSI &lt; -85dBm
+                แบตเตอรี่ต่ำกว่า 20% สัญญาณอ่อนมาก หรือไม่ได้ส่งข้อมูลเกิน 15 นาที
               </div>
             </div>
 
@@ -672,7 +678,7 @@ export function DeviceHealthCenter({
             >
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                 <span style={{ fontSize: "0.85rem", fontWeight: 700, color: "var(--text-secondary)" }}>
-                  สถานีออฟไลน์ (หลุดติดต่อ)
+                  ขาดการติดต่อ
                 </span>
                 <span
                   style={{
@@ -696,7 +702,7 @@ export function DeviceHealthCenter({
                 </span>
               </div>
               <div style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
-                ไม่ส่งข้อมูลเกิน 60 นาที
+                ไม่ได้ส่งข้อมูลเกิน 1 ชั่วโมง
               </div>
             </div>
 
@@ -715,7 +721,7 @@ export function DeviceHealthCenter({
             >
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                 <span style={{ fontSize: "0.85rem", fontWeight: 700, color: "var(--text-secondary)" }}>
-                  เซนเซอร์วัดดินในสวน
+                  เซนเซอร์วัดดิน
                 </span>
                 <span
                   style={{
@@ -739,7 +745,7 @@ export function DeviceHealthCenter({
                 </span>
               </div>
               <div style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
-                โพรบวัดดิน NPK / ความชื้นที่ติดตั้ง
+                จำนวนที่ใช้งานอยู่ในสวนนี้
               </div>
             </div>
           </div>
@@ -748,7 +754,7 @@ export function DeviceHealthCenter({
           <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <h2 style={{ fontSize: "1.25rem", fontWeight: 700, color: "var(--text-primary)", margin: 0 }}>
-                สถานีตรวจวัดอากาศและแปลง ({summary?.stations.length || 0})
+                สถานีตรวจอากาศ ({summary?.stations.length || 0})
               </h2>
             </div>
 
@@ -765,7 +771,7 @@ export function DeviceHealthCenter({
                 <LoaderCircle
                   style={{ width: 28, height: 28, color: "var(--brand-600)", animation: "spin 1s linear infinite" }}
                 />
-                <p style={{ marginTop: "0.5rem", color: "var(--text-secondary)" }}>กำลังโหลดสถานะสุขภาพอุปกรณ์...</p>
+                <p style={{ marginTop: "0.5rem", color: "var(--text-secondary)" }}>กำลังโหลดสถานะอุปกรณ์...</p>
               </div>
             ) : !summary || summary.stations.length === 0 ? (
               <div
@@ -778,9 +784,9 @@ export function DeviceHealthCenter({
                 }}
               >
                 <Cpu style={{ width: 36, height: 36, color: "var(--text-muted)", margin: "0 auto 0.5rem" }} />
-                <p style={{ fontWeight: 600, color: "var(--text-primary)" }}>ยังไม่พบสถานีตรวจวัดในสวนนี้</p>
+                <p style={{ fontWeight: 600, color: "var(--text-primary)" }}>สวนนี้ยังไม่มีสถานีตรวจอากาศ</p>
                 <p style={{ fontSize: "0.85rem", color: "var(--text-secondary)" }}>
-                  ลงทะเบียนสถานีสภาพอากาศใหม่ได้ที่หน้าจัดการทะเบียนอุปกรณ์
+                  เพิ่มสถานีได้ที่แท็บ “จัดการอุปกรณ์”
                 </p>
               </div>
             ) : (
@@ -800,16 +806,7 @@ export function DeviceHealthCenter({
                     battPct == null ? "#9ca3af" : battPct >= 50 ? "#16a34a" : battPct >= 20 ? "#d97706" : "#dc2626";
 
                   const rssi = st.rssi_dbm ?? null;
-                  const rssiLabel =
-                    st.signal_quality === "EXCELLENT"
-                      ? "ดีเยี่ยม"
-                      : st.signal_quality === "GOOD"
-                      ? "ดี"
-                      : st.signal_quality === "FAIR"
-                      ? "พอใช้"
-                      : st.signal_quality === "POOR"
-                      ? "อ่อนวิกฤต"
-                      : "ไม่ทราบ";
+                  const rssiLabel = SIGNAL_LABELS[st.signal_quality] ?? "";
 
                   return (
                     <div
@@ -843,7 +840,7 @@ export function DeviceHealthCenter({
                               {st.station_code}
                             </span>
                             <span style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
-                              {st.plot_name || "ไม่ได้ระบุแปลง"}
+                              {st.plot_name ? `แปลง ${st.plot_name}` : "ยังไม่ได้ระบุแปลง"}
                             </span>
                           </div>
                           <h3 style={{ fontSize: "1.1rem", fontWeight: 700, margin: "0.25rem 0 0", color: "var(--text-primary)" }}>
@@ -861,6 +858,8 @@ export function DeviceHealthCenter({
                             fontWeight: 700,
                             padding: "4px 10px",
                             borderRadius: "999px",
+                            whiteSpace: "nowrap",
+                            flexShrink: 0,
                             background: isOnline ? "#dcfce7" : isDegraded ? "#fef3c7" : "#fee2e2",
                             color: isOnline ? "#166534" : isDegraded ? "#92400e" : "#991b1b",
                             border: `1px solid ${isOnline ? "#86efac" : isDegraded ? "#fde68a" : "#fca5a5"}`,
@@ -874,7 +873,7 @@ export function DeviceHealthCenter({
                               background: isOnline ? "#16a34a" : isDegraded ? "#d97706" : "#dc2626",
                             }}
                           />
-                          {isOnline ? "ออนไลน์" : isDegraded ? "เสื่อมถอย" : "ออฟไลน์"}
+                          {DEVICE_STATUS_LABELS[st.status] ?? st.status}
                         </span>
                       </div>
 
@@ -893,10 +892,10 @@ export function DeviceHealthCenter({
                         <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
                           <div style={{ display: "flex", alignItems: "center", gap: "0.35rem", fontSize: "0.75rem", color: "var(--text-secondary)" }}>
                             <Battery style={{ width: 14, height: 14, color: battColor }} />
-                            <span>ระดับแบตเตอรี่</span>
+                            <span>แบตเตอรี่</span>
                           </div>
                           <div style={{ fontSize: "1.1rem", fontWeight: 800, color: battColor }}>
-                            {battPct != null ? `${battPct.toFixed(1)}%` : "N/A"}
+                            {battPct != null ? `${battPct.toFixed(1)}%` : NO_DATA}
                           </div>
                           {/* Battery Bar */}
                           <div
@@ -922,10 +921,10 @@ export function DeviceHealthCenter({
                         <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
                           <div style={{ display: "flex", alignItems: "center", gap: "0.35rem", fontSize: "0.75rem", color: "var(--text-secondary)" }}>
                             <Radio style={{ width: 14, height: 14, color: "var(--text-secondary)" }} />
-                            <span>สัญญาณ (RSSI)</span>
+                            <span>ความแรงสัญญาณ</span>
                           </div>
                           <div style={{ fontSize: "1.1rem", fontWeight: 800, color: "var(--text-primary)" }}>
-                            {rssi != null ? `${rssi} dBm` : "N/A"}
+                            {rssi != null ? `${rssi} dBm` : NO_DATA}
                           </div>
                           <span style={{ fontSize: "0.75rem", fontWeight: 600, color: "var(--text-muted)" }}>
                             {rssiLabel}
@@ -946,7 +945,7 @@ export function DeviceHealthCenter({
                         }}
                       >
                         <div>
-                          <span>พบข้อมูลล่าสุด: </span>
+                          <span>ส่งข้อมูลล่าสุด: </span>
                           <span style={{ fontWeight: 600, color: "var(--text-primary)" }}>
                             {st.last_seen
                               ? new Date(st.last_seen).toLocaleTimeString("th-TH", {
@@ -954,7 +953,7 @@ export function DeviceHealthCenter({
                                   minute: "2-digit",
                                   second: "2-digit",
                                 })
-                              : "ไม่เคยพบ"}
+                              : "ยังไม่เคยส่ง"}
                           </span>
                         </div>
 
@@ -974,7 +973,7 @@ export function DeviceHealthCenter({
                           }}
                         >
                           <Eye style={{ width: 14, height: 14 }} />
-                          ดูประวัติสุขภาพ
+                          ดูประวัติ
                         </button>
                       </div>
                     </div>
@@ -987,7 +986,7 @@ export function DeviceHealthCenter({
           {/* Soil Sensors Health Section */}
           <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
             <h2 style={{ fontSize: "1.25rem", fontWeight: 700, color: "var(--text-primary)", margin: 0 }}>
-              สถานะเซนเซอร์วัดดินในสวน ({summary?.sensors.length || 0})
+              เซนเซอร์วัดดิน ({summary?.sensors.length || 0})
             </h2>
 
             {!summary || summary.sensors.length === 0 ? (
@@ -1001,7 +1000,7 @@ export function DeviceHealthCenter({
                   color: "var(--text-secondary)",
                 }}
               >
-                ยังไม่มีการบันทึกเซนเซอร์วัดดินในระบบ
+                สวนนี้ยังไม่มีเซนเซอร์วัดดิน
               </div>
             ) : (
               <div
@@ -1016,11 +1015,11 @@ export function DeviceHealthCenter({
                   <thead>
                     <tr style={{ background: "var(--surface-sunken)", borderBottom: "1px solid var(--border-subtle)" }}>
                       <th style={{ padding: "0.75rem 1rem", fontWeight: 700, color: "var(--text-secondary)" }}>รหัสอุปกรณ์</th>
-                      <th style={{ padding: "0.75rem 1rem", fontWeight: 700, color: "var(--text-secondary)" }}>ชื่อเรียก</th>
-                      <th style={{ padding: "0.75rem 1rem", fontWeight: 700, color: "var(--text-secondary)" }}>ประเภทโพรบ</th>
-                      <th style={{ padding: "0.75rem 1rem", fontWeight: 700, color: "var(--text-secondary)" }}>แปลงที่ติดตั้ง</th>
-                      <th style={{ padding: "0.75rem 1rem", fontWeight: 700, color: "var(--text-secondary)" }}>สถานะสัญญาณ</th>
-                      <th style={{ padding: "0.75rem 1rem", fontWeight: 700, color: "var(--text-secondary)" }}>เวลาที่รับข้อมูลล่าสุด</th>
+                      <th style={{ padding: "0.75rem 1rem", fontWeight: 700, color: "var(--text-secondary)" }}>ชื่ออุปกรณ์</th>
+                      <th style={{ padding: "0.75rem 1rem", fontWeight: 700, color: "var(--text-secondary)" }}>ชนิด</th>
+                      <th style={{ padding: "0.75rem 1rem", fontWeight: 700, color: "var(--text-secondary)" }}>แปลง</th>
+                      <th style={{ padding: "0.75rem 1rem", fontWeight: 700, color: "var(--text-secondary)" }}>สถานะ</th>
+                      <th style={{ padding: "0.75rem 1rem", fontWeight: 700, color: "var(--text-secondary)" }}>ส่งข้อมูลล่าสุด</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1044,7 +1043,7 @@ export function DeviceHealthCenter({
                                 borderRadius: "4px",
                               }}
                             >
-                              {s.sensor_type}
+                              {SENSOR_TYPE_LABELS[s.sensor_type] ?? s.sensor_type}
                             </span>
                           </td>
                           <td style={{ padding: "0.75rem 1rem", color: "var(--text-secondary)" }}>
@@ -1060,6 +1059,8 @@ export function DeviceHealthCenter({
                                 fontWeight: 700,
                                 padding: "2px 8px",
                                 borderRadius: "999px",
+                                whiteSpace: "nowrap",
+                                flexShrink: 0,
                                 background: isOnline ? "#dcfce7" : "#fee2e2",
                                 color: isOnline ? "#166534" : "#991b1b",
                               }}
@@ -1072,7 +1073,7 @@ export function DeviceHealthCenter({
                                   background: isOnline ? "#16a34a" : "#dc2626",
                                 }}
                               />
-                              {isOnline ? "ปกติ" : "ขาดการส่งข้อมูล"}
+                              {DEVICE_STATUS_LABELS[s.status] ?? s.status}
                             </span>
                           </td>
                           <td style={{ padding: "0.75rem 1rem", color: "var(--text-secondary)", fontSize: "0.85rem" }}>
@@ -1081,7 +1082,7 @@ export function DeviceHealthCenter({
                                   dateStyle: "short",
                                   timeStyle: "short",
                                 })
-                              : "ยังไม่มีข้อมูล"}
+                              : "ยังไม่เคยส่ง"}
                           </td>
                         </tr>
                       );
@@ -1114,7 +1115,7 @@ export function DeviceHealthCenter({
             <div style={{ display: "flex", alignItems: "center", gap: "1rem", flexWrap: "wrap" }}>
               {/* Time Range */}
               <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                <span style={{ fontSize: "0.85rem", fontWeight: 700, color: "var(--text-secondary)" }}>ช่วงเวลา:</span>
+                <span style={{ fontSize: "0.85rem", fontWeight: 700, color: "var(--text-secondary)" }}>ดูย้อนหลัง:</span>
                 <div style={{ display: "flex", background: "var(--surface-sunken)", padding: "2px", borderRadius: "8px" }}>
                   {[
                     { label: "24 ชม.", val: 24 },
@@ -1143,7 +1144,7 @@ export function DeviceHealthCenter({
 
               {/* Threshold */}
               <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                <span style={{ fontSize: "0.85rem", fontWeight: 700, color: "var(--text-secondary)" }}>เกณฑ์ตัดสิน Gap:</span>
+                <span style={{ fontSize: "0.85rem", fontWeight: 700, color: "var(--text-secondary)" }}>นับเมื่อข้อมูลหายตั้งแต่:</span>
                 <select
                   value={thresholdMinutes}
                   onChange={(e) => setThresholdMinutes(Number(e.target.value))}
@@ -1157,8 +1158,8 @@ export function DeviceHealthCenter({
                   }}
                 >
                   <option value={15}>15 นาที</option>
-                  <option value={30}>30 นาที (มาตรฐาน)</option>
-                  <option value={60}>60 นาที (1 ชม.)</option>
+                  <option value={30}>30 นาที (ค่าเริ่มต้น)</option>
+                  <option value={60}>1 ชั่วโมง</option>
                   <option value={120}>2 ชั่วโมง</option>
                 </select>
               </div>
@@ -1209,7 +1210,7 @@ export function DeviceHealthCenter({
               }}
             >
               <Download style={{ width: 15, height: 15 }} />
-              ส่งออก CSV
+              ดาวน์โหลด CSV
             </button>
           </div>
 
@@ -1235,7 +1236,7 @@ export function DeviceHealthCenter({
               }}
             >
               <span style={{ fontSize: "0.85rem", fontWeight: 700, color: "var(--text-secondary)" }}>
-                ความสมบูรณ์ของข้อมูลรวม (Data Completeness)
+                ได้รับข้อมูลครบ
               </span>
               <div
                 style={{
@@ -1281,7 +1282,7 @@ export function DeviceHealthCenter({
               }}
             >
               <span style={{ fontSize: "0.85rem", fontWeight: 700, color: "var(--text-secondary)" }}>
-                เวลารวมที่สัญญาณขาดหาย
+                รวมเวลาที่ข้อมูลขาดหาย
               </span>
               <div style={{ fontSize: "1.8rem", fontWeight: 800, color: "var(--text-primary)" }}>
                 {gapReport
@@ -1289,7 +1290,7 @@ export function DeviceHealthCenter({
                   : "-"}
               </div>
               <div style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
-                สะสมตลอดช่วง {timeRangeHours < 24 ? `${timeRangeHours} ชั่วโมง` : `${timeRangeHours / 24} วัน`}
+                ในช่วง {timeRangeHours <= 24 ? `${timeRangeHours} ชั่วโมง` : `${timeRangeHours / 24} วัน`}ที่ผ่านมา
               </div>
             </div>
 
@@ -1307,7 +1308,7 @@ export function DeviceHealthCenter({
               }}
             >
               <span style={{ fontSize: "0.85rem", fontWeight: 700, color: "var(--text-secondary)" }}>
-                จำนวนรอบที่ข้อมูลขาดช่วง
+                จำนวนครั้งที่ข้อมูลขาดหาย
               </span>
               <div style={{ fontSize: "2rem", fontWeight: 800, color: (gapReport?.total_gaps_count ?? 0) > 0 ? "#d97706" : "#16a34a" }}>
                 {gapReport ? gapReport.total_gaps_count : "-"}
@@ -1316,7 +1317,7 @@ export function DeviceHealthCenter({
                 </span>
               </div>
               <div style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
-                ช่วงที่หยุดส่งสัญญาณเกิน {thresholdMinutes} นาที
+                นับเฉพาะครั้งที่หายไปตั้งแต่ {thresholdMinutes} นาทีขึ้นไป
               </div>
             </div>
           </div>
@@ -1335,7 +1336,7 @@ export function DeviceHealthCenter({
               }}
             >
               <h3 style={{ fontSize: "1.1rem", fontWeight: 700, margin: 0, color: "var(--text-primary)" }}>
-                อัตราความสมบูรณ์ของสัญญาณแยกตามสถานี
+                ข้อมูลที่ได้รับจากแต่ละสถานี
               </h3>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "1rem" }}>
                 {gapReport.stations_summary.map((st) => (
@@ -1374,7 +1375,7 @@ export function DeviceHealthCenter({
                       />
                     </div>
                     <div style={{ fontSize: "0.75rem", color: "var(--text-secondary)", display: "flex", justifyContent: "space-between" }}>
-                      <span>พบ Gap {st.total_gaps} ครั้ง</span>
+                      <span>ขาดหาย {st.total_gaps} ครั้ง</span>
                       <span>รวม {(st.total_gap_seconds / 3600).toFixed(1)} ชม.</span>
                     </div>
                   </div>
@@ -1386,7 +1387,7 @@ export function DeviceHealthCenter({
           {/* Data Gaps Detail Table */}
           <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
             <h3 style={{ fontSize: "1.2rem", fontWeight: 700, color: "var(--text-primary)", margin: 0 }}>
-              รายการบันทึกสัญญาณขาดหาย (Data Gaps Breakdown)
+              รายการช่วงที่ข้อมูลขาดหาย
             </h3>
 
             {gapsLoading ? (
@@ -1402,7 +1403,7 @@ export function DeviceHealthCenter({
                 <LoaderCircle
                   style={{ width: 28, height: 28, color: "var(--brand-600)", animation: "spin 1s linear infinite" }}
                 />
-                <p style={{ marginTop: "0.5rem", color: "var(--text-secondary)" }}>กำลังวิเคราะห์ช่วงเวลาที่ข้อมูลขาดหาย...</p>
+                <p style={{ marginTop: "0.5rem", color: "var(--text-secondary)" }}>กำลังค้นหาช่วงที่ข้อมูลขาดหาย...</p>
               </div>
             ) : !gapReport || gapReport.gaps.length === 0 ? (
               <div
@@ -1416,10 +1417,10 @@ export function DeviceHealthCenter({
               >
                 <CheckCircle2 style={{ width: 36, height: 36, color: "#16a34a", margin: "0 auto 0.5rem" }} />
                 <p style={{ fontWeight: 700, color: "var(--text-primary)", fontSize: "1.1rem" }}>
-                  สัญญาณสมบูรณ์ 100% ไม่พบ Data Gap ในช่วงเวลานี้
+                  ไม่พบช่วงที่ข้อมูลขาดหาย
                 </p>
                 <p style={{ fontSize: "0.85rem", color: "var(--text-secondary)" }}>
-                  ทุกสถานีส่งข้อมูลสภาพอากาศและเซนเซอร์ดินเข้ามาตามรอบเวลาปกติ
+                  สถานีส่งข้อมูลเข้ามาต่อเนื่องตลอดช่วงเวลาที่เลือก
                 </p>
               </div>
             ) : (
@@ -1435,10 +1436,10 @@ export function DeviceHealthCenter({
                   <thead>
                     <tr style={{ background: "var(--surface-sunken)", borderBottom: "1px solid var(--border-subtle)" }}>
                       <th style={{ padding: "0.75rem 1rem", fontWeight: 700, color: "var(--text-secondary)" }}>สถานี / แปลง</th>
-                      <th style={{ padding: "0.75rem 1rem", fontWeight: 700, color: "var(--text-secondary)" }}>ช่วงเวลาที่ขาดหาย</th>
-                      <th style={{ padding: "0.75rem 1rem", fontWeight: 700, color: "var(--text-secondary)" }}>ระยะเวลา</th>
-                      <th style={{ padding: "0.75rem 1rem", fontWeight: 700, color: "var(--text-secondary)" }}>ระดับความรุนแรง</th>
-                      <th style={{ padding: "0.75rem 1rem", fontWeight: 700, color: "var(--text-secondary)" }}>สาเหตุที่คาดการณ์</th>
+                      <th style={{ padding: "0.75rem 1rem", fontWeight: 700, color: "var(--text-secondary)" }}>ช่วงที่ข้อมูลขาดหาย</th>
+                      <th style={{ padding: "0.75rem 1rem", fontWeight: 700, color: "var(--text-secondary)" }}>หายไปนาน</th>
+                      <th style={{ padding: "0.75rem 1rem", fontWeight: 700, color: "var(--text-secondary)" }}>ความรุนแรง</th>
+                      <th style={{ padding: "0.75rem 1rem", fontWeight: 700, color: "var(--text-secondary)" }}>สาเหตุที่เป็นไปได้</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1450,7 +1451,7 @@ export function DeviceHealthCenter({
                           <td style={{ padding: "0.75rem 1rem" }}>
                             <div style={{ fontWeight: 700, color: "var(--brand-700)" }}>{gap.station_code}</div>
                             <div style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
-                              {gap.station_name} • {gap.plot_name || "ไม่ระบุแปลง"}
+                              {gap.station_name} • {gap.plot_name ? `แปลง ${gap.plot_name}` : "ยังไม่ได้ระบุแปลง"}
                             </div>
                           </td>
                           <td style={{ padding: "0.75rem 1rem", color: "var(--text-primary)" }}>
@@ -1472,11 +1473,13 @@ export function DeviceHealthCenter({
                                 fontWeight: 800,
                                 padding: "3px 8px",
                                 borderRadius: "999px",
+                                whiteSpace: "nowrap",
+                                flexShrink: 0,
                                 background: isCrit ? "#fee2e2" : isMod ? "#ffedd5" : "#fef3c7",
                                 color: isCrit ? "#991b1b" : isMod ? "#9a3412" : "#92400e",
                               }}
                             >
-                              {gap.severity}
+                              {SEVERITY_LABELS[gap.severity] ?? gap.severity}
                             </span>
                           </td>
                           <td style={{ padding: "0.75rem 1rem", color: "var(--text-secondary)", fontSize: "0.85rem" }}>
@@ -1513,7 +1516,7 @@ export function DeviceHealthCenter({
         >
           <div
             style={{
-              background: "var(--surface-card)",
+              background: "var(--canvas)",
               borderRadius: "16px",
               border: "1px solid var(--border-subtle)",
               width: "100%",
@@ -1537,7 +1540,7 @@ export function DeviceHealthCenter({
             >
               <div>
                 <h3 style={{ fontSize: "1.25rem", fontWeight: 800, margin: 0, color: "var(--text-primary)" }}>
-                  ประวัติสุขภาพและสัญญาณอุปกรณ์เชิงลึก
+                  ประวัติการทำงานของอุปกรณ์
                 </h3>
                 <span style={{ fontSize: "0.85rem", color: "var(--text-muted)" }}>
                   รหัสอุปกรณ์: {healthDetail?.device_code || selectedStationId}
@@ -1563,7 +1566,7 @@ export function DeviceHealthCenter({
                   <LoaderCircle
                     style={{ width: 28, height: 28, color: "var(--brand-600)", animation: "spin 1s linear infinite" }}
                   />
-                  <p style={{ marginTop: "0.5rem", color: "var(--text-secondary)" }}>กำลังโหลดประวัติสุขภาพ...</p>
+                  <p style={{ marginTop: "0.5rem", color: "var(--text-secondary)" }}>กำลังโหลดประวัติ...</p>
                 </div>
               ) : healthDetail ? (
                 <>
@@ -1595,7 +1598,7 @@ export function DeviceHealthCenter({
                         {healthDetail.display_name}
                       </div>
                       <div style={{ fontSize: "0.85rem", color: "var(--text-secondary)" }}>
-                        แปลง: {healthDetail.plot_name || "ไม่ได้ระบุ"} • เฟิร์มแวร์: {healthDetail.firmware_version || "2.1.0"}
+                        แปลง: {healthDetail.plot_name || "ยังไม่ได้ระบุ"} • เวอร์ชันเฟิร์มแวร์: {healthDetail.firmware_version || NO_DATA}
                       </div>
                     </div>
 
@@ -1605,6 +1608,8 @@ export function DeviceHealthCenter({
                         fontSize: "0.85rem",
                         padding: "4px 10px",
                         borderRadius: "999px",
+                        whiteSpace: "nowrap",
+                        flexShrink: 0,
                         background: "#ffffff",
                         color:
                           healthDetail.status === "ONLINE"
@@ -1615,9 +1620,9 @@ export function DeviceHealthCenter({
                       }}
                     >
                       {healthDetail.status === "ONLINE"
-                        ? "🟢 ออนไลน์ปกติ"
+                        ? "🟢 ทำงานปกติ"
                         : healthDetail.status === "DEGRADED"
-                        ? "🟡 เฝ้าระวัง"
+                        ? "🟡 ควรตรวจสอบ"
                         : "🔴 ขาดการติดต่อ"}
                     </span>
                   </div>
@@ -1632,34 +1637,34 @@ export function DeviceHealthCenter({
                   >
                     {/* Battery */}
                     <div style={{ background: "var(--surface-sunken)", padding: "1rem", borderRadius: "8px" }}>
-                      <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>แบตเตอรี่ & แรงดัน</span>
+                      <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>แบตเตอรี่</span>
                       <div style={{ fontSize: "1.3rem", fontWeight: 800, color: "var(--text-primary)", margin: "0.25rem 0" }}>
-                        {healthDetail.battery_pct != null ? `${healthDetail.battery_pct}%` : "N/A"}
+                        {healthDetail.battery_pct != null ? `${healthDetail.battery_pct}%` : NO_DATA}
                       </div>
                       <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
-                        แรงดัน: {healthDetail.battery_voltage ? `${healthDetail.battery_voltage}V` : "4.15V"} ({healthDetail.battery_status})
+                        ระดับ: {BATTERY_LABELS[healthDetail.battery_status] ?? NO_DATA} · แรงดัน: {healthDetail.battery_voltage ? `${healthDetail.battery_voltage} V` : NO_DATA}
                       </span>
                     </div>
 
                     {/* Signal */}
                     <div style={{ background: "var(--surface-sunken)", padding: "1rem", borderRadius: "8px" }}>
-                      <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>ระดับสัญญาณ RSSI</span>
+                      <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>ความแรงสัญญาณ</span>
                       <div style={{ fontSize: "1.3rem", fontWeight: 800, color: "var(--text-primary)", margin: "0.25rem 0" }}>
-                        {healthDetail.rssi_dbm != null ? `${healthDetail.rssi_dbm} dBm` : "N/A"}
+                        {healthDetail.rssi_dbm != null ? `${healthDetail.rssi_dbm} dBm` : NO_DATA}
                       </div>
                       <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
-                        คุณภาพสัญญาณ: {healthDetail.signal_quality}
+                        ระดับ: {SIGNAL_LABELS[healthDetail.signal_quality] ?? NO_DATA}
                       </span>
                     </div>
 
                     {/* Uptime */}
                     <div style={{ background: "var(--surface-sunken)", padding: "1rem", borderRadius: "8px" }}>
-                      <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>ระยะเวลาเปิดใช้งาน (Uptime)</span>
+                      <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>เปิดทำงานต่อเนื่องมาแล้ว</span>
                       <div style={{ fontSize: "1.3rem", fontWeight: 800, color: "var(--text-primary)", margin: "0.25rem 0" }}>
                         {healthDetail.uptime_formatted || "-"}
                       </div>
                       <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
-                        {healthDetail.uptime_seconds ? `${healthDetail.uptime_seconds} วินาที` : "ทำงานต่อเนื่อง"}
+                        นับจากเปิดเครื่องครั้งล่าสุด
                       </span>
                     </div>
                   </div>
@@ -1667,19 +1672,19 @@ export function DeviceHealthCenter({
                   {/* Health Telemetry History Table */}
                   <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
                     <h4 style={{ fontSize: "1rem", fontWeight: 700, margin: 0, color: "var(--text-primary)" }}>
-                      บันทึกประวัติการส่งสัญญาณ 10 ครั้งล่าสุด
+                      รายงานสถานะ 10 ครั้งล่าสุด
                     </h4>
 
                     {healthDetail.recent_history.length === 0 ? (
-                      <p style={{ fontSize: "0.85rem", color: "var(--text-muted)" }}>ยังไม่มีบันทึกประวัติสถานะ</p>
+                      <p style={{ fontSize: "0.85rem", color: "var(--text-muted)" }}>ยังไม่มีประวัติ</p>
                     ) : (
                       <div style={{ maxHeight: "240px", overflowY: "auto", border: "1px solid var(--border-subtle)", borderRadius: "8px" }}>
                         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.85rem", textAlign: "left" }}>
                           <thead>
                             <tr style={{ background: "var(--surface-sunken)", borderBottom: "1px solid var(--border-subtle)" }}>
-                              <th style={{ padding: "6px 12px" }}>วัน-เวลา</th>
+                              <th style={{ padding: "6px 12px" }}>เวลา</th>
                               <th style={{ padding: "6px 12px" }}>แบตเตอรี่</th>
-                              <th style={{ padding: "6px 12px" }}>RSSI</th>
+                              <th style={{ padding: "6px 12px" }}>สัญญาณ</th>
                               <th style={{ padding: "6px 12px" }}>สถานะ</th>
                             </tr>
                           </thead>
@@ -1703,7 +1708,7 @@ export function DeviceHealthCenter({
                                       color: h.status === "ONLINE" ? "#16a34a" : "#dc2626",
                                     }}
                                   >
-                                    {h.status}
+                                    {DEVICE_STATUS_LABELS[h.status] ?? h.status}
                                   </span>
                                 </td>
                               </tr>

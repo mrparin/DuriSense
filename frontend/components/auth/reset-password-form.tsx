@@ -43,7 +43,7 @@ export function ResetPasswordForm({ initialState = "valid", token }: { initialSt
       <div className="auth-success auth-success--warning" role="alert">
         <AlertTriangle aria-hidden="true" />
         <h2>{tokenState === "expired" ? "ลิงก์ตั้งรหัสผ่านหมดอายุ" : "ลิงก์ตั้งรหัสผ่านไม่ถูกต้อง"}</h2>
-        <p>ขอลิงก์ใหม่จากหน้าลืมรหัสผ่าน โดยไม่ใช้ลิงก์เดิมซ้ำ</p>
+        <p>ขอลิงก์ใหม่ได้จากหน้าลืมรหัสผ่าน</p>
         <Link className="button button--primary button--full" href="/forgot-password">
           ขอลิงก์ใหม่
           <ArrowRight aria-hidden="true" />
@@ -57,7 +57,7 @@ export function ResetPasswordForm({ initialState = "valid", token }: { initialSt
       <div className="auth-success" role="status">
         <CheckCircle2 aria-hidden="true" />
         <h2>ตั้งรหัสผ่านใหม่แล้ว</h2>
-        <p>รหัสผ่านถูกเปลี่ยนและ session เดิมของบัญชีถูกยกเลิกแล้ว</p>
+        <p>ทุกเครื่องที่เข้าสู่ระบบไว้จะต้องเข้าใหม่ด้วยรหัสผ่านนี้</p>
         <Link className="button button--primary button--full" href="/login">
           ไปหน้าเข้าสู่ระบบ
           <ArrowRight aria-hidden="true" />

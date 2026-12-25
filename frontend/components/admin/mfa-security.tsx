@@ -15,7 +15,7 @@ export function MfaSecurity() {
   async function begin() {
     setBusy(true); setError(""); setCodes([]);
     try { setSetup(await apiFetch<Setup>("/auth/mfa/setup", { method: "POST" })); }
-    catch { setError("เริ่มตั้งค่า MFA ไม่สำเร็จ กรุณาเข้าสู่ระบบใหม่"); }
+    catch { setError("เริ่มตั้งค่าไม่สำเร็จ กรุณาเข้าสู่ระบบใหม่แล้วลองอีกครั้ง"); }
     finally { setBusy(false); }
   }
 
@@ -33,13 +33,13 @@ export function MfaSecurity() {
 
   return (
     <>
-      <div className="admin-title-row"><div><p className="eyebrow">Administrator security</p><h1>ความปลอดภัย Admin</h1><p>หมุนรหัส TOTP และสร้าง recovery code ชุดใหม่เมื่ออุปกรณ์เปลี่ยนหรือรหัสเดิมไม่ปลอดภัย</p></div></div>
+      <div className="admin-title-row"><div><p className="eyebrow">ผู้ดูแลระบบ</p><h1>ความปลอดภัยของบัญชี</h1><p>ตั้งค่าแอปยืนยันตัวตนใหม่เมื่อเปลี่ยนมือถือ หรือเมื่อสงสัยว่ามีคนรู้รหัสเดิม</p></div></div>
       {error && <div className="form-status form-status--danger"><AlertCircle /><div><strong>{error}</strong></div></div>}
       <section className="security-workflow">
-        <div className="security-workflow__summary"><KeyRound /><div><h2>Authenticator และรหัสกู้คืน</h2><p>การยืนยันจะยกเลิก recovery code ชุดเดิมทันที และ session อื่นของบัญชีจะถูกเพิกถอน</p></div><button className="button button--secondary" onClick={begin} disabled={busy}>{busy ? <LoaderCircle className="is-spinning" /> : <RotateCcw />}หมุน MFA</button></div>
+        <div className="security-workflow__summary"><KeyRound /><div><h2>แอปยืนยันตัวตนและรหัสกู้คืน</h2><p>เมื่อตั้งค่าใหม่แล้ว รหัสกู้คืนชุดเดิมจะใช้ไม่ได้ และเครื่องอื่นที่เข้าสู่ระบบอยู่จะออกจากระบบ</p></div><button className="button button--secondary" onClick={begin} disabled={busy}>{busy ? <LoaderCircle className="is-spinning" /> : <RotateCcw />}ตั้งค่าใหม่</button></div>
         {setup && <form className="security-enrollment" onSubmit={confirm}>
-          <div><strong>1. เพิ่มบัญชีในแอป Authenticator</strong><p>ชื่อบัญชี DuriSense ใช้ secret ด้านล่าง กรอกด้วยตนเองหรือเปิด provisioning URI บนอุปกรณ์ที่รองรับ</p><code>{setup.secret}</code><a href={setup.provisioning_uri}>เปิดในแอป Authenticator</a></div>
-          <div className="form-field"><label htmlFor="mfa-otp">2. ยืนยันรหัส 6 หลัก</label><input id="mfa-otp" name="otp" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" required /><button className="button button--primary" disabled={busy}>{busy ? <LoaderCircle className="is-spinning" /> : <CheckCircle2 />}ยืนยันและสร้างรหัสกู้คืน</button></div>
+          <div><strong>1. เพิ่มบัญชีในแอปยืนยันตัวตน</strong><p>เปิดแอป เช่น Google Authenticator แล้วกรอกรหัสด้านล่าง หรือกดลิงก์หากเปิดหน้านี้บนมือถือที่มีแอปอยู่แล้ว</p><code>{setup.secret}</code><a href={setup.provisioning_uri}>เปิดในแอปยืนยันตัวตน</a></div>
+          <div className="form-field"><label htmlFor="mfa-otp">2. กรอกรหัส 6 หลักจากแอป</label><input id="mfa-otp" name="otp" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" required /><button className="button button--primary" disabled={busy}>{busy ? <LoaderCircle className="is-spinning" /> : <CheckCircle2 />}ยืนยันและสร้างรหัสกู้คืน</button></div>
         </form>}
         {codes.length > 0 && <div className="recovery-result" role="status"><h2>บันทึกรหัสกู้คืนชุดนี้ไว้ในที่ปลอดภัย</h2><p>ระบบจะแสดงเพียงครั้งเดียว แต่ละรหัสใช้เข้าสู่ระบบได้หนึ่งครั้ง</p><div>{codes.map((code) => <code key={code}>{code}</code>)}</div></div>}
       </section>

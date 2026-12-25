@@ -7,7 +7,7 @@ export const metadata: Metadata = {
     template: "%s | DuriSense",
   },
   description:
-    "ติดตามสภาพแปลง จัดการอุปกรณ์ และเตรียมการให้น้ำอย่างมีข้อมูลด้วย DuriSense",
+    "ดูสภาพอากาศและดินในแปลงทุเรียน รับการแจ้งเตือน และสั่งปั๊มน้ำได้จากมือถือ",
   applicationName: "DuriSense",
 };
 

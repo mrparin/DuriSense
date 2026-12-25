@@ -82,25 +82,25 @@ export function FarmMembershipPanel({ farmId, actorRole, currentUserId }: { farm
         body: JSON.stringify({ role }),
       });
       setMemberships((current) => current.map((item) => item.id === updated.id ? updated : item));
-      setNotice(`ปรับสิทธิ์ของ ${updated.full_name} เป็น${roleLabels[updated.role]}แล้ว`);
+      setNotice(`เปลี่ยนหน้าที่ของ ${updated.full_name} เป็น${roleLabels[updated.role]}แล้ว`);
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason.body.message : "ปรับสิทธิ์สมาชิกไม่สำเร็จ");
+      setError(reason instanceof ApiError ? reason.body.message : "เปลี่ยนหน้าที่สมาชิกไม่สำเร็จ");
     } finally {
       setBusyMembershipId("");
     }
   }
 
   async function revokeMember(member: FarmMembership) {
-    if (!window.confirm(`ถอนสิทธิ์ ${member.full_name} ออกจากสวนนี้หรือไม่?`)) return;
+    if (!window.confirm(`นำ ${member.full_name} ออกจากสวนนี้หรือไม่?`)) return;
     setBusyMembershipId(member.id);
     setNotice("");
     setError("");
     try {
       await apiFetch(`/farms/${farmId}/memberships/${member.id}`, { method: "DELETE" });
       setMemberships((current) => current.filter((item) => item.id !== member.id));
-      setNotice(`ถอนสิทธิ์ ${member.full_name} แล้ว`);
+      setNotice(`นำ ${member.full_name} ออกจากสวนแล้ว`);
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason.body.message : "ถอนสิทธิ์สมาชิกไม่สำเร็จ");
+      setError(reason instanceof ApiError ? reason.body.message : "นำสมาชิกออกไม่สำเร็จ");
     } finally {
       setBusyMembershipId("");
     }
@@ -110,11 +110,11 @@ export function FarmMembershipPanel({ farmId, actorRole, currentUserId }: { farm
     <section className="membership-panel" aria-labelledby="farm-membership-title">
       <div className="membership-panel__heading">
         <div>
-          <p className="registry-kicker"><Users aria-hidden="true" />การเข้าถึงสวน</p>
+          <p className="registry-kicker"><Users aria-hidden="true" />ผู้ที่เข้าดูสวนนี้ได้</p>
           <h3 id="farm-membership-title">สมาชิกสวน</h3>
-          <p>{canManage ? "เพิ่มสมาชิกองค์กรและกำหนดขอบเขตงานภายในสวนนี้" : "ดูผู้ที่มีสิทธิ์เข้าถึงสวนร่วมกับคุณ"}</p>
+          <p>{canManage ? "เพิ่มคนในองค์กรเข้ามาดูแลสวนนี้ และเลือกหน้าที่ของแต่ละคน" : "รายชื่อคนที่ดูแลสวนนี้ร่วมกับคุณ"}</p>
         </div>
-        <span className="membership-authority"><ShieldCheck aria-hidden="true" />สิทธิ์ของคุณ: {roleLabels[actorRole]}</span>
+        <span className="membership-authority"><ShieldCheck aria-hidden="true" />หน้าที่ของคุณ: {roleLabels[actorRole]}</span>
       </div>
 
       {notice && <div className="form-status form-status--success" role="status"><CheckCircle2 aria-hidden="true" /><strong>{notice}</strong></div>}
@@ -123,11 +123,11 @@ export function FarmMembershipPanel({ farmId, actorRole, currentUserId }: { farm
       {canManage && (
         <form className="membership-invite" onSubmit={addMember}>
           <div className="form-field">
-            <label htmlFor={`member-email-${farmId}`}>อีเมลสมาชิกในองค์กร</label>
+            <label htmlFor={`member-email-${farmId}`}>อีเมลของสมาชิก</label>
             <input id={`member-email-${farmId}`} name="email" type="email" autoComplete="email" required placeholder="farmer@example.com" />
           </div>
           <div className="form-field">
-            <label htmlFor={`member-role-${farmId}`}>บทบาทในสวน</label>
+            <label htmlFor={`member-role-${farmId}`}>หน้าที่ในสวน</label>
             <select id={`member-role-${farmId}`} name="role" defaultValue={assignableRoles[0]}>
               {assignableRoles.map((role) => <option key={role} value={role}>{roleLabels[role]}</option>)}
             </select>
@@ -155,7 +155,7 @@ export function FarmMembershipPanel({ farmId, actorRole, currentUserId }: { farm
                 <div className="membership-row__identity"><strong>{member.full_name}</strong><span>{member.email}</span></div>
                 {editable ? (
                   <select
-                    aria-label={`บทบาทของ ${member.full_name}`}
+                    aria-label={`หน้าที่ของ ${member.full_name}`}
                     value={member.role}
                     disabled={busy}
                     onChange={(event) => void changeRole(member, event.target.value as FarmRole)}
@@ -163,7 +163,7 @@ export function FarmMembershipPanel({ farmId, actorRole, currentUserId }: { farm
                     {roleOptions.map((role) => <option key={role} value={role}>{roleLabels[role]}</option>)}
                   </select>
                 ) : <span className="registry-status">{roleLabels[member.role]}</span>}
-                {editable ? <button className="button button--danger membership-row__revoke" type="button" disabled={busy} onClick={() => void revokeMember(member)}>ถอนสิทธิ์</button> : <span className="membership-row__lock">{member.user_id === currentUserId ? "บัญชีของคุณ" : "คงสิทธิ์เจ้าของ"}</span>}
+                {editable ? <button className="button button--danger membership-row__revoke" type="button" disabled={busy} onClick={() => void revokeMember(member)}>นำออก</button> : <span className="membership-row__lock">{member.user_id === currentUserId ? "บัญชีของคุณ" : "เปลี่ยนไม่ได้"}</span>}
               </article>
             );
           })}

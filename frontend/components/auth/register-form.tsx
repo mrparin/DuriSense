@@ -54,7 +54,7 @@ export function RegisterForm({ initialState = "idle" }: { initialState?: Registe
       <div className="auth-success" role="status">
         <CheckCircle2 aria-hidden="true" />
         <h2>ส่งคำขอสมัครสมาชิกแล้ว</h2>
-        <p>ระบบบันทึกคำขอแล้ว โปรดตรวจอีเมลเพื่อยืนยันบัญชี หรือรอผู้ดูแลระบบอนุมัติ</p>
+        <p>กดลิงก์ยืนยันที่ส่งไปทางอีเมล หรือรอผู้ดูแลระบบอนุมัติ</p>
         {verificationToken && (
           <Link className="button button--secondary button--full" href={`/verify-email?token=${encodeURIComponent(verificationToken)}`}>
             เปิดลิงก์ยืนยันสำหรับการทดสอบ
@@ -74,8 +74,8 @@ export function RegisterForm({ initialState = "idle" }: { initialState?: Registe
         <div className="form-status form-status--danger" role="alert">
           <AlertCircle aria-hidden="true" />
           <div>
-            <strong>ไม่สามารถใช้ข้อมูลนี้สมัครซ้ำได้</strong>
-            <span>เข้าสู่ระบบหรือใช้เมนูลืมรหัสผ่าน โดยระบบไม่เปิดเผยรายละเอียดของบัญชีเดิม</span>
+            <strong>ใช้ข้อมูลนี้สมัครไม่ได้</strong>
+            <span>หากเคยสมัครแล้ว ให้เข้าสู่ระบบหรือกดลืมรหัสผ่าน</span>
           </div>
         </div>
       )}
@@ -97,7 +97,7 @@ export function RegisterForm({ initialState = "idle" }: { initialState?: Registe
         </div>
 
         <div className="form-field">
-          <label htmlFor="farm-name">ชื่อสวนเบื้องต้น</label>
+          <label htmlFor="farm-name">ชื่อสวน</label>
           <input id="farm-name" name="farm_name" type="text" autoComplete="organization" required />
         </div>
 

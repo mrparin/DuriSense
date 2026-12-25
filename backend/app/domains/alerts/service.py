@@ -536,6 +536,23 @@ def is_breach(rule: AlertRule, value: float) -> bool:
     return rule.operator == AlertOperator.OUT_OF_RANGE and (low or high)
 
 
+METRIC_TEXT = {
+    AlertMetricType.SOIL_MOISTURE.value: ("ความชื้นดิน", " %"),
+    AlertMetricType.SOIL_EC.value: ("ความเค็มของดิน (EC)", " µS/cm"),
+    AlertMetricType.SOIL_PH.value: ("ความเป็นกรด-ด่างของดิน (pH)", ""),
+    AlertMetricType.SOIL_TEMP.value: ("อุณหภูมิดิน", " °C"),
+    AlertMetricType.AIR_TEMP.value: ("อุณหภูมิอากาศ", " °C"),
+    AlertMetricType.AIR_HUMIDITY.value: ("ความชื้นอากาศ", " %RH"),
+}
+
+
+def breach_message(rule: AlertRule, source_name: str, value: float) -> str:
+    label, unit = METRIC_TEXT.get(rule.metric_type, (rule.metric_type, ""))
+    too_low = rule.operator != AlertOperator.GREATER_THAN and rule.threshold_min is not None and value < rule.threshold_min
+    side, limit = ("ต่ำกว่า", rule.threshold_min) if too_low else ("สูงกว่า", rule.threshold_max)
+    return f"{source_name} วัด{label} ได้ {value:.1f}{unit} {side}ที่กำหนดไว้ {limit:g}{unit}"
+
+
 def is_recovered(rule: AlertRule, value: float) -> bool:
     """True once the value is back in range by at least the hysteresis margin."""
     margin = rule.hysteresis or 0.0
@@ -653,8 +670,8 @@ async def evaluate_readings(
                     severity=rule.severity,
                     state=AlertState.OPEN,
                     triggered_value=value,
-                    title=f"แจ้งเตือน: {rule.name}",
-                    message=f"{source.display_name} ตรวจพบค่า {rule.metric_type} = {value:.1f} เกินขีดจำกัดที่กำหนดไว้ ({rule.operator})",
+                    title=rule.name,
+                    message=breach_message(rule, source.display_name, value),
                     created_at=now,
                 )
                 db.add(event)
@@ -662,7 +679,7 @@ async def evaluate_readings(
         elif not is_breach(rule, value) and is_recovered(rule, value):
             open_event.state = AlertState.RESOLVED
             open_event.resolved_at = now
-            open_event.resolve_reason = f"ค่าเซนเซอร์กลับสู่ภาวะปกติ ({value:.1f})"
+            open_event.resolve_reason = f"ค่ากลับมาปกติแล้ว ({value:.1f}{METRIC_TEXT[rule.metric_type][1]})"
             open_event.updated_at = now
             changed.append(open_event)
 

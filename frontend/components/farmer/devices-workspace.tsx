@@ -65,7 +65,7 @@ export function DevicesWorkspace() {
             }}
           >
             <Activity style={{ width: 17, height: 17 }} />
-            สุขภาพอุปกรณ์ & รายงานสัญญาณขาดช่วง
+            สถานะอุปกรณ์
           </button>
 
           <button
@@ -86,7 +86,7 @@ export function DevicesWorkspace() {
             }}
           >
             <Cpu style={{ width: 17, height: 17 }} />
-            จัดการทะเบียนอุปกรณ์
+            จัดการอุปกรณ์
           </button>
         </div>
       </div>
@@ -97,7 +97,7 @@ export function DevicesWorkspace() {
           <LoaderCircle
             style={{ width: 32, height: 32, color: "var(--brand-600)", animation: "spin 1s linear infinite" }}
           />
-          <p style={{ marginTop: "0.5rem", color: "var(--text-secondary)" }}>กำลังโหลดบริบทสวน...</p>
+          <p style={{ marginTop: "0.5rem", color: "var(--text-secondary)" }}>กำลังโหลดข้อมูลสวน...</p>
         </div>
       ) : activeView === "health" ? (
         <DeviceHealthCenter

@@ -69,8 +69,8 @@ type TrackedCommand = {
 
 const DISPATCH_ERRORS: Record<string, string> = {
   RELAY_COMMAND_PENDING: "คำสั่งก่อนหน้ายังรออุปกรณ์ยืนยันอยู่ กรุณารอสักครู่",
-  RELAY_CONTROL_FORBIDDEN: "บัญชีนี้ดูสถานะได้ แต่ไม่มีสิทธิ์สั่งงานรีเลย์ของสวนนี้",
-  RELAY_DISPATCH_FAILED: "ส่งคำสั่งไปยังระบบสื่อสารอุปกรณ์ไม่ได้ รีเลย์ไม่ได้ถูกสั่งงาน",
+  RELAY_CONTROL_FORBIDDEN: "บัญชีนี้ดูสถานะได้ แต่ไม่มีสิทธิ์สั่งเปิดหรือปิดอุปกรณ์ของสวนนี้",
+  RELAY_DISPATCH_FAILED: "ส่งคำสั่งไปไม่ถึงอุปกรณ์ จึงยังไม่มีการเปิดหรือปิด",
 };
 
 type ToastNotification = {
@@ -154,15 +154,15 @@ export function RelayControlCenter() {
         if (!tracked || ch.command_id !== tracked.commandId || ch.command_state === "PENDING") continue;
         trackedCommandsRef.current.delete(ch.id);
         const verb = tracked.targetState === "ON" ? "เปิด" : "ปิด";
-        const label = `${ch.display_name} [${ch.plot_name || "ทุกโซน"}]`;
+        const label = `${ch.display_name} [${ch.plot_name || "ทุกแปลง"}]`;
         if (ch.command_state === "ACKNOWLEDGED") {
           const durationText =
             tracked.targetState === "OFF"
               ? ""
               : tracked.durationSeconds
                 ? ` (ปิดอัตโนมัติใน ${formatDurationLabel(tracked.durationSeconds)})`
-                : " (เปิดค้างไว้ต่อเนื่อง)";
-          addToast("success", `อุปกรณ์ยืนยันการ${verb}แล้ว`, `แชนเนล: ${label}${durationText}`);
+                : " (เปิดค้างไว้)";
+          addToast("success", `อุปกรณ์ยืนยันการ${verb}แล้ว`, `${label}${durationText}`);
         } else {
           addToast("error", `สั่ง${verb}ไม่สำเร็จ`, `${label}: ${ch.failure_reason || "อุปกรณ์ไม่ยืนยันคำสั่ง"}`);
         }
@@ -188,7 +188,7 @@ export function RelayControlCenter() {
       })
       .catch(() => {
         if (!cancelled) {
-          addToast("error", "เกิดข้อผิดพลาด", "ไม่สามารถโหลดข้อมูลสวนได้ กรุณาตรวจสอบการเข้าสู่ระบบ");
+          addToast("error", "โหลดข้อมูลสวนไม่สำเร็จ", "กรุณาเข้าสู่ระบบใหม่แล้วลองอีกครั้ง");
           setLoading(false);
         }
       });
@@ -204,7 +204,7 @@ export function RelayControlCenter() {
       const items = await apiFetch<RelayChannel[]>(`/farms/${farmId}/relays`);
       receiveChannels(items);
     } catch {
-      addToast("error", "เกิดข้อผิดพลาด", "ไม่สามารถดึงข้อมูลแชนเนลรีเลย์ของสวนนี้ได้");
+      addToast("error", "โหลดรายการอุปกรณ์ควบคุมไม่สำเร็จ", "กรุณาลองใหม่อีกครั้ง");
     } finally {
       setLoading(false);
     }
@@ -221,7 +221,7 @@ export function RelayControlCenter() {
         if (!cancelled) receiveChannels(items);
       })
       .catch(() => {
-        if (!cancelled) addToast("error", "เกิดข้อผิดพลาด", "ไม่สามารถดึงข้อมูลแชนเนลรีเลย์ของสวนนี้ได้");
+        if (!cancelled) addToast("error", "โหลดรายการอุปกรณ์ควบคุมไม่สำเร็จ", "กรุณาลองใหม่อีกครั้ง");
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -287,7 +287,7 @@ export function RelayControlCenter() {
       if (!map.has(key)) {
         map.set(key, {
           plotId: ch.plot_id,
-          plotName: ch.plot_name || "แปลงทั่วไป",
+          plotName: ch.plot_name || "ไม่ได้ระบุแปลง",
           stationId: ch.station_id,
           stationCode: ch.station_code,
           channels: [],
@@ -326,7 +326,7 @@ export function RelayControlCenter() {
       );
     } catch (error) {
       const code = error instanceof ApiError ? error.body.code : "";
-      addToast("error", "สั่งงานไม่สำเร็จ", DISPATCH_ERRORS[code] ?? "ไม่สามารถส่งคำสั่งได้ กรุณาลองใหม่อีกครั้ง");
+      addToast("error", "สั่งงานไม่สำเร็จ", DISPATCH_ERRORS[code] ?? "กรุณาลองใหม่อีกครั้ง");
       loadRelayChannels();
     } finally {
       setActionLoadingId(null);
@@ -392,12 +392,12 @@ export function RelayControlCenter() {
       {/* Page Header */}
       <div className="registry-header" style={{ marginBottom: "var(--space-4)" }}>
         <div>
-          <span className="farmer-badge">Real-Time Actuator & Pump Control</span>
+          <span className="farmer-badge">ควบคุมอุปกรณ์ในสวน</span>
           <h1 style={{ margin: "var(--space-2) 0", fontSize: "1.75rem", fontWeight: 700 }}>
-            ศูนย์ควบคุมรีเลย์ปั๊มน้ำและวาล์ว
+            ควบคุมปั๊มน้ำและวาล์ว
           </h1>
           <p className="registry-subtitle">
-            สั่งงานเปิด-ปิดปั๊มน้ำ สปริงเกลอร์ และวาล์วจ่ายปุ๋ยภาคสนามแยกตามแปลงอย่างเป็นระเบียบ พร้อมระบบแจ้งยืนยันสถานะ ACK
+            เปิดหรือปิดปั๊มน้ำ วาล์วรดน้ำ และปั๊มปุ๋ยของแต่ละแปลง สถานะจะเปลี่ยนเมื่ออุปกรณ์ยืนยันกลับมาแล้วเท่านั้น
           </p>
         </div>
         <button
@@ -408,7 +408,7 @@ export function RelayControlCenter() {
           style={{ gap: "var(--space-2)" }}
         >
           <RefreshCw className={loading ? "is-spinning" : ""} style={{ width: 16 }} />
-          รีเฟรชสถานะ
+          โหลดสถานะใหม่
         </button>
       </div>
 
@@ -429,7 +429,7 @@ export function RelayControlCenter() {
         {/* Pulse Duration Preset Selector */}
         <div style={{ display: "flex", alignItems: "center", gap: "var(--space-2)", marginLeft: "auto", flexWrap: "wrap" }}>
           <span style={{ fontSize: 13, color: "var(--ink-700)", fontWeight: 600, display: "flex", alignItems: "center", gap: "4px" }}>
-            <Clock style={{ width: 15 }} /> ตั้งเวลาปิดอัตโนมัติ (Pulse Timer):
+            <Clock style={{ width: 15 }} /> ปิดเองเมื่อครบ:
           </span>
           <div className="button-group" style={{ display: "flex", border: "1px solid var(--line-strong)", borderRadius: "var(--radius-sm)", overflow: "hidden" }}>
             {[
@@ -437,7 +437,7 @@ export function RelayControlCenter() {
               { label: "15 นาที", val: 900 },
               { label: "30 นาที", val: 1800 },
               { label: "1 ชั่วโมง", val: 3600 },
-              { label: "เปิดค้างไว้", val: null },
+              { label: "ไม่ตั้งเวลา", val: null },
             ].map((p) => (
               <button
                 key={p.label}
@@ -461,12 +461,12 @@ export function RelayControlCenter() {
       </div>
 
       {loading ? (
-        <div className="workspace-state"><LoaderCircle className="is-spinning" /><h2>กำลังเชื่อมต่ออุปกรณ์ควบคุม...</h2></div>
+        <div className="workspace-state"><LoaderCircle className="is-spinning" /><h2>กำลังโหลดสถานะอุปกรณ์...</h2></div>
       ) : groupedChannels.length === 0 ? (
         <div className="workspace-state">
           <Zap style={{ width: 36, height: 36, color: "var(--ink-400)", margin: "0 auto var(--space-2)" }} />
-          <h2>ไม่พบแชนเนลรีเลย์ในสวนนี้</h2>
-          <p>กรุณาตรวจสอบการลงทะเบียนสถานีตรวจอากาศและโมดูลรีเลย์</p>
+          <h2>สวนนี้ยังไม่มีอุปกรณ์ให้ควบคุม</h2>
+          <p>เพิ่มสถานีตรวจอากาศที่เมนูอุปกรณ์ก่อน แล้วช่องควบคุมจะแสดงที่นี่</p>
         </div>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: "1.75rem" }}>
@@ -533,7 +533,7 @@ export function RelayControlCenter() {
                         </span>
                       </div>
                       <span style={{ fontSize: "0.85rem", color: "#6b7280" }}>
-                        ชุดควบคุมรีเลย์ประจำแปลง 4 ช่องสัญญาณ (แชนเนล 1 - 4)
+                        กล่องควบคุมประจำแปลง {grp.channels.length} ช่อง
                       </span>
                     </div>
                   </div>
@@ -584,14 +584,14 @@ export function RelayControlCenter() {
                               boxShadow: "0 0 8px #10b981",
                             }}
                           />
-                          กำลังเปิดทำงาน {activeCount} / {grp.channels.length} ช่อง
+                          เปิดอยู่ {activeCount} จาก {grp.channels.length} ช่อง
                         </>
                       ) : (
                         <>
                           <span style={{ width: "8px", height: "8px", borderRadius: "50%", background: "#9ca3af", display: "inline-block" }} />
                           {unknownCount > 0
                             ? "ไม่มีช่องที่ยืนยันว่าเปิดอยู่"
-                            : `ปิดอยู่ทั้งหมด (0/${grp.channels.length})`}
+                            : "ปิดอยู่ทุกช่อง"}
                         </>
                       )}
                     </span>
@@ -661,7 +661,7 @@ export function RelayControlCenter() {
                                 fontWeight: 700,
                               }}
                             >
-                              แชนเนล {ch.channel_number} {ch.gpio_pin != null ? `(GPIO ${ch.gpio_pin})` : ""}
+                              ช่อง {ch.channel_number}
                             </span>
 
                             {/* Status Indicator */}
@@ -676,11 +676,11 @@ export function RelayControlCenter() {
                                 </span>
                               ) : isOn ? (
                                 <span style={{ display: "flex", alignItems: "center", gap: "4px", color: "#10b981", fontSize: 12, fontWeight: 700 }}>
-                                  <span style={{ width: 8, height: 8, borderRadius: "50%", background: "#10b981", display: "inline-block", boxShadow: "0 0 8px #10b981" }} /> 🟢 ทำงาน (ON)
+                                  <span style={{ width: 8, height: 8, borderRadius: "50%", background: "#10b981", display: "inline-block", boxShadow: "0 0 8px #10b981" }} /> เปิดอยู่
                                 </span>
                               ) : (
                                 <span style={{ display: "flex", alignItems: "center", gap: "4px", color: "#6b7280", fontSize: 12, fontWeight: 600 }}>
-                                  <span style={{ width: 8, height: 8, borderRadius: "50%", background: "#9ca3af", display: "inline-block" }} /> ⚪ ปิดอยู่ (OFF)
+                                  <span style={{ width: 8, height: 8, borderRadius: "50%", background: "#9ca3af", display: "inline-block" }} /> ปิดอยู่
                                 </span>
                               )}
                             </div>
@@ -691,7 +691,7 @@ export function RelayControlCenter() {
                             {ch.display_name}
                           </h3>
                           <p style={{ fontSize: "0.85rem", color: "var(--ink-600)", margin: "0 0 0.85rem", minHeight: 36 }}>
-                            {ch.description || `ควบคุมระบบสำหรับแปลง ${ch.plot_name || "ส่วนกลาง"}`}
+                            {ch.description || (ch.plot_name ? `ใช้กับ ${ch.plot_name}` : "ใช้ร่วมกันทั้งสวน")}
                           </p>
 
                           {/* Unknown state or failed command */}
@@ -715,7 +715,7 @@ export function RelayControlCenter() {
                               {isUnknown && (
                                 <div>
                                   {ch.auto_off_at && "ครบเวลาปิดแล้วแต่อุปกรณ์ยังไม่ยืนยัน "}
-                                  สถานะล่าสุดที่ทราบ: {ch.reported_state} กรุณาตรวจสอบที่หน้างาน
+                                  ครั้งล่าสุดอุปกรณ์แจ้งว่า{ch.reported_state === "ON" ? "เปิด" : "ปิด"}อยู่ กรุณาไปดูที่หน้าสวน
                                 </div>
                               )}
                             </div>
@@ -753,7 +753,7 @@ export function RelayControlCenter() {
                                   }}
                                 >
                                   <Timer size={15} />
-                                  <span>{isClosingSoon ? "ใกล้ครบเวลาปิด:" : "ปิดอัตโนมัติใน:"}</span>
+                                  <span>{isClosingSoon ? "ใกล้ปิดแล้ว อีก:" : "จะปิดเองในอีก:"}</span>
                                 </span>
                                 <span
                                   style={{
@@ -803,7 +803,7 @@ export function RelayControlCenter() {
                                 <span>ตั้งไว้ {formatDurationLabel(ch.active_duration_seconds!)}</span>
                                 {ch.auto_off_at && (
                                   <span>
-                                    ปิดเวลา {new Date(ch.auto_off_at).toLocaleTimeString("th-TH")}
+                                    จะปิดเวลา {new Date(ch.auto_off_at).toLocaleTimeString("th-TH")}
                                   </span>
                                 )}
                               </div>
@@ -828,7 +828,7 @@ export function RelayControlCenter() {
                               }}
                             >
                               <Clock size={14} />
-                              <span>เปิดค้างไว้ต่อเนื่อง (ไม่มีเวลาปิดอัตโนมัติ)</span>
+                              <span>เปิดค้างไว้ ต้องกดปิดเอง</span>
                             </div>
                           )}
                         </div>
@@ -868,15 +868,15 @@ export function RelayControlCenter() {
                               : isBusy
                                 ? "รออุปกรณ์ยืนยัน..."
                                 : isUnknown
-                                  ? "สั่งปิดเพื่อความปลอดภัย (TURN OFF)"
+                                  ? "สั่งปิดเพื่อความปลอดภัย"
                                   : isOn
-                                    ? "กดเพื่อปิดการทำงาน (TURN OFF)"
-                                    : "กดเพื่อเปิดการทำงาน (TURN ON)"}
+                                    ? "ปิด"
+                                    : "เปิด"}
                           </button>
 
                           <div style={{ marginTop: "0.6rem", paddingTop: "0.4rem", borderTop: "1px solid var(--line)", fontSize: 11, color: "var(--ink-500)", display: "flex", justifyContent: "space-between" }}>
-                            <span>แชนเนล {ch.channel_number}</span>
-                            <span>{ch.last_ack_at ? `อุปกรณ์รายงาน: ${new Date(ch.last_ack_at).toLocaleTimeString("th-TH")}` : "ยังไม่มีประวัติ"}</span>
+                            <span>{ch.gpio_pin != null ? `ขาสัญญาณ GPIO ${ch.gpio_pin}` : ""}</span>
+                            <span>{ch.last_ack_at ? `อุปกรณ์แจ้งล่าสุด ${new Date(ch.last_ack_at).toLocaleTimeString("th-TH")}` : "อุปกรณ์ยังไม่เคยแจ้งสถานะ"}</span>
                           </div>
                         </div>
                       </div>
@@ -892,9 +892,9 @@ export function RelayControlCenter() {
             <div style={{ display: "flex", alignItems: "flex-start", gap: "var(--space-3)" }}>
               <Zap style={{ color: "var(--brand-700)", width: 22, height: 22, marginTop: 2 }} />
               <div>
-                <h4 style={{ margin: "0 0 4px", fontSize: 14 }}>ระบบความปลอดภัยและการสั่งการ (Safety Interlocks)</h4>
+                <h4 style={{ margin: "0 0 4px", fontSize: 14 }}>ข้อควรรู้ก่อนสั่งงาน</h4>
                 <p style={{ margin: 0, fontSize: 13, color: "var(--ink-700)" }}>
-                  การสั่งงานเปิดรีเลย์จะส่งสัญญาณคำสั่งผ่าน MQTT Protocol ไปยังกล่องควบคุมภาคสนามโดยตรง หากเลือกตั้งเวลา (Pulse Timer) กล่องฮาร์ดแวร์จะนับถอยหลังและปิดการทำงานให้อัตโนมัติแม้การเชื่อมต่ออินเทอร์เน็ตจะขาดหายไป
+                  คำสั่งจะส่งตรงไปยังกล่องควบคุมที่สวน หากตั้งเวลาไว้ กล่องจะนับเวลาและปิดเองแม้อินเทอร์เน็ตหลุด หากเลือกไม่ตั้งเวลา ต้องกดปิดเองทุกครั้ง
                 </p>
               </div>
             </div>

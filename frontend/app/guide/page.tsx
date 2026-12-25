@@ -22,27 +22,26 @@ import { PublicShell } from "@/components/public-shell";
 
 export const metadata: Metadata = {
   title: "คู่มือการใช้งาน",
-  description: "คู่มือเริ่มต้นใช้งาน DuriSense ตั้งแต่บัญชีผู้ใช้ การตั้งค่าสวน การสอบเทียบเซนเซอร์ ไปจนถึงอุปกรณ์และรีเลย์",
+  description: "คู่มือเริ่มต้นใช้งาน DuriSense ตั้งแต่บัญชีผู้ใช้ การตั้งค่าสวน การสอบเทียบเซนเซอร์ ไปจนถึงการติดตั้งอุปกรณ์และสั่งปั๊มน้ำ",
 };
 
 const guideNavigation = [
   { href: "#before-start", label: "ก่อนเริ่มใช้งาน" },
   { href: "#account", label: "บัญชีและการเข้าสู่ระบบ" },
-  { href: "#farm", label: "สร้างสวนและแปลง" },
+  { href: "#farm", label: "เพิ่มสวนและแปลง" },
   { href: "#devices", label: "เพิ่มอุปกรณ์" },
-  { href: "#calibration", label: "การสอบเทียบเซนเซอร์ (Calibration)" },
-  { href: "#connection", label: "Simulator และฮาร์ดแวร์" },
-  { href: "#monitoring", label: "ติดตามข้อมูล" },
-  { href: "#relay", label: "ควบคุมรีเลย์" },
+  { href: "#calibration", label: "สอบเทียบเซนเซอร์" },
+  { href: "#connection", label: "ข้อมูลจำลองและอุปกรณ์จริง" },
+  { href: "#monitoring", label: "ดูข้อมูลและสถานะ" },
+  { href: "#relay", label: "ควบคุมปั๊มน้ำและวาล์ว" },
   { href: "#troubleshooting", label: "แก้ปัญหาเบื้องต้น" },
 ];
 
 const relayStates = [
-  ["PENDING", "ระบบส่งคำสั่งแล้วและกำลังรอการตอบรับ"],
-  ["ACKNOWLEDGED", "อุปกรณ์ตอบรับและรายงานสถานะที่ตรงกับคำสั่ง"],
-  ["FAILED", "อุปกรณ์ปฏิเสธหรือไม่สามารถทำคำสั่งได้"],
-  ["TIMEOUT / EXPIRED", "ไม่ได้รับคำตอบภายในเวลาที่กำหนด ห้ามสรุปว่ารีเลย์เปลี่ยนสถานะแล้ว"],
-  ["STATE_MISMATCH", "สถานะที่อุปกรณ์รายงานกลับไม่ตรงกับคำสั่ง ต้องตรวจสอบหน้างาน"],
+  ["รออุปกรณ์ยืนยัน", "ส่งคำสั่งแล้ว กำลังรออุปกรณ์ตอบกลับ"],
+  ["เปิดอยู่ / ปิดอยู่", "สถานะที่อุปกรณ์ยืนยันกลับมาแล้ว"],
+  ["คำสั่งล่าสุดไม่สำเร็จ", "อุปกรณ์ไม่ทำตามคำสั่ง หรือแจ้งสถานะกลับมาไม่ตรงกับที่สั่ง ให้ไปดูที่หน้าสวน"],
+  ["ไม่ทราบสถานะ", "อุปกรณ์ไม่ตอบกลับในเวลาที่กำหนด อย่าเพิ่งสรุปว่าเปิดหรือปิดแล้ว ให้ไปดูที่หน้าสวน"],
 ];
 
 export default function GuidePage() {
@@ -52,10 +51,10 @@ export default function GuidePage() {
         <div className="container guide-hero__grid">
           <div>
             <p className="eyebrow eyebrow--light">คู่มือการใช้งานระบบ</p>
-            <h1 id="guide-page-title">เริ่มใช้งาน DuriSense อย่างเป็นขั้นตอน</h1>
+            <h1 id="guide-page-title">เริ่มใช้งาน DuriSense ทีละขั้นตอน</h1>
             <p className="guide-hero__lead">
-              ตั้งแต่การเปิดบัญชี จัดโครงสร้างสวน การสอบเทียบเซนเซอร์ดิน เชื่อมสถานี
-              ไปจนถึงการอ่านสถานะข้อมูลและควบคุมรีเลย์อย่างตรวจสอบได้
+              ตั้งแต่สมัครสมาชิก เพิ่มสวนและแปลง ติดตั้งสถานีและเซนเซอร์
+              ไปจนถึงการดูข้อมูลและสั่งเปิดปิดปั๊มน้ำ
             </p>
             <div className="guide-hero__actions">
               <Link className="button button--accent button--large" href="/register">
@@ -69,9 +68,9 @@ export default function GuidePage() {
           </div>
 
           <div className="guide-hero__summary" aria-label="ขอบเขตของคู่มือ">
-            <p><span>กลุ่มผู้ใช้งาน</span><strong>Farmer, ช่างเทคนิค และนักวิจัย</strong></p>
-            <p><span>แหล่งข้อมูลระยะแรก</span><strong>Simulator พร้อมทางเชื่อมฮาร์ดแวร์จริง</strong></p>
-            <p><span>ความเป็นส่วนตัว</span><strong>ข้อมูลสวนแสดงหลังเข้าสู่ระบบเท่านั้น</strong></p>
+            <p><span>เหมาะสำหรับ</span><strong>เกษตรกร ช่างเทคนิค และนักวิจัย</strong></p>
+            <p><span>ข้อมูลที่ใช้ตอนนี้</span><strong>ข้อมูลจำลอง และรองรับอุปกรณ์จริง</strong></p>
+            <p><span>ความเป็นส่วนตัว</span><strong>ต้องเข้าสู่ระบบจึงจะเห็นข้อมูลสวน</strong></p>
           </div>
         </div>
       </section>
@@ -100,18 +99,18 @@ export default function GuidePage() {
                 </div>
               </div>
               <p className="guide-chapter__lead">
-                การเตรียมชื่อเรียกและโครงสร้างพื้นที่ให้ตรงกับหน้างาน ช่วยให้ค้นหาสถานี
-                ย้ายเซนเซอร์ และตรวจสอบประวัติได้ถูกต้องในภายหลัง
+                ตั้งชื่อสวน แปลง และอุปกรณ์ให้ตรงกับที่ใช้จริงในสวน
+                จะช่วยให้หาสถานี ย้ายเซนเซอร์ และดูประวัติย้อนหลังได้ง่าย
               </p>
               <ul className="guide-checklist">
-                <li><CheckCircle2 aria-hidden="true" /><span>อีเมลที่ใช้รับลิงก์ยืนยันบัญชี</span></li>
-                <li><CheckCircle2 aria-hidden="true" /><span>ชื่อสวน ชื่อแปลงหรือโซน และเขตเวลาของสวน</span></li>
-                <li><CheckCircle2 aria-hidden="true" /><span>ประเภทอุปกรณ์และตำแหน่งติดตั้งที่ตรวจสอบได้</span></li>
-                <li><CheckCircle2 aria-hidden="true" /><span>ผู้รับผิดชอบการติดตั้งหรือทดสอบรีเลย์</span></li>
+                <li><CheckCircle2 aria-hidden="true" /><span>อีเมลสำหรับรับลิงก์ยืนยันบัญชี</span></li>
+                <li><CheckCircle2 aria-hidden="true" /><span>ชื่อสวนและชื่อแปลง</span></li>
+                <li><CheckCircle2 aria-hidden="true" /><span>ชนิดของอุปกรณ์และจุดที่จะติดตั้ง</span></li>
+                <li><CheckCircle2 aria-hidden="true" /><span>ผู้ที่จะติดตั้งและทดสอบระบบควบคุมปั๊มน้ำ</span></li>
               </ul>
               <div className="guide-callout">
                 <LockKeyhole aria-hidden="true" />
-                <p><strong>รักษาข้อมูลอุปกรณ์เป็นความลับ</strong><span>Credential, certificate และ secret ต้องไม่ส่งผ่านแชตหรือบันทึกไว้ในชื่ออุปกรณ์</span></p>
+                <p><strong>เก็บรหัสเชื่อมต่อเป็นความลับ</strong><span>อย่าส่งรหัสเชื่อมต่อของอุปกรณ์ทางแชต และอย่าใส่รหัสไว้ในชื่ออุปกรณ์</span></p>
               </div>
             </section>
 
@@ -124,10 +123,10 @@ export default function GuidePage() {
                 </div>
               </div>
               <ol className="guide-instructions">
-                <li><strong>เปิดหน้าสมัครสมาชิก</strong><span>กรอกชื่อ อีเมล รหัสผ่าน และยอมรับเงื่อนไขที่ระบบกำหนด</span></li>
-                <li><strong>ตรวจสถานะการสมัคร</strong><span>บัญชีจะเปิดใช้ผ่านลิงก์ยืนยันอีเมล หรือการอนุมัติจากผู้ดูแลระบบ</span></li>
-                <li><strong>เข้าสู่ระบบ</strong><span>เมื่อบัญชีพร้อมใช้งาน ให้เข้าสู่ระบบเพื่อเปิดพื้นที่จัดการสวนที่ได้รับสิทธิ์</span></li>
-                <li><strong>กู้คืนเมื่อจำรหัสผ่านไม่ได้</strong><span>ใช้เมนูลืมรหัสผ่าน ระบบจะตอบกลับแบบไม่เปิดเผยว่าอีเมลใดมีบัญชีอยู่หรือไม่</span></li>
+                <li><strong>เปิดหน้าสมัครสมาชิก</strong><span>กรอกชื่อ อีเมล และรหัสผ่าน แล้วยอมรับเงื่อนไขการใช้งาน</span></li>
+                <li><strong>ตรวจสถานะการสมัคร</strong><span>กดลิงก์ยืนยันในอีเมล หรือรอผู้ดูแลระบบอนุมัติ</span></li>
+                <li><strong>เข้าสู่ระบบ</strong><span>เมื่อบัญชีพร้อมใช้งานแล้ว เข้าสู่ระบบเพื่อดูสวนของคุณ</span></li>
+                <li><strong>หากจำรหัสผ่านไม่ได้</strong><span>กดลืมรหัสผ่าน แล้วทำตามลิงก์ที่ส่งไปทางอีเมล</span></li>
               </ol>
             </section>
 
@@ -135,17 +134,17 @@ export default function GuidePage() {
               <div className="guide-chapter__heading">
                 <span className="guide-chapter__index">03</span>
                 <div>
-                  <p className="eyebrow">โครงสร้างพื้นที่</p>
-                  <h2>สร้างสวนและแปลงให้ตรงกับการติดตั้งจริง</h2>
+                  <p className="eyebrow">สวนและแปลง</p>
+                  <h2>เพิ่มสวนและแปลงให้ตรงกับพื้นที่จริง</h2>
                 </div>
               </div>
-              <div className="guide-topology" aria-label="ลำดับโครงสร้างข้อมูล">
-                <span>สวน</span><ArrowRight aria-hidden="true" /><span>แปลง / โซน</span><ArrowRight aria-hidden="true" /><span>Weather Station</span><ArrowRight aria-hidden="true" /><span>Soil Sensor</span>
+              <div className="guide-topology" aria-label="ลำดับจากสวนถึงเซนเซอร์">
+                <span>สวน</span><ArrowRight aria-hidden="true" /><span>แปลง</span><ArrowRight aria-hidden="true" /><span>สถานีตรวจอากาศ</span><ArrowRight aria-hidden="true" /><span>เซนเซอร์วัดดิน</span>
               </div>
               <ol className="guide-instructions">
-                <li><strong>สร้างสวน</strong><span>ตั้งชื่อที่แยกจากสวนอื่นได้ชัดเจน และตรวจเขตเวลาให้ถูกต้อง</span></li>
-                <li><strong>เพิ่มแปลงหรือโซน</strong><span>แบ่งพื้นที่ตามงานดูแลหรือตำแหน่งติดตั้งจริง ไม่ใช้ชื่อกว้างจนค้นหาสถานีได้ยาก</span></li>
-                <li><strong>กำหนดสมาชิก</strong><span>เพิ่มเฉพาะผู้ที่ต้องดูหรือจัดการข้อมูลของสวนนั้น และตรวจบทบาทก่อนบันทึก</span></li>
+                <li><strong>เพิ่มสวน</strong><span>ตั้งชื่อที่ไม่ซ้ำกับสวนอื่น เพื่อไม่ให้สับสน</span></li>
+                <li><strong>เพิ่มแปลง</strong><span>แบ่งตามพื้นที่ที่ดูแลหรือจุดที่ติดตั้งอุปกรณ์ และตั้งชื่อให้รู้ทันทีว่าอยู่ตรงไหน</span></li>
+                <li><strong>เพิ่มสมาชิก</strong><span>เพิ่มเฉพาะคนที่ต้องดูแลสวนนั้น และเลือกหน้าที่ให้ถูกต้อง</span></li>
               </ol>
             </section>
 
@@ -154,18 +153,18 @@ export default function GuidePage() {
                 <span className="guide-chapter__index">04</span>
                 <div>
                   <p className="eyebrow">จัดการอุปกรณ์</p>
-                  <h2>เพิ่มสถานี เซนเซอร์ และบันทึกตำแหน่งติดตั้ง</h2>
+                  <h2>เพิ่มสถานี เซนเซอร์ และบันทึกจุดที่ติดตั้ง</h2>
                 </div>
               </div>
               <div className="guide-device-list">
-                <article><RadioTower aria-hidden="true" /><div><h3>Weather Station / Gateway</h3><p>ลงทะเบียนสถานีในแปลงที่ติดตั้ง กำหนดชื่อ ตำแหน่ง และข้อมูลประกอบที่ใช้ตรวจหน้างาน</p></div></article>
-                <article><Sprout aria-hidden="true" /><div><h3>SOIL_TH</h3><p>เลือกสำหรับอุณหภูมิและความชื้นดิน แล้ว assign ไปยัง Weather Station ที่เชื่อมต่ออยู่</p></div></article>
-                <article><Gauge aria-hidden="true" /><div><h3>SOIL_7_IN_1</h3><p>รองรับอุณหภูมิ ความชื้น EC pH และ N P K โดย Sensor ID ต้องคงเดิมเมื่อย้ายสถานี</p></div></article>
-                <article><ToggleLeft aria-hidden="true" /><div><h3>Relay Controller 4 ช่อง</h3><p>ตั้งชื่อการใช้งานแต่ละช่องได้ แต่ไม่เปลี่ยน hardware mapping จากหน้าจอผู้ใช้</p></div></article>
+                <article><RadioTower aria-hidden="true" /><div><h3>สถานีตรวจอากาศ</h3><p>วัดสภาพอากาศและส่งข้อมูลของเซนเซอร์ในแปลงเข้าระบบ เพิ่มสถานีแล้วเลือกแปลงที่ติดตั้ง</p></div></article>
+                <article><Sprout aria-hidden="true" /><div><h3>เซนเซอร์วัดดินแบบ 2 ค่า</h3><p>วัดอุณหภูมิและความชื้นดิน เพิ่มเซนเซอร์แล้วเลือกสถานีที่ต่อสายอยู่</p></div></article>
+                <article><Gauge aria-hidden="true" /><div><h3>เซนเซอร์วัดดินแบบ 7 ค่า</h3><p>วัดอุณหภูมิ ความชื้น EC pH และธาตุอาหาร N P K เมื่อย้ายไปต่อกับสถานีอื่นให้ใช้รหัสเซนเซอร์เดิม</p></div></article>
+                <article><ToggleLeft aria-hidden="true" /><div><h3>กล่องควบคุม 4 ช่อง</h3><p>ใช้เปิดหรือปิดปั๊มน้ำและวาล์ว ระบบเพิ่มช่องให้เองเมื่อเพิ่มสถานี</p></div></article>
               </div>
               <div className="guide-callout guide-callout--neutral">
                 <Database aria-hidden="true" />
-                <p><strong>ย้ายหรือยกเลิกอุปกรณ์โดยรักษาประวัติ</strong><span>ใช้การ reassign หรือ decommission แทนการสร้าง Sensor ID ใหม่หรือลบข้อมูลย้อนหลัง</span></p>
+                <p><strong>ย้ายหรือเลิกใช้อุปกรณ์ได้โดยประวัติไม่หาย</strong><span>เมื่อย้ายเซนเซอร์ให้บันทึกการติดตั้งใหม่ เมื่อเลิกใช้ให้กดเลิกใช้อุปกรณ์ ไม่ต้องเพิ่มเซนเซอร์ซ้ำ</span></p>
               </div>
             </section>
 
@@ -174,41 +173,41 @@ export default function GuidePage() {
                 <span className="guide-chapter__index">05</span>
                 <div>
                   <p className="eyebrow">การสอบเทียบ</p>
-                  <h2>วิธีการและสูตรสอบเทียบเซนเซอร์ดิน (Sensor Calibration)</h2>
+                  <h2>วิธีสอบเทียบเซนเซอร์วัดดิน</h2>
                 </div>
               </div>
               <p className="guide-chapter__lead">
-                ระบบรองรับการชดเชยค่าความคลาดเคลื่อนของเซนเซอร์บน Cloud (Cloud-Side Calibration)
-                โดยที่ฮาร์ดแวร์ส่งค่าดิบขึ้นมา แล้วระบบจะคำนวณปรับค่าที่ถูกต้องตามสูตรที่กำหนด ช่วยให้ไม่ต้องแก้ไข Firmware ทุกครั้งที่เปลี่ยนรอบสอบเทียบ
+                เมื่อใช้ไปนาน ๆ เซนเซอร์อาจอ่านค่าเพี้ยน ให้ทดสอบกับน้ำยามาตรฐานแล้วกรอกผลในระบบ
+                ระบบจะปรับค่าที่ได้รับหลังจากนั้นให้เอง ไม่ต้องแก้ไขที่ตัวเครื่อง
               </p>
 
               <div className="connection-paths" style={{ marginBottom: "var(--space-6)" }}>
                 <article>
-                  <span style={{ color: "var(--brand-700)", fontWeight: 800 }}>วิธีที่ 1 (นิยมมากที่สุด)</span>
-                  <h3>การสอบเทียบแบบ 1 จุด (1-Point / Offset Only)</h3>
-                  <p>เหมาะสำหรับการตรวจวัดกับน้ำยามาตรฐาน 1 ค่า (เช่น น้ำยา pH 7.00 หรือ EC 1413 µS/cm) เพื่อปรับแก้ค่าเลื่อน (Zero Shift):</p>
+                  <span style={{ color: "var(--brand-700)", fontWeight: 800 }}>วิธีที่ 1 ทำได้ง่าย</span>
+                  <h3>ทดสอบกับน้ำยา 1 ค่า</h3>
+                  <p>ใช้เมื่อเซนเซอร์อ่านเพี้ยนไปเท่า ๆ กันทุกค่า เช่น ทดสอบกับน้ำยา pH 7.00 หรือ EC 1413 µS/cm</p>
                   <ul style={{ paddingLeft: "var(--space-4)", margin: "var(--space-2) 0", fontSize: 14, color: "var(--ink-700)" }}>
-                    <li><strong>สูตร:</strong> <code>y = x + b</code> (หรือ Linear โดยให้ Scale a = 1.0)</li>
-                    <li><strong>การคำนวณ Offset (b):</strong> <code>b = ค่าน้ำยาจริง - ค่าที่เซนเซอร์อ่านได้</code></li>
-                    <li><strong>ตัวอย่าง:</strong> น้ำยา pH 7.00 แต่อ่านได้ 6.80 &rarr; ตั้งค่า <code>Offset = +0.20</code></li>
+                    <li><strong>สูตร:</strong> <code>y = x + b</code></li>
+                    <li><strong>ค่าชดเชย (b):</strong> <code>ค่าน้ำยา - ค่าที่อ่านได้</code></li>
+                    <li><strong>ตัวอย่าง:</strong> น้ำยา pH 7.00 แต่อ่านได้ 6.80 &rarr; ใส่ค่าชดเชย <code>0.20</code></li>
                   </ul>
                 </article>
 
                 <article>
-                  <span style={{ color: "var(--brand-700)", fontWeight: 800 }}>วิธีที่ 2 (ความแม่นยำสูงสุด)</span>
-                  <h3>การสอบเทียบแบบ 2 จุด (2-Point / Linear y = ax + b)</h3>
-                  <p>เหมาะสำหรับการสอบเทียบโพรบวัด pH หรือ EC ตลอดช่วงการวัด เช่น ทดสอบกับน้ำยามาตรฐาน 2 จุด (pH 4.01 และ pH 7.00):</p>
+                  <span style={{ color: "var(--brand-700)", fontWeight: 800 }}>วิธีที่ 2 แม่นยำกว่า</span>
+                  <h3>ทดสอบกับน้ำยา 2 ค่า</h3>
+                  <p>ช่วยให้ค่าถูกต้องตลอดช่วงการวัด เช่น ทดสอบกับน้ำยา pH 4.01 และ pH 7.00</p>
                   <ul style={{ paddingLeft: "var(--space-4)", margin: "var(--space-2) 0", fontSize: 14, color: "var(--ink-700)" }}>
-                    <li><strong>Scale factor (a):</strong> <code>(ค่าน้ำยา2 - ค่าน้ำยา1) / (ค่าอ่าน2 - ค่าอ่าน1)</code></li>
-                    <li><strong>Offset value (b):</strong> <code>ค่าน้ำยา1 - (a × ค่าอ่าน1)</code></li>
-                    <li><strong>การชดเชยอุณหภูมิ:</strong> เปิดใช้งานหากเซนเซอร์มีหัววัดอุณหภูมิในตัว เพื่อปรับเทียบที่ 25°C</li>
+                    <li><strong>สูตร:</strong> <code>y = ax + b</code></li>
+                    <li><strong>ตัวคูณ (a):</strong> <code>(ค่าน้ำยา2 - ค่าน้ำยา1) / (ค่าอ่าน2 - ค่าอ่าน1)</code></li>
+                    <li><strong>ค่าชดเชย (b):</strong> <code>ค่าน้ำยา1 - (a × ค่าอ่าน1)</code></li>
                   </ul>
                 </article>
               </div>
 
               <div className="guide-callout">
                 <Sliders aria-hidden="true" />
-                <p><strong>บันทึกประวัติทุกครั้ง</strong><span>ระบุ Lot หรือวันที่หมดอายุของน้ำยามาตรฐานในช่องหมายเหตุ เพื่อใช้เป็นหลักฐานงานวิจัยและความแม่นยำย้อนหลัง</span></p>
+                <p><strong>บันทึกประวัติทุกครั้ง</strong><span>จดเลขล็อตหรือวันหมดอายุของน้ำยาไว้ในช่องหมายเหตุ เพื่อตรวจสอบย้อนหลังได้</span></p>
               </div>
             </section>
 
@@ -216,26 +215,26 @@ export default function GuidePage() {
               <div className="guide-chapter__heading">
                 <span className="guide-chapter__index">06</span>
                 <div>
-                  <p className="eyebrow">แหล่งข้อมูล</p>
-                  <h2>เลือก Simulator หรือเชื่อมฮาร์ดแวร์จริง</h2>
+                  <p className="eyebrow">ที่มาของข้อมูล</p>
+                  <h2>ลองใช้ข้อมูลจำลองก่อนต่ออุปกรณ์จริง</h2>
                 </div>
               </div>
               <div className="connection-paths">
                 <article>
-                  <span>เริ่มต้นและทดสอบ</span>
-                  <h3>Sensor / Relay Simulator</h3>
-                  <p>ใช้ทดสอบข้อมูลปกติ ข้อมูลขาด อุปกรณ์ offline และผลตอบรับรีเลย์ โดยไม่สั่งโหลดไฟฟ้าจริง</p>
+                  <span>ทดลองใช้</span>
+                  <h3>ข้อมูลจำลอง</h3>
+                  <p>ลองดูกราฟ การแจ้งเตือน และการสั่งปั๊มได้ครบ โดยไม่มีการเปิดปิดอุปกรณ์ไฟฟ้าจริง</p>
                 </article>
                 <article>
-                  <span>ติดตั้งภาคสนาม</span>
-                  <h3>ฮาร์ดแวร์จริง</h3>
-                  <p>เชื่อมผ่าน MQTT/TLS ด้วย credential รายสถานี หลังผ่าน schema, reconnect, fail-safe และ electrical field test</p>
+                  <span>ใช้งานจริงในสวน</span>
+                  <h3>อุปกรณ์จริง</h3>
+                  <p>แต่ละสถานีใช้รหัสเชื่อมต่อของตัวเอง ควรทดสอบการส่งข้อมูล การต่ออินเทอร์เน็ตใหม่ และระบบไฟฟ้าให้ผ่านก่อนใช้งาน</p>
                 </article>
               </div>
               <ul className="guide-checklist guide-checklist--compact">
-                <li><ShieldCheck aria-hidden="true" /><span>ใช้ MQTT/TLS ที่พอร์ต 8883 และปิด anonymous access</span></li>
-                <li><ShieldCheck aria-hidden="true" /><span>Station ID ใน registry, topic และ payload ต้องตรงกัน</span></li>
-                <li><ShieldCheck aria-hidden="true" /><span>ตรวจเวลา หน่วย และ Sensor assignment ก่อนรับข้อมูล</span></li>
+                <li><ShieldCheck aria-hidden="true" /><span>สำหรับช่าง: ต่อผ่าน MQTT แบบเข้ารหัส (TLS) ที่พอร์ต 8883</span></li>
+                <li><ShieldCheck aria-hidden="true" /><span>รหัสสถานีที่ตั้งในเครื่องต้องตรงกับที่เพิ่มไว้ในระบบ</span></li>
+                <li><ShieldCheck aria-hidden="true" /><span>ตรวจเวลาในเครื่อง หน่วยวัด และการติดตั้งเซนเซอร์ให้ถูกต้องก่อนเริ่มส่งข้อมูล</span></li>
               </ul>
             </section>
 
@@ -243,20 +242,20 @@ export default function GuidePage() {
               <div className="guide-chapter__heading">
                 <span className="guide-chapter__index">07</span>
                 <div>
-                  <p className="eyebrow">ติดตามข้อมูล</p>
-                  <h2>อ่านค่าพร้อมเวลา คุณภาพ และสถานะอุปกรณ์</h2>
+                  <p className="eyebrow">ดูข้อมูลและสถานะ</p>
+                  <h2>ดูค่าที่วัดได้พร้อมเวลาและสถานะอุปกรณ์</h2>
                 </div>
               </div>
               <p className="guide-chapter__lead">
-                เลือกสวน แปลง สถานี และเซนเซอร์ก่อนอ่านค่า ทุกค่าควรพิจารณาร่วมกับหน่วย
-                เวลาที่วัด เวลาที่ระบบได้รับ และสถานะคุณภาพ
+                เลือกสวนและแปลงก่อน แล้วดูว่าค่านั้นวัดเมื่อไร และอุปกรณ์ยังทำงานปกติหรือไม่
+                ก่อนนำไปใช้ตัดสินใจ
               </p>
               <dl className="guide-status-list">
-                <div><dt>กำลังโหลด</dt><dd>ระบบกำลังขอข้อมูล หลีกเลี่ยงการสรุปจากพื้นที่ว่างชั่วคราว</dd></div>
-                <div><dt>ไม่มีข้อมูล</dt><dd>ยังไม่เคยได้รับค่าจากอุปกรณ์และตัวกรองที่เลือก</dd></div>
-                <div><dt>ข้อมูลเก่า</dt><dd>ค่าล่าสุดเกินช่วงเวลาที่คาดไว้ ควรตรวจสถานี เครือข่าย และ sampling interval</dd></div>
-                <div><dt>อุปกรณ์ Offline</dt><dd>ไม่ได้รับสถานะตามเวลาที่กำหนด ให้ตรวจไฟเลี้ยงและการเชื่อมต่อภาคสนาม</dd></div>
-                <div><dt>เกิดข้อผิดพลาด</dt><dd>ระบบอ่านหรือประมวลผลข้อมูลไม่สำเร็จ ลองใหม่และแจ้งผู้ดูแลหากเกิดซ้ำ</dd></div>
+                <div><dt>กำลังโหลด</dt><dd>ระบบกำลังดึงข้อมูล รอสักครู่</dd></div>
+                <div><dt>ไม่มีข้อมูล</dt><dd>ยังไม่เคยได้รับค่าจากอุปกรณ์นี้ หรือไม่มีค่าในช่วงเวลาที่เลือก</dd></div>
+                <div><dt>ควรตรวจสอบ</dt><dd>สถานีส่งข้อมูลช้ากว่าปกติ แบตเตอรี่ต่ำ หรือสัญญาณอ่อน</dd></div>
+                <div><dt>ขาดการติดต่อ</dt><dd>สถานีไม่ได้ส่งข้อมูลมานานเกินกำหนด ให้ตรวจไฟเลี้ยงและอินเทอร์เน็ตที่สวน</dd></div>
+                <div><dt>โหลดไม่สำเร็จ</dt><dd>ลองใหม่อีกครั้ง หากยังไม่ได้ให้แจ้งผู้ดูแลระบบ</dd></div>
               </dl>
             </section>
 
@@ -264,18 +263,18 @@ export default function GuidePage() {
               <div className="guide-chapter__heading">
                 <span className="guide-chapter__index">08</span>
                 <div>
-                  <p className="eyebrow">ควบคุมอุปกรณ์</p>
-                  <h2>สั่งรีเลย์โดยรอผลตอบรับจากอุปกรณ์</h2>
+                  <p className="eyebrow">ควบคุมปั๊มน้ำและวาล์ว</p>
+                  <h2>สั่งเปิดปิด แล้วรออุปกรณ์ยืนยัน</h2>
                 </div>
               </div>
               <div className="guide-callout guide-callout--warning">
                 <AlertTriangle aria-hidden="true" />
-                <p><strong>เริ่มทดสอบด้วย Relay Simulator</strong><span>ห้ามต่อโหลดกำลังสูงก่อนผ่านการตรวจหน้างาน contactor, interlock, manual override และ fail-safe โดยผู้รับผิดชอบ</span></p>
+                <p><strong>ลองกับข้อมูลจำลองก่อน</strong><span>อย่าต่อปั๊มหรืออุปกรณ์ไฟฟ้ากำลังสูง จนกว่าช่างไฟฟ้าจะตรวจแมกเนติก ระบบตัดไฟ และสวิตช์ควบคุมด้วยมือที่หน้าสวนแล้ว</span></p>
               </div>
               <ol className="guide-instructions">
-                <li><strong>ตรวจชื่อช่องและสถานะล่าสุด</strong><span>ยืนยันว่ากำลังสั่งอุปกรณ์ในสวน แปลง สถานี และ Relay channel ที่ถูกต้อง</span></li>
-                <li><strong>ยืนยันคำสั่ง</strong><span>สำหรับ critical load ระบบต้องแสดงผลกระทบก่อนส่งคำสั่งเปิดหรือปิด</span></li>
-                <li><strong>รอ ACK และ reported state</strong><span>อย่ากดซ้ำระหว่างสถานะ PENDING และอย่าถือว่าคำสั่งสำเร็จก่อนอุปกรณ์ตอบกลับ</span></li>
+                <li><strong>ตรวจชื่อช่องและสถานะล่าสุด</strong><span>ดูให้แน่ใจว่าเป็นสวน แปลง และช่องที่ต้องการ</span></li>
+                <li><strong>ตั้งเวลาแล้วกดเปิด</strong><span>เลือกว่าจะให้ปิดเองเมื่อครบกี่นาที และดูให้แน่ใจว่าไม่มีใครทำงานใกล้ปั๊มหรือวาล์ว</span></li>
+                <li><strong>รออุปกรณ์ยืนยัน</strong><span>อย่ากดซ้ำระหว่างรอ และอย่าถือว่าสำเร็จจนกว่าสถานะบนหน้าจอจะเปลี่ยน</span></li>
               </ol>
               <dl className="relay-state-list">
                 {relayStates.map(([state, meaning]) => <div key={state}><dt>{state}</dt><dd>{meaning}</dd></div>)}
@@ -287,32 +286,32 @@ export default function GuidePage() {
                 <span className="guide-chapter__index">09</span>
                 <div>
                   <p className="eyebrow">แก้ปัญหาเบื้องต้น</p>
-                  <h2>ตรวจจากบัญชี ไปจนถึงอุปกรณ์ภาคสนาม</h2>
+                  <h2>เมื่อพบปัญหา ให้ลองตรวจตามนี้</h2>
                 </div>
               </div>
               <div className="troubleshooting-list">
                 <details>
                   <summary><UserRoundCheck aria-hidden="true" />เข้าสู่ระบบได้ แต่ไม่เห็นสวน</summary>
-                  <p>ตรวจว่าบัญชีได้รับอนุมัติแล้วและถูกเพิ่มเป็นสมาชิกของสวนนั้น หากเพิ่งเปลี่ยนสิทธิ์ให้ออกจากระบบแล้วเข้าสู่ระบบใหม่</p>
+                  <p>ให้เจ้าของสวนตรวจว่าเพิ่มคุณเป็นสมาชิกของสวนนั้นแล้ว หากเพิ่งเพิ่ม ให้ออกจากระบบแล้วเข้าใหม่</p>
                 </details>
                 <details>
-                  <summary><WifiOff aria-hidden="true" />สถานีแสดง Offline หรือข้อมูลไม่อัปเดต</summary>
-                  <p>ตรวจไฟเลี้ยง เครือข่าย เวลาในอุปกรณ์ credential และ Station ID จากนั้นตรวจว่าอุปกรณ์ publish ไปยัง topic ที่ได้รับอนุญาต</p>
+                  <summary><WifiOff aria-hidden="true" />สถานีขาดการติดต่อ หรือข้อมูลไม่อัปเดต</summary>
+                  <p>ตรวจไฟเลี้ยงและอินเทอร์เน็ตที่สถานีก่อน หากปกติดี ให้ช่างตรวจเวลาในเครื่อง รหัสสถานี และรหัสเชื่อมต่อ</p>
                 </details>
                 <details>
-                  <summary><Cable aria-hidden="true" />Soil Sensor ไม่มีข้อมูล</summary>
-                  <p>ตรวจ Sensor ID, ชนิดเซนเซอร์, สายหรือ Modbus address และ assignment ว่าผูกกับ Weather Station ในช่วงเวลาปัจจุบัน</p>
+                  <summary><Cable aria-hidden="true" />เซนเซอร์วัดดินไม่มีข้อมูล</summary>
+                  <p>ตรวจว่าบันทึกการติดตั้งเซนเซอร์กับสถานีไว้แล้ว จากนั้นตรวจสาย รหัสเซนเซอร์ ชนิดเซนเซอร์ และหมายเลข Modbus</p>
                 </details>
                 <details>
-                  <summary><CircleHelp aria-hidden="true" />คำสั่งรีเลย์ Timeout หรือ State mismatch</summary>
-                  <p>หยุดส่งคำสั่งซ้ำ ตรวจสถานะอุปกรณ์และโหลดที่หน้างาน แล้วให้ผู้รับผิดชอบยืนยัน reported state ก่อนดำเนินการต่อ</p>
+                  <summary><CircleHelp aria-hidden="true" />สั่งปั๊มแล้วขึ้นว่าไม่สำเร็จ หรือไม่ทราบสถานะ</summary>
+                  <p>อย่าสั่งซ้ำ ให้ไปดูที่หน้าสวนว่าปั๊มหรือวาล์วเปิดหรือปิดอยู่จริง แล้วจึงสั่งใหม่</p>
                 </details>
               </div>
             </section>
 
             <div className="guide-end">
               <Activity aria-hidden="true" />
-              <div><strong>พร้อมเริ่มต้นใช้งาน</strong><span>สร้างบัญชีเพื่อเข้าสู่ขั้นตอนตั้งค่าสวนและอุปกรณ์ในพื้นที่ส่วนตัว</span></div>
+              <div><strong>พร้อมเริ่มต้นใช้งาน</strong><span>สมัครสมาชิก แล้วเริ่มเพิ่มสวนและอุปกรณ์ของคุณ</span></div>
               <Link className="button button--primary" href="/register">สมัครสมาชิก<ArrowRight aria-hidden="true" /></Link>
             </div>
           </article>

@@ -57,10 +57,10 @@ async def ensure_default_relay_channels(db: AsyncSession, farm_id: UUID) -> list
     channel_map = {(ch.station_id, ch.channel_number): ch for ch in existing_channels}
 
     default_names = {
-        1: ("ปั๊มน้ำหลัก (Main Pump)", 26, "ปั๊มน้ำแรงดันสูงจ่ายเข้าสวน"),
-        2: ("วาล์วรดน้ำ โซน 1 (Zone 1 Valve)", 27, "วาล์วมินิสปริงเกลอร์ แปลงโซน 1"),
-        3: ("วาล์วรดน้ำ โซน 2 (Zone 2 Valve)", 25, "วาล์วมินิสปริงเกลอร์ แปลงโซน 2"),
-        4: ("ปั๊มผสมปุ๋ย/สารเคมี (Fertilizer Pump)", 18, "ปั๊มจ่ายปุ๋ยเข้าระบบน้ำ"),
+        1: ("ปั๊มน้ำหลัก", 26, "ปั๊มน้ำแรงดันสูงจ่ายเข้าสวน"),
+        2: ("วาล์วรดน้ำ โซน 1", 27, "วาล์วมินิสปริงเกลอร์ แปลงโซน 1"),
+        3: ("วาล์วรดน้ำ โซน 2", 25, "วาล์วมินิสปริงเกลอร์ แปลงโซน 2"),
+        4: ("ปั๊มผสมปุ๋ย", 18, "ปั๊มจ่ายปุ๋ยเข้าระบบน้ำ"),
     }
 
     added = False
@@ -252,7 +252,7 @@ async def send_relay_command(db: AsyncSession, issued: IssuedRelayCommand) -> Re
         )
         if command.state == RelayCommandState.PENDING:
             command.state = RelayCommandState.FAILED
-            command.failure_reason = "ส่งคำสั่งไปยัง MQTT Broker ไม่สำเร็จ"
+            command.failure_reason = "ส่งคำสั่งไปไม่ถึงอุปกรณ์"
             db.add(RelayCommandEvent(
                 command_id=command.id,
                 event_type="FAILED",

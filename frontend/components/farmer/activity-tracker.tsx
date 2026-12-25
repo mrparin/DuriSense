@@ -13,7 +13,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { apiFetch } from "@/lib/api";
+import { ApiError, apiFetch } from "@/lib/api";
 
 type Farm = { id: string; name: string };
 type Plot = { id: string; name: string };
@@ -40,19 +40,19 @@ type FarmActivity = {
 
 const ACTIVITY_META: Record<ActivityType, { label: string; icon: typeof Droplet; color: string; badgeBg: string }> = {
   IRRIGATION: { label: "การให้น้ำ", icon: Droplet, color: "#2563eb", badgeBg: "#dbeafe" },
-  FERTILIZATION: { label: "การใส่ปุ๋ย/แร่ธาตุ", icon: Leaf, color: "#059669", badgeBg: "#d1fae5" },
-  PESTICIDE: { label: "ฉีดพ่นสารเคมี/ชีวภัณฑ์", icon: Flame, color: "#d97706", badgeBg: "#fef3c7" },
-  PRUNING: { label: "ตัดแต่งกิ่ง/ดอก/ผล", icon: Scissors, color: "#7c3aed", badgeBg: "#ede9fe" },
-  HARVEST: { label: "เก็บเกี่ยวผลผลิตทุเรียน", icon: ShoppingBag, color: "#ea580c", badgeBg: "#ffedd5" },
-  OTHER: { label: "กิจกรรมอื่นๆ", icon: ClipboardList, color: "#4b5563", badgeBg: "#f3f4f6" },
+  FERTILIZATION: { label: "การใส่ปุ๋ย", icon: Leaf, color: "#059669", badgeBg: "#d1fae5" },
+  PESTICIDE: { label: "การฉีดพ่นสาร", icon: Flame, color: "#d97706", badgeBg: "#fef3c7" },
+  PRUNING: { label: "การตัดแต่งกิ่ง ดอก และผล", icon: Scissors, color: "#7c3aed", badgeBg: "#ede9fe" },
+  HARVEST: { label: "การเก็บเกี่ยว", icon: ShoppingBag, color: "#ea580c", badgeBg: "#ffedd5" },
+  OTHER: { label: "อื่น ๆ", icon: ClipboardList, color: "#4b5563", badgeBg: "#f3f4f6" },
 };
 
 function getDefaultTitle(type: ActivityType): string {
-  if (type === "IRRIGATION") return "ให้น้ำแปลงสปริงเกลอร์ 30 นาที";
-  if (type === "FERTILIZATION") return "ใส่ปุ๋ยบำรุงรอบใบ/ดอก";
+  if (type === "IRRIGATION") return "ให้น้ำด้วยสปริงเกลอร์ 30 นาที";
+  if (type === "FERTILIZATION") return "ใส่ปุ๋ยบำรุงใบและดอก";
   if (type === "PESTICIDE") return "ฉีดพ่นสารชีวภัณฑ์ป้องกันเชื้อรา";
-  if (type === "PRUNING") return "ตัดแต่งกิ่งแขนงและแต่งดอกทุเรียน";
-  if (type === "HARVEST") return "เก็บเกี่ยวผลผลิตทุเรียนหมอนทอง";
+  if (type === "PRUNING") return "ตัดแต่งกิ่งแขนงและดอก";
+  if (type === "HARVEST") return "เก็บเกี่ยวทุเรียน";
   return "บันทึกการดูแลสวนประจำวัน";
 }
 
@@ -101,7 +101,7 @@ export function ActivityTracker() {
       })
       .catch(() => {
         if (!cancelled) {
-          setError("ไม่สามารถโหลดข้อมูลสวนได้ กรุณาตรวจสอบการเข้าสู่ระบบ");
+          setError("โหลดข้อมูลสวนไม่สำเร็จ กรุณาเข้าสู่ระบบใหม่แล้วลองอีกครั้ง");
           setLoading(false);
         }
       });
@@ -124,7 +124,7 @@ export function ActivityTracker() {
       const data = await apiFetch<FarmActivity[]>(`/farms/${farmId}/activities`);
       setActivities(data);
     } catch {
-      setError("ไม่สามารถโหลดประวัติกิจกรรมได้");
+      setError("โหลดบันทึกกิจกรรมไม่สำเร็จ");
     } finally {
       setLoading(false);
     }
@@ -176,7 +176,7 @@ export function ActivityTracker() {
         body: JSON.stringify(payload),
       });
 
-      setSuccessMsg("บันทึกกิจกรรมเรียบร้อยแล้ว");
+      setSuccessMsg("บันทึกกิจกรรมแล้ว");
       setShowModal(false);
       // Reset form
       setDescription("");
@@ -186,7 +186,7 @@ export function ActivityTracker() {
       setHarvestWeightKg("");
       await loadActivities();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "เกิดข้อผิดพลาดในการบันทึกกิจกรรม";
+      const msg = err instanceof ApiError ? err.message : "บันทึกกิจกรรมไม่สำเร็จ กรุณาลองใหม่อีกครั้ง";
       setError(msg);
     } finally {
       setSubmitting(false);
@@ -195,13 +195,13 @@ export function ActivityTracker() {
 
   // Delete Activity
   const handleDelete = async (id: string) => {
-    if (!confirm("คุณต้องการลบบันทึกกิจกรรมนี้ใช่หรือไม่?")) return;
+    if (!confirm("ลบบันทึกกิจกรรมนี้หรือไม่?")) return;
     try {
       await apiFetch(`/farms/${farmId}/activities/${id}`, { method: "DELETE" });
-      setSuccessMsg("ลบบันทึกกิจกรรมเรียบร้อยแล้ว");
+      setSuccessMsg("ลบบันทึกกิจกรรมแล้ว");
       await loadActivities();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "เกิดข้อผิดพลาดในการลบบันทึก";
+      const msg = err instanceof ApiError ? err.message : "ลบบันทึกไม่สำเร็จ กรุณาลองใหม่อีกครั้ง";
       setError(msg);
     }
   };
@@ -217,13 +217,13 @@ export function ActivityTracker() {
     <>
       <div className="workspace-heading">
         <div>
-          <p className="eyebrow">Farm Operations & Cultivation Journal</p>
-          <h1>บันทึกกิจกรรมการดูแลสวนทุเรียน</h1>
-          <p>บันทึกและติดตามประวัติการให้น้ำ ใส่ปุ๋ย ฉีดพ่นสาร ตัดแต่งกิ่ง และผลผลิตเก็บเกี่ยว</p>
+          <p className="eyebrow">งานในสวน</p>
+          <h1>บันทึกกิจกรรมในสวน</h1>
+          <p>จดและดูย้อนหลังว่าให้น้ำ ใส่ปุ๋ย ฉีดพ่น ตัดแต่ง หรือเก็บเกี่ยวเมื่อไร ที่แปลงไหน</p>
         </div>
         <div className="workspace-heading__actions">
           <button className="button button--primary" onClick={() => setShowModal(true)}>
-            <Plus style={{ width: 16 }} /> บันทึกกิจกรรมใหม่
+            <Plus style={{ width: 16 }} /> เพิ่มบันทึก
           </button>
         </div>
       </div>
@@ -261,7 +261,7 @@ export function ActivityTracker() {
             value={selectedTypeFilter}
             onChange={(e) => setSelectedTypeFilter(e.target.value)}
           >
-            <option value="all">ทุกประเภทกิจกรรม</option>
+            <option value="all">ทุกประเภท</option>
             {Object.entries(ACTIVITY_META).map(([k, meta]) => (
               <option key={k} value={k}>{meta.label}</option>
             ))}
@@ -274,12 +274,12 @@ export function ActivityTracker() {
 
       {/* Activities Timeline List */}
       {loading ? (
-        <div className="workspace-state"><LoaderCircle className="is-spinning" /><h2>กำลังโหลดประวัติกิจกรรม...</h2></div>
+        <div className="workspace-state"><LoaderCircle className="is-spinning" /><h2>กำลังโหลดบันทึกกิจกรรม...</h2></div>
       ) : filteredActivities.length === 0 ? (
         <div className="registry-empty" style={{ marginTop: "var(--space-5)" }}>
           <ClipboardList style={{ opacity: 0.4 }} />
-          <h3>ยังไม่มีบันทึกกิจกรรมการดูแลสวน</h3>
-          <p>กดปุ่ม &quot;บันทึกกิจกรรมใหม่&quot; เพื่อเริ่มบันทึกการให้น้ำ ใส่ปุ๋ย หรือเก็บเกี่ยวผลผลิต</p>
+          <h3>ยังไม่มีบันทึกกิจกรรม</h3>
+          <p>กดปุ่ม &quot;เพิ่มบันทึก&quot; เพื่อจดการให้น้ำ ใส่ปุ๋ย หรือเก็บเกี่ยวครั้งแรก</p>
         </div>
       ) : (
         <div style={{ display: "grid", gap: "var(--space-4)", marginTop: "var(--space-4)" }}>
@@ -324,7 +324,7 @@ export function ActivityTracker() {
                       {meta.label}
                     </span>
                     <span style={{ fontSize: 13, fontWeight: 600, color: "var(--ink-700)" }}>
-                      แปลง: {act.plot_name || "ส่วนกลางสวน"}
+                      แปลง: {act.plot_name || "ทั้งสวน"}
                     </span>
                     <span style={{ fontSize: 12, color: "var(--ink-500)", marginLeft: "auto" }}>
                       📅 {new Date(act.performed_at).toLocaleString("th-TH", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}
@@ -350,12 +350,12 @@ export function ActivityTracker() {
                     )}
                     {act.product_name && (
                       <span style={{ background: "#ecfdf5", padding: "2px 8px", borderRadius: 4 }}>
-                        🌿 ชนิดปุ๋ย/สารเคมี: <strong>{act.product_name}</strong> {act.amount_kg != null ? `(${act.amount_kg} กก.)` : ""}
+                        🌿 ปุ๋ยหรือสารที่ใช้: <strong>{act.product_name}</strong> {act.amount_kg != null ? `(${act.amount_kg} กก.)` : ""}
                       </span>
                     )}
                     {act.harvest_weight_kg != null && (
                       <span style={{ background: "#fff7ed", padding: "2px 8px", borderRadius: 4 }}>
-                        🍈 ผลผลิตทุเรียน: <strong>{act.harvest_weight_kg.toLocaleString()} กก.</strong>
+                        🍈 ผลผลิต: <strong>{act.harvest_weight_kg.toLocaleString()} กก.</strong>
                       </span>
                     )}
                     <span style={{ color: "var(--ink-500)" }}>
@@ -393,7 +393,7 @@ export function ActivityTracker() {
         <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.55)", zIndex: 100, display: "flex", alignItems: "center", justifyContent: "center", padding: "var(--space-4)" }}>
           <div style={{ background: "#fff", borderRadius: "var(--radius-md)", width: "100%", maxWidth: 560, maxHeight: "90vh", overflowY: "auto", padding: "var(--space-6)", boxShadow: "0 10px 30px rgba(0,0,0,0.3)", position: "relative" }}>
             <h2 style={{ fontSize: 18, marginTop: 0, marginBottom: "var(--space-4)", display: "flex", alignItems: "center", gap: "8px" }}>
-              ➕ บันทึกกิจกรรมการดูแลสวน
+              เพิ่มบันทึกกิจกรรม
             </h2>
 
             <form onSubmit={handleSubmit} style={{ display: "grid", gap: "var(--space-4)" }}>
@@ -413,14 +413,14 @@ export function ActivityTracker() {
                 </div>
 
                 <div>
-                  <label htmlFor="plot-select-form">แปลง/โซน *</label>
+                  <label htmlFor="plot-select-form">แปลง *</label>
                   <select
                     id="plot-select-form"
                     value={plotId}
                     onChange={(e) => setPlotId(e.target.value)}
                     style={{ width: "100%", padding: "8px" }}
                   >
-                    <option value="">-- สวนส่วนกลาง / ทุกแปลง --</option>
+                    <option value="">ทั้งสวน</option>
                     {plots.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                   </select>
                 </div>
@@ -485,7 +485,7 @@ export function ActivityTracker() {
               {(activityType === "FERTILIZATION" || activityType === "PESTICIDE") && (
                 <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: "var(--space-3)" }}>
                   <div>
-                    <label htmlFor="product-name">ชื่อปุ๋ย / สารเคมี / ชีวภัณฑ์</label>
+                    <label htmlFor="product-name">ชื่อปุ๋ยหรือสารที่ใช้</label>
                     <input
                       id="product-name"
                       type="text"
@@ -512,7 +512,7 @@ export function ActivityTracker() {
 
               {activityType === "HARVEST" && (
                 <div>
-                  <label htmlFor="harvest-weight">น้ำหนักผลผลิตทุเรียนที่เก็บเกี่ยวได้ (กก.)</label>
+                  <label htmlFor="harvest-weight">น้ำหนักผลผลิต (กก.)</label>
                   <input
                     id="harvest-weight"
                     type="number"
@@ -526,13 +526,13 @@ export function ActivityTracker() {
               )}
 
               <div>
-                <label htmlFor="description-form">รายละเอียดเพิ่มเติม / หมายเหตุ</label>
+                <label htmlFor="description-form">หมายเหตุ</label>
                 <textarea
                   id="description-form"
                   rows={3}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  placeholder="บันทึกสภาพอากาศ หรือข้อสังเกตเพิ่มเติม..."
+                  placeholder="เช่น สภาพอากาศ หรือสิ่งที่สังเกตเห็น"
                   style={{ width: "100%", padding: "8px" }}
                 />
               </div>

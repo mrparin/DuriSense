@@ -42,28 +42,28 @@ XLSX_MIME_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sh
 # Canonical metric display metadata: (Thai label, Category, Standard Unit)
 METRIC_METADATA: dict[str, tuple[str, str, str]] = {
     "air_temperature": ("อุณหภูมิอากาศ", "WEATHER", "°C"),
-    "air_relative_humidity": ("ความชื้นสัมพัทธ์อากาศ", "WEATHER", "%RH"),
+    "air_relative_humidity": ("ความชื้นอากาศ", "WEATHER", "%RH"),
     "wind_speed_avg_5m": ("ความเร็วลมเฉลี่ย 5 นาที", "WEATHER", "m/s"),
     "wind_direction_deg": ("ทิศทางลม", "WEATHER", "degree"),
     "illuminance": ("ความเข้มแสง", "WEATHER", "lux"),
     "rainfall_mm": ("ปริมาณน้ำฝน", "WEATHER", "mm"),
     "soil_temperature": ("อุณหภูมิดิน", "SOIL", "°C"),
-    "soil_moisture": ("ความชื้นในดิน", "SOIL", "%"),
-    "soil_ec": ("ค่าการนำไฟฟ้าดิน (EC)", "SOIL", "µS/cm"),
-    "soil_ph": ("ค่าความเป็นกรด-ด่างดิน (pH)", "SOIL", "pH"),
+    "soil_moisture": ("ความชื้นดิน", "SOIL", "%"),
+    "soil_ec": ("การนำไฟฟ้าของดิน (EC)", "SOIL", "µS/cm"),
+    "soil_ph": ("ความเป็นกรด-ด่างของดิน (pH)", "SOIL", "pH"),
     "soil_n": ("ไนโตรเจนในดิน (N)", "SOIL", "mg/kg"),
     "soil_p": ("ฟอสฟอรัสในดิน (P)", "SOIL", "mg/kg"),
     "soil_k": ("โพแทสเซียมในดิน (K)", "SOIL", "mg/kg"),
-    "vpd_kpa": ("ความดันไอขาดดุล (VPD v1.0)", "DERIVED", "kPa"),
+    "vpd_kpa": ("แรงดึงระเหยน้ำของอากาศ (VPD)", "DERIVED", "kPa"),
 }
 
 ACTIVITY_LABELS_TH: dict[str, str] = {
     ActivityType.IRRIGATION.value: "การให้น้ำ",
-    ActivityType.FERTILIZATION.value: "การใส่ปุ๋ย/ธาตุอาหาร",
-    ActivityType.PESTICIDE.value: "การฉีดพ่นป้องกันโรค/แมลง",
-    ActivityType.PRUNING.value: "การตัดแต่งกิ่ง/ดูแลทรงพุ่ม",
-    ActivityType.HARVEST.value: "การเก็บเกี่ยวผลผลิต",
-    ActivityType.OTHER.value: "กิจกรรมอื่นๆ",
+    ActivityType.FERTILIZATION.value: "การใส่ปุ๋ย",
+    ActivityType.PESTICIDE.value: "การฉีดพ่นสาร",
+    ActivityType.PRUNING.value: "การตัดแต่งกิ่ง ดอก และผล",
+    ActivityType.HARVEST.value: "การเก็บเกี่ยว",
+    ActivityType.OTHER.value: "อื่น ๆ",
 }
 
 PERIOD_LABELS_TH: dict[str, str] = {
@@ -136,7 +136,7 @@ def resolve_period_bounds(
         if s > e:
             raise APIError(422, "INVALID_DATE_RANGE", "เวลาเริ่มต้นต้องไม่มากกว่าเวลาสิ้นสุด")
         if (e - s).days > 366:
-            raise APIError(422, "DATE_RANGE_TOO_LARGE", "ช่วงเวลาส่งออกสูงสุดไม่เกิน 366 วันต่อครั้ง")
+            raise APIError(422, "DATE_RANGE_TOO_LARGE", "เลือกช่วงเวลาได้ไม่เกิน 366 วันต่อครั้ง")
         effective_period = normalized_period if normalized_period in ("daily", "weekly", "monthly") and not period == "custom" else "custom"
         if period in ("daily", "weekly", "monthly"):
             effective_period = period
@@ -731,7 +731,7 @@ async def _build_summary_export_data(
         ["จำนวนข้อมูลตรวจวัดทั้งหมด", summary.total_readings, "รายการ"],
         ["สัดส่วนข้อมูลคุณภาพปกติ", summary.valid_readings_pct, "%"],
         ["ความสมบูรณ์ของข้อมูลต่อเนื่อง (Completeness)", summary.data_completeness_pct, "%"],
-        ["จำนวนช่วงสัญญาณขาดหาย (Data Gaps)", summary.total_data_gaps, "ครั้ง"],
+        ["จำนวนครั้งที่ข้อมูลขาดหาย", summary.total_data_gaps, "ครั้ง"],
         ["สถานีวัดอากาศที่ใช้งาน", summary.active_stations_count, "สถานี"],
         ["เซนเซอร์ดินที่ใช้งาน", summary.active_sensors_count, "จุด"],
         ["เหตุการณ์แจ้งเตือนทั้งหมด", summary.alerts_total, "รายการ"],
@@ -1225,7 +1225,7 @@ async def download_export_job(
         return None
 
     if job.status == ExportJobStatus.FAILED:
-        raise APIError(409, "EXPORT_JOB_FAILED", job.error_message or "รายการส่งออกล้มเหลว ไม่สามารถดาวน์โหลดได้")
+        raise APIError(409, "EXPORT_JOB_FAILED", job.error_message or "สร้างไฟล์ไม่สำเร็จ จึงดาวน์โหลดไม่ได้")
 
     payload_bytes, file_name, media_type, row_count = await build_export_artifact(
         db=db,

@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import { TelemetryDashboard } from "@/components/farmer/telemetry-dashboard";
 
 export const metadata: Metadata = {
-  title: "ข้อมูลตรวจวัดและสถิติสวน | DuriSense",
-  description: "แดชบอร์ดติดตามสภาพอากาศและสุขภาพดินตามเวลาจริง",
+  title: "สภาพอากาศและดินในสวน | DuriSense",
+  description: "ดูอากาศ ความชื้นดิน และธาตุอาหารในดินของแต่ละแปลง พร้อมกราฟย้อนหลัง",
 };
 
 export default function TelemetryPage() {

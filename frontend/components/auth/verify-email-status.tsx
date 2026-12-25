@@ -11,27 +11,27 @@ const states: Record<VerifyState, { icon: typeof CheckCircle2; title: string; de
   loading: {
     icon: LoaderCircle,
     title: "กำลังตรวจสอบลิงก์ยืนยัน",
-    description: "โปรดรอสักครู่ระหว่างตรวจสอบสถานะของลิงก์",
+    description: "กรุณารอสักครู่",
   },
   success: {
     icon: CheckCircle2,
     title: "ยืนยันอีเมลสำเร็จ",
-    description: "บัญชีของคุณพร้อมเข้าสู่ระบบแล้ว",
+    description: "เข้าสู่ระบบได้เลย",
   },
   expired: {
     icon: Clock3,
     title: "ลิงก์ยืนยันหมดอายุ",
-    description: "ขอลิงก์ใหม่จากหน้าตรวจสอบสถานะการสมัคร",
+    description: "ขอลิงก์ใหม่ได้จากหน้าสถานะการสมัคร",
   },
   used: {
     icon: Link2Off,
     title: "ลิงก์นี้ถูกใช้งานแล้ว",
-    description: "หากบัญชีเปิดใช้งานแล้ว สามารถเข้าสู่ระบบได้ตามปกติ",
+    description: "หากเคยยืนยันแล้ว เข้าสู่ระบบได้ตามปกติ",
   },
   invalid: {
     icon: AlertTriangle,
     title: "ลิงก์ยืนยันไม่ถูกต้อง",
-    description: "ตรวจสอบลิงก์จากอีเมล หรือขอลิงก์ใหม่อีกครั้ง",
+    description: "เปิดลิงก์จากอีเมลอีกครั้ง หรือขอลิงก์ใหม่",
   },
 };
 

@@ -46,26 +46,26 @@ export function PendingUsers() {
       await apiFetch(`/admin/users/${user.id}/${action}`, { method: "POST", body: JSON.stringify({ reason }) });
       setUsers((current) => current.filter((item) => item.id !== user.id));
       setNotice(action === "approve" ? `อนุมัติบัญชี ${user.full_name} แล้ว` : `ปฏิเสธบัญชี ${user.full_name} แล้ว`);
-    } catch { setNotice("ดำเนินการไม่สำเร็จ กรุณาลองใหม่"); }
+    } catch { setNotice("ทำรายการไม่สำเร็จ กรุณาลองใหม่อีกครั้ง"); }
     finally { setWorkingId(null); }
   }
 
-  if (state === "loading") return <div className="admin-state" role="status"><LoaderCircle className="is-spinning" /><h2>กำลังโหลดคิวสมาชิก</h2></div>;
-  if (state === "unauthorized") return <div className="admin-state admin-state--danger"><AlertCircle /><h2>ไม่มีสิทธิ์เข้าถึง</h2><p>กรุณาเข้าสู่ระบบด้วยบัญชี Admin ที่ยืนยัน MFA แล้ว</p></div>;
+  if (state === "loading") return <div className="admin-state" role="status"><LoaderCircle className="is-spinning" /><h2>กำลังโหลดรายชื่อผู้สมัคร</h2></div>;
+  if (state === "unauthorized") return <div className="admin-state admin-state--danger"><AlertCircle /><h2>หน้านี้ดูได้เฉพาะผู้ดูแลระบบ</h2><p>กรุณาเข้าสู่ระบบด้วยบัญชีผู้ดูแลระบบ</p></div>;
   if (state === "error") return <div className="admin-state admin-state--danger"><AlertCircle /><h2>โหลดข้อมูลไม่สำเร็จ</h2><button className="button button--secondary" onClick={load}><RefreshCw />ลองอีกครั้ง</button></div>;
 
   return (
     <>
       <div className="admin-title-row">
-        <div><p className="eyebrow">Account review</p><h1>ตรวจสอบสมาชิก</h1><p>อนุมัติหรือปฏิเสธบัญชีที่รอการตรวจสอบ โดยข้อมูลสวนจะไม่แสดงในหน้าสาธารณะ</p></div>
-        <button className="admin-icon-button admin-icon-button--light" type="button" onClick={load} title="รีเฟรชคิว" aria-label="รีเฟรชคิว"><RefreshCw /></button>
+        <div><p className="eyebrow">ผู้ดูแลระบบ</p><h1>ผู้สมัครที่รออนุมัติ</h1><p>ตรวจข้อมูลผู้สมัคร แล้วกดอนุมัติหรือปฏิเสธ</p></div>
+        <button className="admin-icon-button admin-icon-button--light" type="button" onClick={load} title="โหลดข้อมูลใหม่" aria-label="โหลดข้อมูลใหม่"><RefreshCw /></button>
       </div>
       {notice && <div className="form-status form-status--success" role="status"><Check /><div><strong>{notice}</strong></div></div>}
       {users.length === 0 ? (
-        <div className="admin-state"><Inbox /><h2>ไม่มีสมาชิกที่รอตรวจสอบ</h2><p>รายการใหม่จะปรากฏที่นี่เมื่อมีการสมัคร</p></div>
+        <div className="admin-state"><Inbox /><h2>ไม่มีผู้สมัครที่รออนุมัติ</h2><p>เมื่อมีคนสมัครใหม่ รายชื่อจะแสดงที่นี่</p></div>
       ) : (
         <div className="admin-user-list" role="list">
-          <div className="admin-user-list__head"><span>สมาชิก</span><span>การยืนยัน</span><span>วันที่สมัคร</span><span>คำสั่ง</span></div>
+          <div className="admin-user-list__head"><span>ผู้สมัคร</span><span>อีเมล</span><span>วันที่สมัคร</span><span>อนุมัติ</span></div>
           {users.map((user) => <article key={user.id} className="admin-user-row" role="listitem">
             <div><strong>{user.full_name}</strong><span>{user.email}</span><span>{user.phone || "ไม่ระบุเบอร์โทร"}</span></div>
             <div><span className={user.email_verified_at ? "status-text status-text--ok" : "status-text"}>{user.email_verified_at ? "ยืนยันอีเมลแล้ว" : "ยังไม่ยืนยันอีเมล"}</span></div>

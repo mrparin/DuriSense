@@ -11,19 +11,19 @@ const registrationStates = {
   pending: {
     icon: Clock3,
     label: "รอการยืนยัน",
-    detail: "บัญชีกำลังรอการยืนยันอีเมล หรือการอนุมัติโดยผู้ดูแลระบบ",
+    detail: "กดลิงก์ยืนยันในอีเมล หรือรอผู้ดูแลระบบอนุมัติ",
     tone: "warning",
   },
   active: {
     icon: CheckCircle2,
     label: "พร้อมใช้งาน",
-    detail: "บัญชีได้รับการยืนยันแล้ว สามารถเข้าสู่ระบบได้",
+    detail: "เข้าสู่ระบบได้เลย",
     tone: "success",
   },
   rejected: {
     icon: AlertCircle,
     label: "คำขอไม่ได้รับการอนุมัติ",
-    detail: "ตรวจข้อมูลที่ใช้สมัครและติดต่อผู้ดูแลระบบก่อนส่งคำขอใหม่",
+    detail: "กรุณาติดต่อผู้ดูแลระบบก่อนสมัครใหม่",
     tone: "danger",
   },
 } as const;

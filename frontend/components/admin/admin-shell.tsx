@@ -19,7 +19,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="admin-layout">
       <header className="admin-header">
-        <Link href="/admin/users" className="admin-brand" aria-label="DuriSense Admin">
+        <Link href="/admin/users" className="admin-brand" aria-label="DuriSense ผู้ดูแลระบบ">
           <Image src="/brand/logo.png" width={178} height={54} alt="DuriSense" priority />
           <span>ผู้ดูแลระบบ</span>
         </Link>
@@ -27,8 +27,8 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
       </header>
       <div className="admin-frame">
         <nav className="admin-nav" aria-label="เมนูผู้ดูแลระบบ">
-          <Link href="/admin/telemetry" aria-current={pathname === "/admin/telemetry" ? "page" : undefined}><Activity aria-hidden="true" />สถานะระบบ & Ingestion</Link>
-          <Link href="/admin/users" aria-current={pathname === "/admin/users" ? "page" : undefined}><UserCheck aria-hidden="true" />ตรวจสอบสมาชิก</Link>
+          <Link href="/admin/telemetry" aria-current={pathname === "/admin/telemetry" ? "page" : undefined}><Activity aria-hidden="true" />สถานะการรับข้อมูล</Link>
+          <Link href="/admin/users" aria-current={pathname === "/admin/users" ? "page" : undefined}><UserCheck aria-hidden="true" />ผู้สมัครที่รออนุมัติ</Link>
           <Link href="/admin/security" aria-current={pathname === "/admin/security" ? "page" : undefined}><ShieldCheck aria-hidden="true" />ความปลอดภัย</Link>
         </nav>
         <main className="admin-main">{children}</main>

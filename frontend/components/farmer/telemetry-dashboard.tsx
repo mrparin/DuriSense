@@ -19,6 +19,7 @@ import {
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import { DEVICE_STATUS_LABELS } from "./device-labels";
 
 type Farm = { id: string; name: string; timezone: string };
 type Plot = { id: string; name: string };
@@ -83,16 +84,16 @@ type TimeSeriesData = {
 
 const METRIC_LABELS: Record<string, { label: string; unit: string; icon: typeof Thermometer; color: string; desc: string }> = {
   air_temperature: { label: "อุณหภูมิอากาศ", unit: "°C", icon: Thermometer, color: "#e0633b", desc: "ช่วงเหมาะสม 24-34°C" },
-  air_relative_humidity: { label: "ความชื้นสัมพัทธ์ในอากาศ", unit: "%RH", icon: Droplets, color: "#1982c4", desc: "ช่วงเหมาะสม 60-85%RH" },
-  illuminance: { label: "ความเข้มแสงแดด", unit: "lux", icon: Sun, color: "#e89923", desc: "แสงแดดเพื่อการสังเคราะห์แสง" },
-  wind_speed_avg_5m: { label: "ความเร็วลมเฉลี่ย", unit: "m/s", icon: Wind, color: "#6a7b82", desc: "การถ่ายเทอากาศในทรงพุ่ม" },
+  air_relative_humidity: { label: "ความชื้นอากาศ", unit: "%RH", icon: Droplets, color: "#1982c4", desc: "ช่วงเหมาะสม 60-85%RH" },
+  illuminance: { label: "ความเข้มแสง", unit: "lux", icon: Sun, color: "#e89923", desc: "แสงที่ใบใช้สร้างอาหาร" },
+  wind_speed_avg_5m: { label: "ความเร็วลมเฉลี่ย", unit: "m/s", icon: Wind, color: "#6a7b82", desc: "ช่วยให้อากาศในทรงพุ่มถ่ายเท" },
   soil_temperature: { label: "อุณหภูมิดิน", unit: "°C", icon: Thermometer, color: "#b36200", desc: "ช่วงเหมาะสม 25-30°C" },
-  soil_moisture: { label: "ความชื้นในดิน", unit: "%", icon: Droplets, color: "#2563eb", desc: "ทุเรียนต้องการความชื้น 45-60%" },
-  soil_ec: { label: "การนำไฟฟ้าในดิน (EC)", unit: "µS/cm", icon: Zap, color: "#8b5cf6", desc: "ความเค็ม/แร่ธาตุปุ๋ย 800-1500" },
-  soil_ph: { label: "ความเป็นกรด-ด่างดิน (pH)", unit: "pH", icon: Sliders, color: "#10b981", desc: "ค่า pH เหมาะสม 5.5 - 6.5" },
-  soil_n: { label: "ไนโตรเจน (N)", unit: "mg/kg", icon: Leaf, color: "#059669", desc: "ธาตุอาหารบำรุงใบและยอด" },
-  soil_p: { label: "ฟอสฟอรัส (P)", unit: "mg/kg", icon: Leaf, color: "#d97706", desc: "ธาตุอาหารสะสมตาดอกและราก" },
-  soil_k: { label: "โพแทสเซียม (K)", unit: "mg/kg", icon: Leaf, color: "#7c3aed", desc: "ธาตุอาหารขยายผลและรสหวาน" },
+  soil_moisture: { label: "ความชื้นดิน", unit: "%", icon: Droplets, color: "#2563eb", desc: "ช่วงเหมาะสม 45-60%" },
+  soil_ec: { label: "การนำไฟฟ้าของดิน (EC)", unit: "µS/cm", icon: Zap, color: "#8b5cf6", desc: "ช่วงเหมาะสม 800-1500 µS/cm" },
+  soil_ph: { label: "ความเป็นกรด-ด่างของดิน (pH)", unit: "pH", icon: Sliders, color: "#10b981", desc: "ช่วงเหมาะสม 5.5-6.5" },
+  soil_n: { label: "ไนโตรเจน (N)", unit: "mg/kg", icon: Leaf, color: "#059669", desc: "ช่วยบำรุงใบและยอด" },
+  soil_p: { label: "ฟอสฟอรัส (P)", unit: "mg/kg", icon: Leaf, color: "#d97706", desc: "ช่วยให้รากแข็งแรงและสร้างตาดอก" },
+  soil_k: { label: "โพแทสเซียม (K)", unit: "mg/kg", icon: Leaf, color: "#7c3aed", desc: "ช่วยขยายผลและเพิ่มความหวาน" },
 };
 
 export function TelemetryDashboard() {
@@ -265,21 +266,21 @@ export function TelemetryDashboard() {
     <>
       <div className="workspace-heading">
         <div>
-          <p className="eyebrow">Real-Time Farm Telemetry</p>
-          <h1>ข้อมูลตรวจวัดและสถิติสวน</h1>
-          <p>ติดตามสภาพอากาศ คุณภาพดิน ความชื้น และระดับแร่ธาตุ NPK จากเซนเซอร์ภาคสนามตามเวลาจริง</p>
+          <p className="eyebrow">ข้อมูลล่าสุดจากสวน</p>
+          <h1>สภาพอากาศและดินในสวน</h1>
+          <p>ดูอากาศ ความชื้นดิน และธาตุอาหารในดินของแต่ละแปลง พร้อมกราฟย้อนหลัง</p>
         </div>
         <div className="workspace-heading__actions" style={{ display: "flex", gap: "var(--space-2)", alignItems: "center" }}>
           <button
             className={`button ${autoRefresh ? "button--secondary" : "button--ghost-light"}`}
             onClick={() => setAutoRefresh((v) => !v)}
-            title="เปิด/ปิดการอัปเดตอัตโนมัติทุก 10 วินาที"
+            title="กดเพื่อเปิดหรือหยุดการอัปเดตเองทุก 10 วินาที"
           >
             <Radio style={{ width: 16, color: autoRefresh ? "var(--brand-700)" : "inherit" }} />
-            {autoRefresh ? "อัปเดตสด (10s)" : "หยุดอัปเดตสด"}
+            {autoRefresh ? "อัปเดตเองทุก 10 วินาที" : "หยุดอัปเดตอยู่"}
           </button>
           <button className="button button--secondary" onClick={() => { loadLatestTelemetry(); setRefreshTick((t) => t + 1); }}>
-            <RefreshCw style={{ width: 16 }} />รีเฟรช
+            <RefreshCw style={{ width: 16 }} />โหลดข้อมูลใหม่
           </button>
         </div>
       </div>
@@ -299,7 +300,7 @@ export function TelemetryDashboard() {
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: "var(--space-2)" }}>
-          <label htmlFor="plot-select"><strong>แปลง/โซน:</strong></label>
+          <label htmlFor="plot-select"><strong>แปลง:</strong></label>
           <select
             id="plot-select"
             value={selectedPlotId}
@@ -318,7 +319,7 @@ export function TelemetryDashboard() {
       {error && <div className="form-status form-status--danger">{error}</div>}
 
       {loading ? (
-        <div className="workspace-state"><LoaderCircle className="is-spinning" /><h2>กำลังโหลดข้อมูลตรวจวัด...</h2></div>
+        <div className="workspace-state"><LoaderCircle className="is-spinning" /><h2>กำลังโหลดข้อมูล...</h2></div>
       ) : (
         <div style={{ display: "grid", gap: "var(--space-6)", marginTop: "var(--space-4)" }}>
 
@@ -329,10 +330,10 @@ export function TelemetryDashboard() {
                 <CloudSun style={{ color: "var(--brand-700)", width: 24, height: 24 }} />
                 <div>
                   <h2 style={{ fontSize: 18, margin: 0 }}>
-                    สภาพอากาศทุกแปลง ({filteredStations.length} สถานี)
+                    สภาพอากาศ ({filteredStations.length} สถานี)
                   </h2>
                   <span style={{ fontSize: 13, color: "var(--ink-600)" }}>
-                    รายงานสภาพอากาศสดแยกตามแปลงและโซนเพาะปลูก
+                    ค่าล่าสุดจากสถานีตรวจอากาศในแต่ละแปลง
                   </span>
                 </div>
               </div>
@@ -341,7 +342,7 @@ export function TelemetryDashboard() {
             {filteredStations.length === 0 ? (
               <div className="registry-empty" style={{ padding: "var(--space-5)" }}>
                 <CloudSun style={{ opacity: 0.4 }} />
-                <p>ยังไม่มีสถานีตรวจอากาศในแปลงที่เลือก</p>
+                <p>แปลงนี้ยังไม่มีสถานีตรวจอากาศ</p>
               </div>
             ) : (
               <div style={{ display: "grid", gap: "var(--space-4)" }}>
@@ -367,7 +368,7 @@ export function TelemetryDashboard() {
                           </span>
                         )}
                         <span className={`registry-status ${station.status === "ONLINE" ? "registry-status--active" : "registry-status--off"}`}>
-                          {station.status === "ONLINE" ? "🟢 Online" : "⚪ Offline"}
+                          {DEVICE_STATUS_LABELS[station.status] ?? "ไม่มีข้อมูล"}
                         </span>
                       </div>
                     </div>
@@ -386,7 +387,7 @@ export function TelemetryDashboard() {
                       />
                       <MetricCard
                         icon={Droplets}
-                        label="ความชื้นสัมพัทธ์"
+                        label="ความชื้นอากาศ"
                         value={station.metrics?.air_relative_humidity?.value}
                         unit="%RH"
                         color="#1982c4"
@@ -430,9 +431,9 @@ export function TelemetryDashboard() {
               <div style={{ display: "flex", alignItems: "center", gap: "var(--space-2)" }}>
                 <Leaf style={{ color: "var(--brand-700)", width: 24, height: 24 }} />
                 <div>
-                  <h2 style={{ fontSize: 18, margin: 0 }}>สุขภาพดินและโภชนาการ (Soil Sensors)</h2>
+                  <h2 style={{ fontSize: 18, margin: 0 }}>สภาพดินและธาตุอาหาร ({filteredSensors.length} เซนเซอร์)</h2>
                   <span style={{ fontSize: 13, color: "var(--ink-600)" }}>
-                    {filteredSensors.length} โพรบวัดดินในแปลง · พร้อมการชดเชยค่าสอบเทียบ (Calibrated)
+                    ค่าล่าสุดจากเซนเซอร์วัดดินในแต่ละแปลง
                   </span>
                 </div>
               </div>
@@ -441,8 +442,8 @@ export function TelemetryDashboard() {
             {filteredSensors.length === 0 ? (
               <div className="registry-empty" style={{ padding: "var(--space-6)" }}>
                 <Cpu />
-                <h3>ยังไม่มีเซนเซอร์ดินที่ผูกในแปลงนี้</h3>
-                <p>ไปยังเมนู <Link href="/devices" style={{ color: "var(--brand-700)", textDecoration: "underline" }}>อุปกรณ์</Link> เพื่อลงทะเบียน Soil Sensor และผูกการติดตั้ง</p>
+                <h3>แปลงนี้ยังไม่มีเซนเซอร์วัดดิน</h3>
+                <p>ไปที่เมนู <Link href="/devices" style={{ color: "var(--brand-700)", textDecoration: "underline" }}>อุปกรณ์</Link> เพื่อเพิ่มเซนเซอร์และบันทึกการติดตั้ง</p>
               </div>
             ) : (
               <div style={{ display: "grid", gap: "var(--space-5)" }}>
@@ -491,7 +492,7 @@ export function TelemetryDashboard() {
                         />
                         <MetricCard
                           icon={Sliders}
-                          label="กรด-ด่างดิน (pH)"
+                          label="กรด-ด่าง (pH)"
                           value={ph}
                           unit="pH"
                           color="#10b981"
@@ -528,7 +529,7 @@ export function TelemetryDashboard() {
                       {/* NPK Breakdown Row if 7-in-1 */}
                       {sensor.sensor_type === "SOIL_7_IN_1" && (
                         <div style={{ marginTop: "var(--space-3)", padding: "var(--space-2) var(--space-3)", background: "#fff", border: "1px solid var(--line)", borderRadius: "var(--radius-sm)", display: "flex", gap: "var(--space-4)", alignItems: "center", flexWrap: "wrap" }}>
-                          <span style={{ fontSize: 13, fontWeight: 700, color: "var(--ink-700)" }}>ธาตุอาหารหลัก (NPK):</span>
+                          <span style={{ fontSize: 13, fontWeight: 700, color: "var(--ink-700)" }}>ธาตุอาหารหลัก:</span>
                           <span style={{ fontSize: 13 }}>ไนโตรเจน (N): <strong>{m.soil_n?.value ?? "-"}</strong> mg/kg</span>
                           <span style={{ fontSize: 13 }}>ฟอสฟอรัส (P): <strong>{m.soil_p?.value ?? "-"}</strong> mg/kg</span>
                           <span style={{ fontSize: 13 }}>โพแทสเซียม (K): <strong>{m.soil_k?.value ?? "-"}</strong> mg/kg</span>
@@ -547,11 +548,11 @@ export function TelemetryDashboard() {
               <div>
                 <h2 style={{ fontSize: 18, margin: 0, display: "flex", alignItems: "center", gap: "var(--space-2)" }}>
                   <LineChart style={{ color: "var(--brand-700)", width: 22 }} />
-                  แนวโน้มย้อนหลัง: {METRIC_LABELS[selectedMetric]?.label || selectedMetric}
+                  กราฟย้อนหลัง: {METRIC_LABELS[selectedMetric]?.label || selectedMetric}
                 </h2>
                 {!plotHasNoDevice && (
                   <p style={{ fontSize: 14, fontWeight: 600, color: "var(--ink-900)", margin: "4px 0 0" }}>
-                    ข้อมูลจาก: {chartDevice?.name ?? (isSoilMetric ? "โพรบวัดดินทุกตัวในสวนรวมกัน" : "สถานีตรวจอากาศทุกสถานีในสวนรวมกัน")}
+                    ข้อมูลจาก: {chartDevice?.name ?? (isSoilMetric ? "เซนเซอร์วัดดินทุกตัวในสวนรวมกัน" : "สถานีตรวจอากาศทุกแห่งในสวนรวมกัน")}
                   </p>
                 )}
                 <p style={{ fontSize: 13, color: "var(--ink-600)", margin: "2px 0 0" }}>
@@ -587,14 +588,14 @@ export function TelemetryDashboard() {
                   value={seriesInterval}
                   onChange={(e) => setSeriesInterval(e.target.value as "auto" | "raw" | "5m" | "15m" | "1h" | "1d")}
                   style={{ fontSize: 13, padding: "6px 10px" }}
-                  title="ความละเอียดของการเฉลี่ยจุดข้อมูล"
+                  title="แต่ละจุดบนกราฟเฉลี่ยจากช่วงเวลาเท่าไร"
                 >
-                  <option value="auto">🤖 ปรับความละเอียดอัตโนมัติ (แนะนำ)</option>
-                  <option value="15m">⏱️ เฉลี่ยทุก 15 นาที (แนะนำ 24 ชม.)</option>
-                  <option value="1h">⏱️ เฉลี่ยทุก 1 ชั่วโมง (แนะนำ 7 วัน)</option>
-                  <option value="1d">📅 เฉลี่ยทุก 1 วัน (แนะนำ 30 วัน)</option>
-                  <option value="5m">⚡ เฉลี่ยทุก 5 นาที</option>
-                  <option value="raw">🔥 ข้อมูลดิบ (ทุก 10 วินาที)</option>
+                  <option value="auto">ให้ระบบเลือกให้ (แนะนำ)</option>
+                  <option value="15m">เฉลี่ยทุก 15 นาที (เหมาะกับ 24 ชม.)</option>
+                  <option value="1h">เฉลี่ยทุก 1 ชั่วโมง (เหมาะกับ 7 วัน)</option>
+                  <option value="1d">เฉลี่ยทุก 1 วัน (เหมาะกับ 30 วัน)</option>
+                  <option value="5m">เฉลี่ยทุก 5 นาที</option>
+                  <option value="raw">ทุกค่าที่วัดได้ (ไม่เฉลี่ย)</option>
                 </select>
 
                 <div className="button-group" style={{ display: "flex", border: "1px solid var(--line-strong)", borderRadius: "var(--radius-sm)", overflow: "hidden" }}>
@@ -623,7 +624,7 @@ export function TelemetryDashboard() {
             {/* Chart Area */}
             {plotHasNoDevice ? (
               <div style={{ height: 200, display: "flex", alignItems: "center", justifyContent: "center", color: "var(--ink-500)" }}>
-                <p>แปลงนี้ยังไม่มี{isSoilMetric ? "โพรบวัดดิน" : "สถานีตรวจอากาศ"} จึงยังไม่มีกราฟให้แสดง</p>
+                <p>แปลงนี้ยังไม่มี{isSoilMetric ? "เซนเซอร์วัดดิน" : "สถานีตรวจอากาศ"} จึงยังไม่มีกราฟให้แสดง</p>
               </div>
             ) : seriesLoading ? (
               <div style={{ width: "100%", minHeight: 240, aspectRatio: "860 / 295", display: "flex", alignItems: "center", justifyContent: "center" }}>
@@ -632,7 +633,7 @@ export function TelemetryDashboard() {
             ) : !seriesData || seriesData.points.length === 0 ? (
               <div style={{ height: 200, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", color: "var(--ink-500)" }}>
                 <LineChart style={{ width: 40, height: 40, opacity: 0.3 }} />
-                <p style={{ marginTop: "var(--space-2)" }}>ยังไม่มีข้อมูลตรวจวัดสำหรับพารามิเตอร์นี้ในช่วงเวลาที่เลือก</p>
+                <p style={{ marginTop: "var(--space-2)" }}>ไม่มีข้อมูลในช่วงเวลาที่เลือก</p>
               </div>
             ) : (
               <div>
@@ -655,11 +656,11 @@ export function TelemetryDashboard() {
                       effectiveInterval === "15m" ? "เฉลี่ยทุก 15 นาที" :
                       effectiveInterval === "1h" ? "เฉลี่ยทุก 1 ชั่วโมง" :
                       effectiveInterval === "1d" ? "เฉลี่ยทุก 1 วัน" :
-                      effectiveInterval === "5m" ? "เฉลี่ยทุก 5 นาที" : "ข้อมูลดิบ";
+                      effectiveInterval === "5m" ? "เฉลี่ยทุก 5 นาที" : "ทุกค่าที่วัดได้";
 
                     return (
                       <>
-                        <span>แสดง <strong>{validVals.length}</strong> จุดข้อมูล ({intervalLabel})</span>
+                        <span>แสดง <strong>{validVals.length}</strong> จุด ({intervalLabel})</span>
                         <span>ต่ำสุด: <strong style={{ color: "#2563eb" }}>{min.toFixed(1)} {unit}</strong></span>
                         <span>เฉลี่ย: <strong>{avg.toFixed(1)} {unit}</strong></span>
                         <span>สูงสุด: <strong style={{ color: "#e0633b" }}>{max.toFixed(1)} {unit}</strong></span>
@@ -749,10 +750,10 @@ function MetricCard({
           </span>
         ) : quality && quality !== "valid" ? (
           <span style={{ color: quality === "calculated" ? "#2563eb" : "#d97706", fontWeight: 600 }}>
-            {quality === "calculated" ? "สูตรสอบเทียบ" : quality}
+            {QUALITY_LABELS[quality] ?? "ควรตรวจสอบ"}
           </span>
         ) : (
-          <span style={{ color: "var(--ink-500)" }}>ปกติ</span>
+          <span style={{ color: "var(--ink-500)" }}>{value == null ? "ไม่มีข้อมูล" : "วัดได้ปกติ"}</span>
         )}
         {/* No handler of its own: the click bubbles up to the card, and a real button adds keyboard access */}
         {onClick && (
@@ -813,8 +814,8 @@ function SimpleSvgChart({
     return (
       <div style={{ height: 160, display: "flex", alignItems: "center", justifyContent: "center", color: "var(--ink-500)" }}>
         {validPoints.length === 1
-          ? `มีข้อมูลจุดเดียวยังไม่พอวาดเส้นกราฟ (${validPoints[0]?.value} ${unit})`
-          : "ไม่มีข้อมูลสำหรับแสดงผล"}
+          ? `มีข้อมูลค่าเดียว (${validPoints[0]?.value} ${unit}) ยังวาดเป็นเส้นกราฟไม่ได้`
+          : "ไม่มีข้อมูล"}
       </div>
     );
   }
@@ -1042,7 +1043,7 @@ function SimpleSvgChart({
           </div>
           {activeCoord.point.quality && activeCoord.point.quality !== "valid" && (
             <div style={{ marginTop: "4px", fontSize: "10px", color: activeCoord.point.quality === "calculated" ? "#60a5fa" : "#f87171" }}>
-              {activeCoord.point.quality === "calculated" ? "✦ สูตรสอบเทียบ (Calibrated)" : `สถานะ: ${activeCoord.point.quality}`}
+              {QUALITY_LABELS[activeCoord.point.quality] ?? "ควรตรวจสอบ"}
             </div>
           )}
         </div>
@@ -1050,6 +1051,17 @@ function SimpleSvgChart({
     </div>
   );
 }
+
+// Short enough to share a card row with the chart button.
+const QUALITY_LABELS: Record<string, string> = {
+  calculated: "ปรับค่าแล้ว",
+  calibrated: "ปรับค่าแล้ว",
+  degraded: "อาจคลาดเคลื่อน",
+  suspect: "ควรตรวจสอบ",
+  out_of_bounds: "เกินช่วงที่วัดได้",
+  missing: "ไม่มีข้อมูล",
+  error: "อ่านค่าไม่ได้",
+};
 
 function roundTo(val: number, decimals: number): number {
   const factor = Math.pow(10, decimals);

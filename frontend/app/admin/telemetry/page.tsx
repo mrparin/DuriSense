@@ -32,6 +32,23 @@ type AdminOverview = {
   recent_quarantine_logs: QuarantineLogItem[];
 };
 
+// The ingestor stores these reasons in English for its logs; the original stays as a tooltip.
+const REJECT_REASONS: [RegExp, string][] = [
+  [/^Invalid JSON/, "อ่านข้อความไม่ได้ เพราะรูปแบบไม่ถูกต้อง"],
+  [/^Weather Station '(.*)' not found/, "ไม่พบสถานี $1 ในระบบ"],
+  [/^Soil Sensor '(.*)' not found/, "ไม่พบเซนเซอร์ $1 ในระบบ"],
+  [/^Relay command .* not found/, "อุปกรณ์ตอบกลับคำสั่งที่ไม่มีในระบบ"],
+  [/^ACK does not match/, "อุปกรณ์ตอบกลับคำสั่งของสถานีหรือช่องอื่น"],
+  [/does not match the topic/, "รหัสสถานีในข้อความไม่ตรงกับช่องทางที่ส่งมา"],
+  [/^Invalid relay payload/, "ข้อความจากกล่องควบคุมไม่ครบหรือผิดรูปแบบ"],
+];
+
+function rejectReason(reason: string | null): string {
+  if (!reason) return "ไม่ทราบสาเหตุ";
+  const known = REJECT_REASONS.find(([pattern]) => pattern.test(reason));
+  return known ? (reason.match(known[0])?.[0] ?? "").replace(known[0], known[1]) : reason;
+}
+
 export default function AdminTelemetryPage() {
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [loading, setLoading] = useState(true);
@@ -44,7 +61,7 @@ export default function AdminTelemetryPage() {
       setOverview(data);
       setError("");
     } catch {
-      setError("โหลดข้อมูลสถานะระบบไม่สำเร็จ (ต้องการสิทธิ์ Admin)");
+      setError("โหลดสถานะระบบไม่สำเร็จ หน้านี้ดูได้เฉพาะผู้ดูแลระบบ");
     } finally {
       setLoading(false);
     }
@@ -62,7 +79,7 @@ export default function AdminTelemetryPage() {
       })
       .catch(() => {
         if (active) {
-          setError("โหลดข้อมูลสถานะระบบไม่สำเร็จ (ต้องการสิทธิ์ Admin)");
+          setError("โหลดสถานะระบบไม่สำเร็จ หน้านี้ดูได้เฉพาะผู้ดูแลระบบ");
           setLoading(false);
         }
       });
@@ -79,9 +96,9 @@ export default function AdminTelemetryPage() {
     <>
       <div className="workspace-heading">
         <div>
-          <p className="eyebrow">Platform Telemetry & Ingestion Monitor</p>
-          <h1>สถานะระบบ & การรับส่งข้อมูล</h1>
-          <p>มอนิเตอร์การเชื่อมต่อ MQTT Broker, ความเร็วการ Ingest ข้อมูล และข้อความที่ติดคิว Quarantine ระดับแพลตฟอร์ม</p>
+          <p className="eyebrow">ผู้ดูแลระบบ</p>
+          <h1>สถานะการรับข้อมูล</h1>
+          <p>ดูจำนวนสถานีที่ส่งข้อมูล ปริมาณข้อมูลที่เข้ามา และข้อความที่ระบบไม่รับจากทุกสวน</p>
         </div>
         <div className="workspace-heading__actions" style={{ display: "flex", gap: "var(--space-2)", alignItems: "center" }}>
           <button
@@ -89,10 +106,10 @@ export default function AdminTelemetryPage() {
             onClick={() => setAutoRefresh((v) => !v)}
           >
             <Radio style={{ width: 16, color: autoRefresh ? "var(--brand-700)" : "inherit" }} />
-            {autoRefresh ? "Auto-refresh (10s)" : "Paused"}
+            {autoRefresh ? "อัปเดตเองทุก 10 วินาที" : "หยุดอัปเดตอยู่"}
           </button>
           <button className="button button--secondary" onClick={loadData}>
-            <RefreshCw style={{ width: 16 }} />รีเฟรช
+            <RefreshCw style={{ width: 16 }} />โหลดข้อมูลใหม่
           </button>
         </div>
       </div>
@@ -115,42 +132,42 @@ export default function AdminTelemetryPage() {
                 {overview.active_stations_count} <span style={{ fontSize: 14, fontWeight: 500, color: "var(--ink-600)" }}>สถานี</span>
               </div>
               <span style={{ fontSize: 12, color: overview.online_stations_count > 0 ? "var(--brand-700)" : "var(--ink-500)" }}>
-                🟢 ออนไลน์ {overview.online_stations_count} สถานี
+                ส่งข้อมูลใน 15 นาทีที่ผ่านมา {overview.online_stations_count} สถานี
               </span>
             </div>
 
             <div className="registry-surface" style={{ padding: "var(--space-4)" }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
-                <span style={{ fontSize: 13, color: "var(--ink-600)", fontWeight: 600 }}>ความเร็วการรับข้อมูล (Ingestion Rate)</span>
+                <span style={{ fontSize: 13, color: "var(--ink-600)", fontWeight: 600 }}>รับข้อมูลเฉลี่ย</span>
                 <Zap style={{ color: "#2563eb", width: 20 }} />
               </div>
               <div style={{ margin: "var(--space-2) 0 4px", fontSize: 28, fontWeight: 800, color: "var(--ink-950)" }}>
-                {overview.ingestion_rate_per_min} <span style={{ fontSize: 14, fontWeight: 500, color: "var(--ink-600)" }}>ข้อความ/นาที</span>
+                {overview.ingestion_rate_per_min} <span style={{ fontSize: 14, fontWeight: 500, color: "var(--ink-600)" }}>ค่าต่อนาที</span>
               </div>
-              <span style={{ fontSize: 12, color: "var(--ink-600)" }}>MQTT Topic: <code>durian/#</code></span>
+              <span style={{ fontSize: 12, color: "var(--ink-600)" }}>เฉลี่ยจาก 24 ชม. ที่ผ่านมา</span>
             </div>
 
             <div className="registry-surface" style={{ padding: "var(--space-4)" }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
-                <span style={{ fontSize: 13, color: "var(--ink-600)", fontWeight: 600 }}>ปริมาณข้อมูล 24 ชม. ที่ผ่านมา</span>
+                <span style={{ fontSize: 13, color: "var(--ink-600)", fontWeight: 600 }}>ข้อมูลที่ได้รับใน 24 ชม.</span>
                 <Database style={{ color: "#10b981", width: 20 }} />
               </div>
               <div style={{ margin: "var(--space-2) 0 4px", fontSize: 28, fontWeight: 800, color: "var(--ink-950)" }}>
-                {overview.total_readings_24h.toLocaleString("th-TH")} <span style={{ fontSize: 14, fontWeight: 500, color: "var(--ink-600)" }}>จุด</span>
+                {overview.total_readings_24h.toLocaleString("th-TH")} <span style={{ fontSize: 14, fontWeight: 500, color: "var(--ink-600)" }}>ค่า</span>
               </div>
-              <span style={{ fontSize: 12, color: "var(--ink-600)" }}>บันทึกใน TimescaleDB</span>
+              <span style={{ fontSize: 12, color: "var(--ink-600)" }}>บันทึกลงฐานข้อมูลแล้ว</span>
             </div>
 
             <div className="registry-surface" style={{ padding: "var(--space-4)" }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
-                <span style={{ fontSize: 13, color: "var(--ink-600)", fontWeight: 600 }}>ข้อความติด Quarantine 24 ชม.</span>
+                <span style={{ fontSize: 13, color: "var(--ink-600)", fontWeight: 600 }}>ข้อความที่ไม่รับใน 24 ชม.</span>
                 <AlertOctagon style={{ color: overview.quarantined_messages_24h > 0 ? "#b91c1c" : "#10b981", width: 20 }} />
               </div>
               <div style={{ margin: "var(--space-2) 0 4px", fontSize: 28, fontWeight: 800, color: overview.quarantined_messages_24h > 0 ? "#b91c1c" : "var(--ink-950)" }}>
                 {overview.quarantined_messages_24h} <span style={{ fontSize: 14, fontWeight: 500, color: "var(--ink-600)" }}>ข้อความ</span>
               </div>
               <span style={{ fontSize: 12, color: overview.quarantined_messages_24h === 0 ? "var(--brand-700)" : "#b91c1c" }}>
-                {overview.quarantined_messages_24h === 0 ? "✓ ไม่มีข้อความผิดพลาด" : "⚠️ ตรวจสอบเหตุผลด้านล่าง"}
+                {overview.quarantined_messages_24h === 0 ? "ไม่มีข้อความที่มีปัญหา" : "ดูสาเหตุในตารางด้านล่าง"}
               </span>
             </div>
           </div>
@@ -160,16 +177,16 @@ export default function AdminTelemetryPage() {
             <div style={{ display: "flex", alignItems: "center", gap: "var(--space-3)", marginBottom: "var(--space-3)" }}>
               <Server style={{ color: "var(--brand-700)", width: 24, height: 24 }} />
               <div>
-                <h2 style={{ fontSize: 18, margin: 0 }}>การเชื่อมต่อ Mosquitto MQTT Broker</h2>
+                <h2 style={{ fontSize: 18, margin: 0 }}>ช่องทางรับข้อมูลจากอุปกรณ์</h2>
                 <span style={{ fontSize: 13, color: "var(--ink-600)" }}>
-                  พอร์ต 1883 (Internal Docker) · พอร์ต 8883 (TLS Security Gate)
+                  อุปกรณ์เชื่อมต่อผ่าน MQTT แบบเข้ารหัส (TLS) ที่พอร์ต 8883
                 </span>
               </div>
             </div>
             <div style={{ display: "flex", gap: "var(--space-4)", flexWrap: "wrap", fontSize: 13, color: "var(--ink-800)", background: "var(--canvas-soft)", padding: "var(--space-3) var(--space-4)", borderRadius: "var(--radius-sm)" }}>
-              <span>Broker Status: <strong>🟢 Running (Mosquitto 2.0)</strong></span>
-              <span>Ingestion Engine: <strong>🟢 Connected & Subscribed (durian/#)</strong></span>
-              <span>Simulator Engine: <strong>🟢 Active</strong></span>
+              {overview.online_stations_count > 0
+                ? "มีข้อมูลเข้าระบบใน 15 นาทีที่ผ่านมา"
+                : "ไม่มีข้อมูลเข้าระบบเกิน 15 นาทีแล้ว ควรตรวจสอบระบบรับข้อมูลและอุปกรณ์"}
             </div>
           </section>
 
@@ -177,9 +194,9 @@ export default function AdminTelemetryPage() {
           <section className="registry-surface" style={{ padding: "var(--space-5)" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "var(--space-4)" }}>
               <div>
-                <h2 style={{ fontSize: 18, margin: 0 }}>ประวัติข้อความใน Quarantine Queue (ล่าสุด 20 รายการ)</h2>
+                <h2 style={{ fontSize: 18, margin: 0 }}>ข้อความที่ระบบไม่รับ (ล่าสุด 20 รายการ)</h2>
                 <p style={{ fontSize: 13, color: "var(--ink-600)", margin: "2px 0 0" }}>
-                  ข้อความที่ Schema ผิด, ID อุปกรณ์ไม่มีในระบบ, หรืออยู่นอกช่วงเวลาที่ได้รับอนุญาตจะถูกกักกันไว้ที่นี่เพื่อตรวจสอบ
+                  ข้อความที่ผิดรูปแบบ หรือมาจากอุปกรณ์ที่ไม่ได้เพิ่มไว้ในระบบ จะเก็บไว้ที่นี่เพื่อตรวจสอบ
                 </p>
               </div>
             </div>
@@ -187,8 +204,8 @@ export default function AdminTelemetryPage() {
             {overview.recent_quarantine_logs.length === 0 ? (
               <div className="registry-empty" style={{ padding: "var(--space-5)" }}>
                 <CheckCircle2 style={{ color: "var(--brand-700)" }} />
-                <h3>ไม่มีข้อความในคิว Quarantine</h3>
-                <p>ทุกข้อความที่ส่งเข้ามาในระบบผ่านการตรวจสอบ Validation และถูกบันทึกลง TimescaleDB เรียบร้อย</p>
+                <h3>ไม่มีข้อความที่มีปัญหา</h3>
+                <p>ระบบรับและบันทึกข้อความทั้งหมดแล้ว</p>
               </div>
             ) : (
               <div style={{ overflowX: "auto" }}>
@@ -196,9 +213,9 @@ export default function AdminTelemetryPage() {
                   <thead>
                     <tr style={{ borderBottom: "2px solid var(--line)", textAlign: "left" }}>
                       <th style={{ padding: "8px" }}>เวลาที่ได้รับ</th>
-                      <th style={{ padding: "8px" }}>MQTT Topic</th>
-                      <th style={{ padding: "8px" }}>Message ID</th>
-                      <th style={{ padding: "8px" }}>สาเหตุที่กักกัน (Quarantine Reason)</th>
+                      <th style={{ padding: "8px" }}>ช่องทางที่ส่งมา (topic)</th>
+                      <th style={{ padding: "8px" }}>รหัสข้อความ</th>
+                      <th style={{ padding: "8px" }}>สาเหตุที่ไม่รับ</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -209,7 +226,7 @@ export default function AdminTelemetryPage() {
                         </td>
                         <td style={{ padding: "8px", fontFamily: "monospace" }}>{item.topic}</td>
                         <td style={{ padding: "8px", fontFamily: "monospace" }}>{item.message_id || "-"}</td>
-                        <td style={{ padding: "8px", color: "#b91c1c", fontWeight: 600 }}>{item.quarantine_reason}</td>
+                        <td title={item.quarantine_reason ?? undefined} style={{ padding: "8px", color: "#b91c1c", fontWeight: 600 }}>{rejectReason(item.quarantine_reason)}</td>
                       </tr>
                     ))}
                   </tbody>

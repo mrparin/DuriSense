@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import { ALERT_SEVERITY_LABELS, ALERT_STATE_LABELS } from "./alert-labels";
 
 type Farm = { id: string; name: string };
 
@@ -92,21 +93,23 @@ type ToastNotification = {
 };
 
 const METRIC_LABELS: Record<string, string> = {
-  SOIL_MOISTURE: "ความชื้นในดิน (%)",
+  SOIL_MOISTURE: "ความชื้นดิน (%)",
   AIR_TEMP: "อุณหภูมิอากาศ (°C)",
-  AIR_HUMIDITY: "ความชื้นสัมพัทธ์ในอากาศ (%RH)",
-  SOIL_EC: "ความเค็มดิน EC (µS/cm)",
-  SOIL_PH: "ความเป็นกรด-ด่างดิน (pH)",
+  AIR_HUMIDITY: "ความชื้นอากาศ (%RH)",
+  SOIL_EC: "ความเค็มของดิน EC (µS/cm)",
+  SOIL_PH: "ความเป็นกรด-ด่างของดิน (pH)",
   SOIL_TEMP: "อุณหภูมิดิน (°C)",
-  OFFLINE_TIMEOUT: "สถานีขาดการเชื่อมต่อ (Offline)",
+  OFFLINE_TIMEOUT: "สถานีขาดการติดต่อ",
 };
 
 const OPERATOR_LABELS: Record<string, string> = {
-  LESS_THAN: "ต่ำกว่าค่าที่กำหนด (<)",
-  GREATER_THAN: "สูงกว่าค่าที่กำหนด (>)",
-  OUT_OF_RANGE: "อยู่นอกช่วงปลอดภัย (< หรือ >)",
-  OFFLINE_TIMEOUT: "ขาดสัญญาณเกินเวลาที่กำหนด",
+  LESS_THAN: "ต่ำกว่าค่าที่กำหนด",
+  GREATER_THAN: "สูงกว่าค่าที่กำหนด",
+  OUT_OF_RANGE: "อยู่นอกช่วงที่กำหนด",
+  OFFLINE_TIMEOUT: "ไม่ส่งข้อมูลนานเกินกำหนด",
 };
+
+const durationText = (seconds: number) => (seconds % 60 === 0 ? `${seconds / 60} นาที` : `${seconds} วินาที`);
 
 export function AlertsManager() {
   const [farms, setFarms] = useState<Farm[]>([]);
@@ -172,7 +175,7 @@ export function AlertsManager() {
       })
       .catch(() => {
         if (!cancelled) {
-          addToast("error", "ผิดพลาด", "ไม่สามารถโหลดข้อมูลสวนได้");
+          addToast("error", "โหลดข้อมูลสวนไม่สำเร็จ", "กรุณาลองใหม่อีกครั้ง");
           setLoading(false);
         }
       });
@@ -202,7 +205,7 @@ export function AlertsManager() {
       setRules(rulesRes);
       setPreference(prefRes);
     } catch {
-      addToast("error", "ข้อผิดพลาด", "ไม่สามารถดึงข้อมูลการแจ้งเตือนได้");
+      addToast("error", "โหลดการแจ้งเตือนไม่สำเร็จ", "กรุณาลองใหม่อีกครั้ง");
     } finally {
       setLoading(false);
     }
@@ -233,7 +236,7 @@ export function AlertsManager() {
       })
       .catch(() => {
         if (!cancelled) {
-          addToast("error", "ข้อผิดพลาด", "ไม่สามารถดึงข้อมูลการแจ้งเตือนได้");
+          addToast("error", "โหลดการแจ้งเตือนไม่สำเร็จ", "กรุณาลองใหม่อีกครั้ง");
         }
       })
       .finally(() => {
@@ -249,7 +252,7 @@ export function AlertsManager() {
   const handleCreateRule = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!ruleName.trim()) {
-      addToast("error", "กรอกข้อมูลไม่ครบ", "กรุณาระบุชื่อกฎแจ้งเตือน");
+      addToast("error", "กรอกข้อมูลไม่ครบ", "กรุณาตั้งชื่อเงื่อนไขแจ้งเตือน");
       return;
     }
     if (ruleMetric !== "OFFLINE_TIMEOUT" && ruleOperator !== "OFFLINE_TIMEOUT") {
@@ -262,7 +265,7 @@ export function AlertsManager() {
               ? "ค่าต่ำสุดหรือค่าสูงสุด"
               : null;
       if (missing) {
-        addToast("error", "กรอกข้อมูลไม่ครบ", `กรุณาระบุ${missing} ไม่เช่นนั้นกฎนี้จะไม่แจ้งเตือน`);
+        addToast("error", "กรอกข้อมูลไม่ครบ", `กรุณาระบุ${missing} ไม่อย่างนั้นระบบจะไม่แจ้งเตือน`);
         return;
       }
     }
@@ -287,12 +290,12 @@ export function AlertsManager() {
         }),
       });
 
-      addToast("success", "สร้างกฎสำเร็จ", `กฎ "${ruleName}" พร้อมทำงานตรวจวัดแล้ว`);
+      addToast("success", "เพิ่มเงื่อนไขแจ้งเตือนแล้ว", `ระบบเริ่มตรวจ "${ruleName}" แล้ว`);
       setShowCreateRuleModal(false);
       setRuleName("");
       fetchData();
     } catch {
-      addToast("error", "ผิดพลาด", "ไม่สามารถสร้างกฎแจ้งเตือนได้");
+      addToast("error", "เพิ่มเงื่อนไขแจ้งเตือนไม่สำเร็จ", "กรุณาตรวจสอบข้อมูลแล้วลองใหม่");
     } finally {
       setIsSubmitting(false);
     }
@@ -305,22 +308,22 @@ export function AlertsManager() {
         method: "PUT",
         body: JSON.stringify({ is_active: !rule.is_active }),
       });
-      addToast("success", "อัปเดตสถานะกฎ", `เปลี่ยนสถานะกฎเป็น ${!rule.is_active ? "เปิดใช้งาน" : "ปิดใช้งาน"}`);
+      addToast("success", !rule.is_active ? "เปิดใช้เงื่อนไขแล้ว" : "ปิดเงื่อนไขแล้ว", rule.name);
       fetchData();
     } catch {
-      addToast("error", "ผิดพลาด", "ไม่สามารถเปลี่ยนสถานะกฎได้");
+      addToast("error", "เปิดหรือปิดเงื่อนไขไม่สำเร็จ", "กรุณาลองใหม่อีกครั้ง");
     }
   };
 
   // Delete rule
   const handleDeleteRule = async (ruleId: string, ruleName: string) => {
-    if (!window.confirm(`ยืนยันการลบกฎ "${ruleName}" หรือไม่?`)) return;
+    if (!window.confirm(`ลบเงื่อนไขแจ้งเตือน "${ruleName}" หรือไม่?`)) return;
     try {
       await apiFetch(`/farms/${farmId}/alerts/rules/${ruleId}`, { method: "DELETE" });
-      addToast("success", "ลบกฎสำเร็จ", `ลบกฎ "${ruleName}" เรียบร้อยแล้ว`);
+      addToast("success", "ลบเงื่อนไขแจ้งเตือนแล้ว", ruleName);
       fetchData();
     } catch {
-      addToast("error", "ผิดพลาด", "ไม่สามารถลบกฎแจ้งเตือนได้");
+      addToast("error", "ลบเงื่อนไขแจ้งเตือนไม่สำเร็จ", "กรุณาลองใหม่อีกครั้ง");
     }
   };
 
@@ -331,14 +334,14 @@ export function AlertsManager() {
     try {
       await apiFetch(`/farms/${farmId}/alerts/events/${showAckModal.id}/acknowledge`, {
         method: "POST",
-        body: JSON.stringify({ note: ackNote.trim() || "รับทราบและกำลังดำเนินการแก้ไข" }),
+        body: JSON.stringify({ note: ackNote.trim() || "รับทราบแล้ว กำลังแก้ไข" }),
       });
-      addToast("success", "รับทราบเหตุการณ์", `บันทึกการรับทราบเหตุการณ์เรียบร้อยแล้ว`);
+      addToast("success", "บันทึกแล้ว", "การแจ้งเตือนนี้เปลี่ยนเป็นรับทราบแล้ว");
       setShowAckModal(null);
       setAckNote("");
       fetchData();
     } catch {
-      addToast("error", "ผิดพลาด", "ไม่สามารถบันทึกรับทราบได้");
+      addToast("error", "บันทึกไม่สำเร็จ", "กรุณาลองใหม่อีกครั้ง");
     } finally {
       setIsSubmitting(false);
     }
@@ -351,14 +354,14 @@ export function AlertsManager() {
     try {
       await apiFetch(`/farms/${farmId}/alerts/events/${showResolveModal.id}/resolve`, {
         method: "POST",
-        body: JSON.stringify({ reason: resolveReason.trim() || "ตรวจสอบและแก้ไขปัญหาแล้ว" }),
+        body: JSON.stringify({ reason: resolveReason.trim() || "ตรวจสอบและแก้ไขแล้ว" }),
       });
-      addToast("success", "ปิดเหตุการณ์", `เหตุการณ์ได้รับการแก้ไขเรียบร้อยแล้ว`);
+      addToast("success", "บันทึกแล้ว", "การแจ้งเตือนนี้เปลี่ยนเป็นแก้ไขแล้ว");
       setShowResolveModal(null);
       setResolveReason("");
       fetchData();
     } catch {
-      addToast("error", "ผิดพลาด", "ไม่สามารถบันทึกแก้ไขได้");
+      addToast("error", "บันทึกไม่สำเร็จ", "กรุณาลองใหม่อีกครั้ง");
     } finally {
       setIsSubmitting(false);
     }
@@ -381,9 +384,9 @@ export function AlertsManager() {
         }),
       });
       setPreference(updated);
-      addToast("success", "บันทึกการตั้งค่า", "อัปเดตช่องทางการแจ้งเตือนเรียบร้อยแล้ว");
+      addToast("success", "บันทึกแล้ว", "เก็บการตั้งค่าการแจ้งเตือนเรียบร้อย");
     } catch {
-      addToast("error", "ผิดพลาด", "ไม่สามารถบันทึกการตั้งค่าได้");
+      addToast("error", "บันทึกการตั้งค่าไม่สำเร็จ", "กรุณาลองใหม่อีกครั้ง");
     } finally {
       setIsSubmitting(false);
     }
@@ -402,18 +405,18 @@ export function AlertsManager() {
           <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
             <ShieldAlert size={28} color="#059669" />
             <h1 style={{ fontSize: "1.75rem", fontWeight: "700", color: "#111827", margin: 0 }}>
-              ระบบกฎและการแจ้งเตือน (Alert Operations)
+              การแจ้งเตือน
             </h1>
           </div>
           <p style={{ color: "#6b7280", margin: "0.25rem 0 0 0", fontSize: "0.95rem" }}>
-            ตรวจจับความผิดปกติของสภาพอากาศและความชื้นดินในแปลงทุเรียน พร้อมแจ้งเตือนแบบเรียลไทม์
+            แจ้งให้ทราบเมื่ออากาศหรือดินในแปลงผิดปกติ หรือเมื่อสถานีขาดการติดต่อ
           </p>
         </div>
 
         {farms.length > 0 && (
           <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
             <label htmlFor="farm-select" style={{ fontSize: "0.9rem", fontWeight: 600, color: "#374151" }}>
-              เลือกสวน:
+              สวน:
             </label>
             <select
               id="farm-select"
@@ -451,46 +454,46 @@ export function AlertsManager() {
       >
         <div style={{ background: "#fff", padding: "1.25rem", borderRadius: "12px", border: "1px solid #fee2e2", boxShadow: "0 1px 3px rgba(0,0,0,0.05)" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <span style={{ fontSize: "0.9rem", color: "#b91c1c", fontWeight: 600 }}>เหตุการณ์ที่เปิดอยู่ (Open)</span>
+            <span style={{ fontSize: "0.9rem", color: "#b91c1c", fontWeight: 600 }}>รอตรวจสอบ</span>
             <AlertCircle size={22} color="#dc2626" />
           </div>
           <div style={{ fontSize: "2rem", fontWeight: 800, color: "#991b1b", marginTop: "0.5rem" }}>
             {summary.open_count}
           </div>
-          <span style={{ fontSize: "0.8rem", color: "#ef4444" }}>ต้องการการตรวจสอบและแก้ไข</span>
+          <span style={{ fontSize: "0.8rem", color: "#ef4444" }}>ยังไม่มีใครรับเรื่อง</span>
         </div>
 
         <div style={{ background: "#fff", padding: "1.25rem", borderRadius: "12px", border: "1px solid #fef3c7", boxShadow: "0 1px 3px rgba(0,0,0,0.05)" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <span style={{ fontSize: "0.9rem", color: "#b45309", fontWeight: 600 }}>ระดับวิกฤต (Critical)</span>
+            <span style={{ fontSize: "0.9rem", color: "#b45309", fontWeight: 600 }}>เร่งด่วน</span>
             <AlertTriangle size={22} color="#d97706" />
           </div>
           <div style={{ fontSize: "2rem", fontWeight: 800, color: "#b45309", marginTop: "0.5rem" }}>
             {summary.critical_count}
           </div>
-          <span style={{ fontSize: "0.8rem", color: "#f59e0b" }}>กระทบต่อต้นทุเรียนโดยตรง</span>
+          <span style={{ fontSize: "0.8rem", color: "#f59e0b" }}>ควรเข้าดูก่อนเรื่องอื่น</span>
         </div>
 
         <div style={{ background: "#fff", padding: "1.25rem", borderRadius: "12px", border: "1px solid #e0e7ff", boxShadow: "0 1px 3px rgba(0,0,0,0.05)" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <span style={{ fontSize: "0.9rem", color: "#4338ca", fontWeight: 600 }}>รับทราบแล้ว (Ack)</span>
+            <span style={{ fontSize: "0.9rem", color: "#4338ca", fontWeight: 600 }}>รับทราบแล้ว</span>
             <Eye size={22} color="#4f46e5" />
           </div>
           <div style={{ fontSize: "2rem", fontWeight: 800, color: "#3730a3", marginTop: "0.5rem" }}>
             {summary.acknowledged_count}
           </div>
-          <span style={{ fontSize: "0.8rem", color: "#6366f1" }}>อยู่ระหว่างการลงแปลงตรวจสอบ</span>
+          <span style={{ fontSize: "0.8rem", color: "#6366f1" }}>มีคนรับเรื่องแล้ว กำลังแก้ไข</span>
         </div>
 
         <div style={{ background: "#fff", padding: "1.25rem", borderRadius: "12px", border: "1px solid #d1fae5", boxShadow: "0 1px 3px rgba(0,0,0,0.05)" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <span style={{ fontSize: "0.9rem", color: "#065f46", fontWeight: 600 }}>กฎที่ทำงานอยู่ (Active)</span>
+            <span style={{ fontSize: "0.9rem", color: "#065f46", fontWeight: 600 }}>เงื่อนไขที่เปิดใช้</span>
             <Radio size={22} color="#059669" />
           </div>
           <div style={{ fontSize: "2rem", fontWeight: 800, color: "#065f46", marginTop: "0.5rem" }}>
             {summary.active_rules_count}
           </div>
-          <span style={{ fontSize: "0.8rem", color: "#10b981" }}>จากทั้งหมด {rules.length} กฎเกณฑ์</span>
+          <span style={{ fontSize: "0.8rem", color: "#10b981" }}>จากทั้งหมด {rules.length} เงื่อนไข</span>
         </div>
       </div>
 
@@ -521,7 +524,7 @@ export function AlertsManager() {
           }}
         >
           <Bell size={18} />
-          บันทึกเหตุการณ์แจ้งเตือน ({events.length})
+          รายการแจ้งเตือน ({events.length})
         </button>
 
         <button
@@ -542,7 +545,7 @@ export function AlertsManager() {
           }}
         >
           <Settings size={18} />
-          จัดการกฎการแจ้งเตือน ({rules.length})
+          เงื่อนไขแจ้งเตือน ({rules.length})
         </button>
 
         <button
@@ -563,14 +566,14 @@ export function AlertsManager() {
           }}
         >
           <Filter size={18} />
-          ตั้งค่าช่องทางแจ้งเตือน
+          ตั้งค่าการแจ้งเตือน
         </button>
       </div>
 
       {loading ? (
         <div style={{ textAlign: "center", padding: "4rem 0", color: "#6b7280" }}>
           <LoaderCircle size={36} className="animate-spin" style={{ margin: "0 auto 1rem auto" }} />
-          กำลังโหลดข้อมูลระบบแจ้งเตือน...
+          กำลังโหลดการแจ้งเตือน...
         </div>
       ) : activeTab === "events" ? (
         /* ==================== TAB 1: INCIDENTS LOG ==================== */
@@ -596,9 +599,9 @@ export function AlertsManager() {
                   }}
                 >
                   {st === "ALL" && "ทั้งหมด"}
-                  {st === "OPEN" && "🚨 เกิดขึ้นใหม่ (Open)"}
-                  {st === "ACKNOWLEDGED" && "👀 กำลังตรวจสอบ (Ack)"}
-                  {st === "RESOLVED" && "✅ แก้ไขแล้ว (Resolved)"}
+                  {st === "OPEN" && `🚨 ${ALERT_STATE_LABELS.OPEN}`}
+                  {st === "ACKNOWLEDGED" && `👀 ${ALERT_STATE_LABELS.ACKNOWLEDGED}`}
+                  {st === "RESOLVED" && `✅ ${ALERT_STATE_LABELS.RESOLVED}`}
                 </button>
               ))}
             </div>
@@ -619,16 +622,16 @@ export function AlertsManager() {
                 color: "#374151",
               }}
             >
-              รีเฟรชข้อมูล
+              โหลดข้อมูลใหม่
             </button>
           </div>
 
           {filteredEvents.length === 0 ? (
             <div style={{ textAlign: "center", padding: "4rem 0", background: "#f9fafb", borderRadius: "12px", border: "1px dashed #d1d5db" }}>
               <CheckCircle2 size={42} color="#10b981" style={{ margin: "0 auto 0.75rem auto" }} />
-              <h3 style={{ fontSize: "1.1rem", fontWeight: 700, color: "#111827", margin: 0 }}>ไม่มีเหตุการณ์แจ้งเตือน</h3>
+              <h3 style={{ fontSize: "1.1rem", fontWeight: 700, color: "#111827", margin: 0 }}>ไม่มีการแจ้งเตือน</h3>
               <p style={{ color: "#6b7280", margin: "0.25rem 0 0 0", fontSize: "0.9rem" }}>
-                ระบบตรวจวัดและสภาพแปลงทุเรียนทั้งหมดอยู่ในเกณฑ์ปกติ
+                ยังไม่มีรายการในกลุ่มที่เลือก
               </p>
             </div>
           ) : (
@@ -669,7 +672,7 @@ export function AlertsManager() {
                             borderRadius: "4px",
                           }}
                         >
-                          {evt.severity}
+                          {ALERT_SEVERITY_LABELS[evt.severity] ?? evt.severity}
                         </span>
 
                         <span
@@ -682,9 +685,9 @@ export function AlertsManager() {
                             color: evt.state === "OPEN" ? "#b91c1c" : evt.state === "ACKNOWLEDGED" ? "#b45309" : "#15803d",
                           }}
                         >
-                          {evt.state === "OPEN" && "🚨 รอตรวจสอบ (Open)"}
-                          {evt.state === "ACKNOWLEDGED" && "👀 รับทราบแล้ว"}
-                          {evt.state === "RESOLVED" && "✅ แก้ไขแล้ว"}
+                          {evt.state === "OPEN" && `🚨 ${ALERT_STATE_LABELS.OPEN}`}
+                          {evt.state === "ACKNOWLEDGED" && `👀 ${ALERT_STATE_LABELS.ACKNOWLEDGED}`}
+                          {evt.state === "RESOLVED" && `✅ ${ALERT_STATE_LABELS.RESOLVED}`}
                         </span>
 
                         <span style={{ fontSize: "0.8rem", color: "#6b7280", display: "flex", alignItems: "center", gap: "0.25rem" }}>
@@ -702,14 +705,14 @@ export function AlertsManager() {
 
                       {evt.acknowledge_note && (
                         <div style={{ marginTop: "0.5rem", background: "#f9fafb", padding: "0.4rem 0.75rem", borderRadius: "6px", fontSize: "0.85rem", color: "#374151" }}>
-                          <strong>บันทึกรับทราบ:</strong> {evt.acknowledge_note}
+                          <strong>หมายเหตุ:</strong> {evt.acknowledge_note}
                           {evt.acknowledged_by_name && ` (โดย ${evt.acknowledged_by_name})`}
                         </div>
                       )}
 
                       {evt.resolve_reason && (
                         <div style={{ marginTop: "0.5rem", background: "#f0fdf4", padding: "0.4rem 0.75rem", borderRadius: "6px", fontSize: "0.85rem", color: "#166534" }}>
-                          <strong>การแก้ไข:</strong> {evt.resolve_reason}
+                          <strong>ผลการแก้ไข:</strong> {evt.resolve_reason}
                         </div>
                       )}
                     </div>
@@ -737,7 +740,7 @@ export function AlertsManager() {
                           }}
                         >
                           <Eye size={16} />
-                          รับทราบ (Acknowledge)
+                          รับทราบ
                         </button>
                       )}
 
@@ -763,7 +766,7 @@ export function AlertsManager() {
                           }}
                         >
                           <Check size={16} />
-                          แก้ไขแล้ว (Resolve)
+                          แก้ไขแล้ว
                         </button>
                       )}
                     </div>
@@ -778,7 +781,7 @@ export function AlertsManager() {
         <div>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
             <h2 style={{ fontSize: "1.15rem", fontWeight: 700, color: "#111827", margin: 0 }}>
-              รายการกฎการแจ้งเตือนทั้งหมด ({rules.length})
+              เงื่อนไขแจ้งเตือนทั้งหมด ({rules.length})
             </h2>
 
             <button
@@ -799,16 +802,16 @@ export function AlertsManager() {
               }}
             >
               <Plus size={18} />
-              + สร้างกฎแจ้งเตือนใหม่
+              เพิ่มเงื่อนไขแจ้งเตือน
             </button>
           </div>
 
           {rules.length === 0 ? (
             <div style={{ textAlign: "center", padding: "4rem 0", background: "#f9fafb", borderRadius: "12px", border: "1px dashed #d1d5db" }}>
               <ShieldAlert size={42} color="#9ca3af" style={{ margin: "0 auto 0.75rem auto" }} />
-              <h3 style={{ fontSize: "1.1rem", fontWeight: 700, color: "#111827", margin: 0 }}>ยังไม่มีการตั้งกฎแจ้งเตือน</h3>
+              <h3 style={{ fontSize: "1.1rem", fontWeight: 700, color: "#111827", margin: 0 }}>ยังไม่มีเงื่อนไขแจ้งเตือน</h3>
               <p style={{ color: "#6b7280", margin: "0.25rem 0 1rem 0", fontSize: "0.9rem" }}>
-                กดปุ่มด้านบนเพื่อสร้างกฎเตือนความชื้นดินหรืออุณหภูมิสำหรับแปลงทุเรียน
+                กดปุ่มด้านบนเพื่อกำหนดว่าจะให้เตือนเมื่อไร เช่น เมื่อดินแห้งหรืออากาศร้อนเกินไป
               </p>
             </div>
           ) : (
@@ -843,7 +846,7 @@ export function AlertsManager() {
                             color: isCrit ? "#991b1b" : isWarn ? "#92400e" : "#1e40af",
                           }}
                         >
-                          {rule.severity}
+                          {ALERT_SEVERITY_LABELS[rule.severity] ?? rule.severity}
                         </span>
 
                         <label style={{ display: "flex", alignItems: "center", gap: "0.35rem", cursor: "pointer", fontSize: "0.85rem", fontWeight: 600 }}>
@@ -854,7 +857,7 @@ export function AlertsManager() {
                             style={{ width: "16px", height: "16px", cursor: "pointer" }}
                           />
                           <span style={{ color: rule.is_active ? "#059669" : "#9ca3af" }}>
-                            {rule.is_active ? "เปิดทำงาน" : "ปิดใช้งาน"}
+                            {rule.is_active ? "เปิดใช้อยู่" : "ปิดอยู่"}
                           </span>
                         </label>
                       </div>
@@ -865,27 +868,27 @@ export function AlertsManager() {
 
                       <div style={{ fontSize: "0.85rem", color: "#4b5563", display: "flex", flexDirection: "column", gap: "0.25rem" }}>
                         <div>
-                          <strong>ตัวแปรตรวจวัด:</strong> {METRIC_LABELS[rule.metric_type] || rule.metric_type}
+                          <strong>ค่าที่ตรวจ:</strong> {METRIC_LABELS[rule.metric_type] || rule.metric_type}
                         </div>
                         <div>
-                          <strong>เงื่อนไข:</strong> {OPERATOR_LABELS[rule.operator] || rule.operator}
+                          <strong>เตือนเมื่อ:</strong> {OPERATOR_LABELS[rule.operator] || rule.operator}
                         </div>
                         <div>
-                          <strong>ค่าเกณฑ์:</strong>{" "}
-                          {rule.operator === "LESS_THAN" && `< ${rule.threshold_min}`}
-                          {rule.operator === "GREATER_THAN" && `> ${rule.threshold_max}`}
-                          {rule.operator === "OUT_OF_RANGE" && `< ${rule.threshold_min} หรือ > ${rule.threshold_max}`}
-                          {rule.operator === "OFFLINE_TIMEOUT" && `ขาดการส่งเกิน ${rule.duration_seconds} วินาที`}
+                          <strong>ค่าที่กำหนด:</strong>{" "}
+                          {rule.operator === "LESS_THAN" && `ต่ำกว่า ${rule.threshold_min}`}
+                          {rule.operator === "GREATER_THAN" && `สูงกว่า ${rule.threshold_max}`}
+                          {rule.operator === "OUT_OF_RANGE" && `ต่ำกว่า ${rule.threshold_min} หรือสูงกว่า ${rule.threshold_max}`}
+                          {rule.operator === "OFFLINE_TIMEOUT" && `ไม่ส่งข้อมูลเกิน ${durationText(rule.duration_seconds)}`}
                         </div>
                         <div>
-                          <strong>Hysteresis / กันแกว่ง:</strong> ±{rule.hysteresis}
+                          <strong>ค่าเผื่อก่อนถือว่ากลับมาปกติ:</strong> {rule.hysteresis}
                         </div>
                       </div>
                     </div>
 
                     <div style={{ borderTop: "1px solid #f3f4f6", paddingTop: "0.75rem", marginTop: "1rem", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                       <span style={{ fontSize: "0.75rem", color: "#9ca3af" }}>
-                        ช่องทาง: {rule.notify_channels.join(", ")}
+                        แจ้งผ่านกระดิ่งบนเว็บ
                       </span>
 
                       <button
@@ -899,7 +902,7 @@ export function AlertsManager() {
                           padding: "0.25rem",
                           borderRadius: "4px",
                         }}
-                        title="ลบกฎนี้"
+                        title="ลบเงื่อนไขนี้"
                       >
                         <Trash2 size={16} />
                       </button>
@@ -914,8 +917,11 @@ export function AlertsManager() {
         /* ==================== TAB 3: NOTIFICATION SETTINGS ==================== */
         <div style={{ maxWidth: "640px", background: "#fff", padding: "1.5rem", borderRadius: "12px", border: "1px solid #e5e7eb" }}>
           <h2 style={{ fontSize: "1.2rem", fontWeight: 700, color: "#111827", marginBottom: "1rem" }}>
-            การตั้งค่าการรับการแจ้งเตือน (Notification Preferences)
+            ตั้งค่าการรับแจ้งเตือน
           </h2>
+          <p style={{ margin: "0 0 1rem", padding: "0.75rem 1rem", borderRadius: "8px", background: "#fffbeb", color: "#92400e", fontSize: "0.9rem" }}>
+            ตอนนี้ระบบแจ้งเตือนผ่านกระดิ่งบนเว็บเท่านั้น ค่าในหน้านี้บันทึกเก็บไว้ได้ แต่ยังไม่มีผล และยังไม่มีการส่งอีเมล
+          </p>
 
           {preference && (
             <form onSubmit={handleSavePreferences} style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
@@ -927,7 +933,7 @@ export function AlertsManager() {
                     onChange={(e) => setPreference({ ...preference, in_app_enabled: e.target.checked })}
                     style={{ width: "18px", height: "18px" }}
                   />
-                  <span><strong>การแจ้งเตือนในระบบ (In-App Bell & Drawer)</strong> — แสดงตัวเลขกระดิ่งและกล่องแจ้งเตือนบนหน้าจอ</span>
+                  <span><strong>แจ้งบนเว็บ</strong> แสดงจำนวนที่กระดิ่งด้านบนของหน้าจอ</span>
                 </label>
 
                 <label style={{ display: "flex", alignItems: "center", gap: "0.75rem", cursor: "pointer", fontSize: "0.95rem" }}>
@@ -937,13 +943,13 @@ export function AlertsManager() {
                     onChange={(e) => setPreference({ ...preference, email_enabled: e.target.checked })}
                     style={{ width: "18px", height: "18px" }}
                   />
-                  <span><strong>ส่งอีเมลแจ้งเตือน (Email Notification)</strong> — ส่งแจ้งเตือนฉุกเฉินไปยังอีเมลประจำบัญชี</span>
+                  <span><strong>แจ้งทางอีเมล</strong> ส่งไปยังอีเมลที่ใช้เข้าสู่ระบบ</span>
                 </label>
               </div>
 
               <div style={{ borderTop: "1px solid #e5e7eb", paddingTop: "1rem" }}>
                 <h3 style={{ fontSize: "1rem", fontWeight: 600, color: "#111827", marginBottom: "0.5rem" }}>
-                  ระดับความรุนแรงขั้นต่ำที่ต้องการรับเตือน (Minimum Severity)
+                  ต้องการรับการแจ้งเตือนระดับใด
                 </h3>
                 <select
                   value={preference.min_severity}
@@ -956,18 +962,18 @@ export function AlertsManager() {
                     fontSize: "0.95rem",
                   }}
                 >
-                  <option value="INFO">INFO — แจ้งเตือนทุกระดับ (ข้อมูลทั่วไป, เตือน, วิกฤต)</option>
-                  <option value="WARNING">WARNING — เฉพาะการแจ้งเตือนและการผิดปกติขั้นวิกฤต</option>
-                  <option value="CRITICAL">CRITICAL — เฉพาะเหตุการณ์วิกฤตเท่านั้น</option>
+                  <option value="INFO">ทุกระดับ</option>
+                  <option value="WARNING">เฉพาะควรระวังและเร่งด่วน</option>
+                  <option value="CRITICAL">เฉพาะเร่งด่วน</option>
                 </select>
               </div>
 
               <div style={{ borderTop: "1px solid #e5e7eb", paddingTop: "1rem" }}>
                 <h3 style={{ fontSize: "1rem", fontWeight: 600, color: "#111827", marginBottom: "0.5rem" }}>
-                  ช่วงเวลาห้ามรบกวน (Quiet Hours)
+                  ช่วงเวลาที่ไม่ต้องการให้รบกวน
                 </h3>
                 <p style={{ fontSize: "0.85rem", color: "#6b7280", margin: "0 0 0.75rem 0" }}>
-                  ระบบจะไม่ส่งเสียงแจ้งเตือนหรือส่งอีเมลในช่วงเวลานี้ (ยกเว้นเหตุการณ์ระดับ CRITICAL)
+                  เช่น ช่วงกลางคืนที่พักผ่อน
                 </p>
                 <div style={{ display: "flex", gap: "1rem" }}>
                   <div style={{ flex: 1 }}>
@@ -1047,7 +1053,7 @@ export function AlertsManager() {
           >
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
               <h2 style={{ fontSize: "1.25rem", fontWeight: 700, margin: 0, color: "#111827" }}>
-                สร้างกฎการแจ้งเตือนใหม่ (Create Alert Rule)
+                เพิ่มเงื่อนไขแจ้งเตือน
               </h2>
               <button
                 type="button"
@@ -1061,11 +1067,11 @@ export function AlertsManager() {
             <form onSubmit={handleCreateRule} style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
               <div>
                 <label style={{ display: "block", fontSize: "0.9rem", fontWeight: 600, color: "#374151", marginBottom: "0.25rem" }}>
-                  ชื่อกฎแจ้งเตือน *
+                  ชื่อเงื่อนไข *
                 </label>
                 <input
                   type="text"
-                  placeholder="เช่น ความชื้นดินต่ำเกินไป (แปลงโซน 1)"
+                  placeholder="เช่น ดินแห้งเกินไป แปลง 1"
                   value={ruleName}
                   onChange={(e) => setRuleName(e.target.value)}
                   required
@@ -1076,7 +1082,7 @@ export function AlertsManager() {
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.75rem" }}>
                 <div>
                   <label style={{ display: "block", fontSize: "0.9rem", fontWeight: 600, color: "#374151", marginBottom: "0.25rem" }}>
-                    ตัวแปรตรวจวัด
+                    ค่าที่ตรวจ
                   </label>
                   <select
                     value={ruleMetric}
@@ -1085,26 +1091,26 @@ export function AlertsManager() {
                   >
                     <option value="SOIL_MOISTURE">ความชื้นดิน (%)</option>
                     <option value="AIR_TEMP">อุณหภูมิอากาศ (°C)</option>
-                    <option value="AIR_HUMIDITY">ความชื้นในอากาศ (%RH)</option>
-                    <option value="SOIL_EC">ค่าความเค็ม EC (µS/cm)</option>
-                    <option value="SOIL_PH">ค่ากรดด่าง pH</option>
-                    <option value="OFFLINE_TIMEOUT">สถานีออฟไลน์ (Offline)</option>
+                    <option value="AIR_HUMIDITY">ความชื้นอากาศ (%RH)</option>
+                    <option value="SOIL_EC">ความเค็มของดิน EC (µS/cm)</option>
+                    <option value="SOIL_PH">ความเป็นกรด-ด่างของดิน (pH)</option>
+                    <option value="OFFLINE_TIMEOUT">สถานีขาดการติดต่อ</option>
                   </select>
                 </div>
 
                 <div>
                   <label style={{ display: "block", fontSize: "0.9rem", fontWeight: 600, color: "#374151", marginBottom: "0.25rem" }}>
-                    เงื่อนไข (Operator)
+                    เตือนเมื่อ
                   </label>
                   <select
                     value={ruleOperator}
                     onChange={(e) => setRuleOperator(e.target.value)}
                     style={{ width: "100%", padding: "0.55rem", borderRadius: "6px", border: "1px solid #d1d5db" }}
                   >
-                    <option value="LESS_THAN">ต่ำกว่าค่าที่กำหนด (&lt;)</option>
-                    <option value="GREATER_THAN">สูงกว่าค่าที่กำหนด (&gt;)</option>
-                    <option value="OUT_OF_RANGE">อยู่นอกช่วงปลอดภัย</option>
-                    <option value="OFFLINE_TIMEOUT">ขาดสัญญาณตามเวลา</option>
+                    <option value="LESS_THAN">ต่ำกว่าค่าที่กำหนด</option>
+                    <option value="GREATER_THAN">สูงกว่าค่าที่กำหนด</option>
+                    <option value="OUT_OF_RANGE">อยู่นอกช่วงที่กำหนด</option>
+                    <option value="OFFLINE_TIMEOUT">ไม่ส่งข้อมูลนานเกินกำหนด</option>
                   </select>
                 </div>
               </div>
@@ -1112,7 +1118,7 @@ export function AlertsManager() {
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.75rem" }}>
                 <div>
                   <label style={{ display: "block", fontSize: "0.9rem", fontWeight: 600, color: "#374151", marginBottom: "0.25rem" }}>
-                    ค่าต่ำสุด (Min Threshold)
+                    ค่าต่ำสุด
                   </label>
                   <input
                     type="number"
@@ -1126,7 +1132,7 @@ export function AlertsManager() {
 
                 <div>
                   <label style={{ display: "block", fontSize: "0.9rem", fontWeight: 600, color: "#374151", marginBottom: "0.25rem" }}>
-                    ค่าสูงสุด (Max Threshold)
+                    ค่าสูงสุด
                   </label>
                   <input
                     type="number"
@@ -1142,7 +1148,7 @@ export function AlertsManager() {
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.75rem" }}>
                 <div>
                   <label style={{ display: "block", fontSize: "0.9rem", fontWeight: 600, color: "#374151", marginBottom: "0.25rem" }}>
-                    หน่วงเวลาตรวจจับ (วินาที)
+                    นานเท่าไรจึงแจ้งเตือน (วินาที)
                   </label>
                   <input
                     type="number"
@@ -1155,7 +1161,7 @@ export function AlertsManager() {
 
                 <div>
                   <label style={{ display: "block", fontSize: "0.9rem", fontWeight: 600, color: "#374151", marginBottom: "0.25rem" }}>
-                    Hysteresis (กันแกว่ง)
+                    ค่าเผื่อก่อนถือว่ากลับมาปกติ
                   </label>
                   <input
                     type="number"
@@ -1171,16 +1177,16 @@ export function AlertsManager() {
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.75rem" }}>
                 <div>
                   <label style={{ display: "block", fontSize: "0.9rem", fontWeight: 600, color: "#374151", marginBottom: "0.25rem" }}>
-                    ระดับความรุนแรง (Severity)
+                    ความสำคัญ
                   </label>
                   <select
                     value={ruleSeverity}
                     onChange={(e) => setRuleSeverity(e.target.value as AlertSeverity)}
                     style={{ width: "100%", padding: "0.55rem", borderRadius: "6px", border: "1px solid #d1d5db" }}
                   >
-                    <option value="INFO">INFO (ข้อมูล)</option>
-                    <option value="WARNING">WARNING (เตือน)</option>
-                    <option value="CRITICAL">CRITICAL (วิกฤต)</option>
+                    <option value="INFO">{ALERT_SEVERITY_LABELS.INFO}</option>
+                    <option value="WARNING">{ALERT_SEVERITY_LABELS.WARNING}</option>
+                    <option value="CRITICAL">{ALERT_SEVERITY_LABELS.CRITICAL}</option>
                   </select>
                 </div>
 
@@ -1192,7 +1198,7 @@ export function AlertsManager() {
                       onChange={(e) => setEmailNotify(e.target.checked)}
                       style={{ width: "16px", height: "16px" }}
                     />
-                    <span>ส่งอีเมลแจ้งเตือนด้วย</span>
+                    <span>แจ้งทางอีเมลด้วย (ยังไม่เปิดให้ใช้)</span>
                   </label>
                 </div>
               </div>
@@ -1226,7 +1232,7 @@ export function AlertsManager() {
                     cursor: isSubmitting ? "not-allowed" : "pointer",
                   }}
                 >
-                  {isSubmitting ? "กำลังบันทึก..." : "บันทึกกฎ"}
+                  {isSubmitting ? "กำลังบันทึก..." : "บันทึกเงื่อนไข"}
                 </button>
               </div>
             </form>
@@ -1253,7 +1259,7 @@ export function AlertsManager() {
         >
           <div style={{ background: "#fff", borderRadius: "12px", maxWidth: "480px", width: "100%", padding: "1.5rem" }}>
             <h2 style={{ fontSize: "1.2rem", fontWeight: 700, margin: "0 0 0.5rem 0", color: "#111827" }}>
-              รับทราบเหตุการณ์แจ้งเตือน (Acknowledge)
+              รับทราบการแจ้งเตือน
             </h2>
             <p style={{ fontSize: "0.9rem", color: "#4b5563", margin: "0 0 1rem 0" }}>
               {showAckModal.title} — {showAckModal.message}
@@ -1261,11 +1267,11 @@ export function AlertsManager() {
 
             <div style={{ marginBottom: "1rem" }}>
               <label style={{ display: "block", fontSize: "0.85rem", fontWeight: 600, color: "#374151", marginBottom: "0.25rem" }}>
-                หมายเหตุการตรวจสอบหน้างาน:
+                หมายเหตุ:
               </label>
               <textarea
                 rows={3}
-                placeholder="เช่น ทราบแล้ว กำลังเดินไปเปิดวาล์วน้ำโซน 1..."
+                placeholder="เช่น ทราบแล้ว กำลังไปเปิดวาล์วน้ำแปลง 1"
                 value={ackNote}
                 onChange={(e) => setAckNote(e.target.value)}
                 style={{ width: "100%", padding: "0.5rem", borderRadius: "6px", border: "1px solid #d1d5db" }}
@@ -1286,7 +1292,7 @@ export function AlertsManager() {
                 disabled={isSubmitting}
                 style={{ padding: "0.5rem 1.2rem", borderRadius: "6px", border: "none", background: "#d97706", color: "#fff", fontWeight: 700, cursor: "pointer" }}
               >
-                {isSubmitting ? "กำลังบันทึก..." : "ยืนยันรับทราบ"}
+                {isSubmitting ? "กำลังบันทึก..." : "รับทราบ"}
               </button>
             </div>
           </div>
@@ -1312,7 +1318,7 @@ export function AlertsManager() {
         >
           <div style={{ background: "#fff", borderRadius: "12px", maxWidth: "480px", width: "100%", padding: "1.5rem" }}>
             <h2 style={{ fontSize: "1.2rem", fontWeight: 700, margin: "0 0 0.5rem 0", color: "#111827" }}>
-              ปิดเหตุการณ์ / แก้ไขแล้ว (Resolve)
+              บันทึกว่าแก้ไขแล้ว
             </h2>
             <p style={{ fontSize: "0.9rem", color: "#4b5563", margin: "0 0 1rem 0" }}>
               {showResolveModal.title}
@@ -1320,11 +1326,11 @@ export function AlertsManager() {
 
             <div style={{ marginBottom: "1rem" }}>
               <label style={{ display: "block", fontSize: "0.85rem", fontWeight: 600, color: "#374151", marginBottom: "0.25rem" }}>
-                รายละเอียดการแก้ไขปัญหา:
+                แก้ไขอย่างไร:
               </label>
               <input
                 type="text"
-                placeholder="เช่น เปิดปั๊มน้ำรดแปลง 30 นาที ค่าความชื้นกลับสู่เกณฑ์ปกติแล้ว"
+                placeholder="เช่น เปิดปั๊มน้ำรดแปลง 30 นาที ความชื้นกลับมาปกติแล้ว"
                 value={resolveReason}
                 onChange={(e) => setResolveReason(e.target.value)}
                 style={{ width: "100%", padding: "0.5rem", borderRadius: "6px", border: "1px solid #d1d5db" }}
@@ -1345,7 +1351,7 @@ export function AlertsManager() {
                 disabled={isSubmitting}
                 style={{ padding: "0.5rem 1.2rem", borderRadius: "6px", border: "none", background: "#059669", color: "#fff", fontWeight: 700, cursor: "pointer" }}
               >
-                {isSubmitting ? "กำลังบันทึก..." : "ยืนยันปิดเหตุการณ์"}
+                {isSubmitting ? "กำลังบันทึก..." : "บันทึก"}
               </button>
             </div>
           </div>

@@ -669,7 +669,7 @@ async def get_farm_data_gaps(
                     duration_seconds=window_sec,
                     duration_formatted=format_duration_th(window_sec),
                     severity=severity,
-                    probable_cause="ไม่พบการส่งข้อมูลตลอดช่วงเวลา (No Data Detected)",
+                    probable_cause="ไม่มีข้อมูลส่งเข้ามาเลยในช่วงที่เลือก",
                 )
                 gap_counter += 1
                 st_gaps.append(gap_item)
@@ -690,7 +690,7 @@ async def get_farm_data_gaps(
                     duration_seconds=start_gap_sec,
                     duration_formatted=format_duration_th(start_gap_sec),
                     severity=sev,
-                    probable_cause="เริ่มส่งข้อมูลล่าช้า / ข้อมูลช่วงต้นขาดหาย",
+                    probable_cause="ยังไม่มีข้อมูลในช่วงแรกของเวลาที่เลือก",
                 )
                 gap_counter += 1
                 st_gaps.append(gap_item)
@@ -702,7 +702,7 @@ async def get_farm_data_gaps(
                 diff_sec = (t2 - t1).total_seconds()
                 if diff_sec >= threshold_seconds:
                     sev = "CRITICAL" if diff_sec >= 21600 else ("MODERATE" if diff_sec >= 7200 else "MINOR")
-                    cause = "สถานีหยุดส่งสัญญาณชั่วคราว (Connection Lost)" if diff_sec < 7200 else "สถานีออฟไลน์เป็นเวลานาน (Offline Period)"
+                    cause = "สถานีหยุดส่งข้อมูลชั่วคราว" if diff_sec < 7200 else "สถานีหยุดส่งข้อมูลเป็นเวลานาน"
                     gap_item = DataGapItem(
                         id=f"gap-{st.device_code}-{gap_counter}",
                         station_id=st.id,
@@ -735,7 +735,7 @@ async def get_farm_data_gaps(
                     duration_seconds=end_gap_sec,
                     duration_formatted=format_duration_th(end_gap_sec),
                     severity=sev,
-                    probable_cause="สัญญาณขาดหายจนถึงปัจจุบัน (Currently Offline)",
+                    probable_cause="สถานีหยุดส่งข้อมูลและยังไม่กลับมา",
                 )
                 gap_counter += 1
                 st_gaps.append(gap_item)
@@ -851,7 +851,7 @@ async def check_farm_offline_devices(
                 if last_seen is not None and (now - last_seen).total_seconds() <= limit_seconds:
                     event.state = AlertState.RESOLVED
                     event.resolved_at = now
-                    event.resolve_reason = f"สถานีกลับมาออนไลน์ตามปกติแล้วเมื่อ {last_seen.strftime('%H:%M:%S')} UTC"
+                    event.resolve_reason = "สถานีกลับมาส่งข้อมูลตามปกติแล้ว"
                     event.updated_at = now
                 continue
             if not rule.is_active or silent_seconds <= limit_seconds:
@@ -868,8 +868,8 @@ async def check_farm_offline_devices(
                 severity=rule.severity or AlertSeverity.CRITICAL,
                 state=AlertState.OPEN,
                 triggered_value=round(silent_seconds / 60.0, 1),
-                title=f"สถานี {st.device_code} ขาดการติดต่อ (Offline)",
-                message=f"สถานี {st.display_name} ไม่ส่งข้อมูลมานานกว่า {int(silent_seconds // 60)} นาที (เกณฑ์กำหนด {limit_seconds} วินาที)",
+                title=f"สถานี {st.device_code} ขาดการติดต่อ",
+                message=f"{st.display_name} ไม่ได้ส่งข้อมูลมา {format_duration_th(silent_seconds)} (แจ้งเตือนเมื่อเกิน {format_duration_th(limit_seconds)})",
                 created_at=now,
             ))
             alerts_triggered += 1

@@ -10,7 +10,7 @@ export default function NotFound() {
           <MapPinOff aria-hidden="true" />
           <p className="eyebrow">404</p>
           <h1>ไม่พบหน้าที่ต้องการ</h1>
-          <p>เส้นทางนี้อาจถูกย้าย หรือยังไม่เปิดใช้งานในระยะปัจจุบัน</p>
+          <p>หน้านี้อาจย้ายไปแล้ว หรือยังไม่เปิดให้ใช้</p>
           <Link className="button button--primary" href="/">
             <ArrowLeft aria-hidden="true" />
             กลับหน้าหลัก

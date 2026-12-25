@@ -18,6 +18,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import { ALERT_SEVERITY_LABELS } from "./alert-labels";
 
 type InboxAlert = {
   id: string;
@@ -29,11 +30,11 @@ type InboxAlert = {
 };
 
 const links = [
-  { href: "/telemetry", label: "ข้อมูลตรวจวัด", icon: LineChart },
-  { href: "/relays", label: "ควบคุมรีเลย์", icon: Zap },
+  { href: "/telemetry", label: "อากาศและดิน", icon: LineChart },
+  { href: "/relays", label: "ปั๊มน้ำและวาล์ว", icon: Zap },
   { href: "/alerts", label: "การแจ้งเตือน", icon: Bell },
   { href: "/activities", label: "บันทึกกิจกรรม", icon: ClipboardList },
-  { href: "/reports", label: "รายงานและส่งออก", icon: FileSpreadsheet },
+  { href: "/reports", label: "รายงาน", icon: FileSpreadsheet },
   { href: "/farms", label: "สวนและแปลง", icon: LandPlot },
   { href: "/devices", label: "อุปกรณ์", icon: Cpu },
   { href: "/profile", label: "โปรไฟล์", icon: UserRound },
@@ -160,7 +161,7 @@ export function FarmerShell({ children }: { children: React.ReactNode }) {
                 }}
               >
                 <div style={{ fontWeight: 700, fontSize: "0.9rem", color: "#111827" }}>
-                  การแจ้งเตือน ({openCount} รายการใหม่)
+                  การแจ้งเตือน (รอตรวจสอบ {openCount} รายการ)
                 </div>
                 <button
                   type="button"
@@ -175,7 +176,7 @@ export function FarmerShell({ children }: { children: React.ReactNode }) {
                 {inbox.length === 0 ? (
                   <div style={{ padding: "1.5rem", textAlign: "center", color: "#6b7280", fontSize: "0.85rem" }}>
                     <CheckCircle2 size={28} color="#10b981" style={{ margin: "0 auto 0.5rem auto" }} />
-                    ไม่มีการแจ้งเตือนค้างอยู่
+                    ไม่มีการแจ้งเตือนที่รอตรวจสอบ
                   </div>
                 ) : (
                   inbox.map((item) => (
@@ -198,7 +199,7 @@ export function FarmerShell({ children }: { children: React.ReactNode }) {
                             color: "#fff",
                           }}
                         >
-                          {item.severity}
+                          {ALERT_SEVERITY_LABELS[item.severity] ?? item.severity}
                         </span>
                         <span style={{ fontSize: "0.8rem", fontWeight: 700, color: "#111827" }}>
                           {item.title}
@@ -227,7 +228,7 @@ export function FarmerShell({ children }: { children: React.ReactNode }) {
                   borderTop: "1px solid #e5e7eb",
                 }}
               >
-                ดูทั้งหมดในศูนย์แจ้งเตือน →
+                ดูการแจ้งเตือนทั้งหมด →
               </Link>
             </div>
           )}

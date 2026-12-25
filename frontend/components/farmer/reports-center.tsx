@@ -22,6 +22,7 @@ import {
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ApiError, apiDownload, apiFetch } from "@/lib/api";
+import { ALERT_SEVERITY_LABELS, ALERT_STATE_LABELS } from "./alert-labels";
 
 type Farm = {
   id: string;
@@ -179,24 +180,32 @@ type ExportJobItem = {
 
 const SELECTABLE_METRICS: Array<{ key: string; label: string; group: "WEATHER" | "SOIL" }> = [
   { key: "air_temperature", label: "อุณหภูมิอากาศ (°C)", group: "WEATHER" },
-  { key: "air_relative_humidity", label: "ความชื้นสัมพัทธ์อากาศ (%RH)", group: "WEATHER" },
+  { key: "air_relative_humidity", label: "ความชื้นอากาศ (%RH)", group: "WEATHER" },
   { key: "wind_speed_avg_5m", label: "ความเร็วลมเฉลี่ย (m/s)", group: "WEATHER" },
   { key: "wind_direction_deg", label: "ทิศทางลม (องศา)", group: "WEATHER" },
   { key: "illuminance", label: "ความเข้มแสง (lux)", group: "WEATHER" },
   { key: "soil_temperature", label: "อุณหภูมิดิน (°C)", group: "SOIL" },
-  { key: "soil_moisture", label: "ความชื้นในดิน (%)", group: "SOIL" },
-  { key: "soil_ec", label: "การนำไฟฟ้าดิน EC (µS/cm)", group: "SOIL" },
-  { key: "soil_ph", label: "กรด-ด่างดิน pH", group: "SOIL" },
+  { key: "soil_moisture", label: "ความชื้นดิน (%)", group: "SOIL" },
+  { key: "soil_ec", label: "การนำไฟฟ้าของดิน EC (µS/cm)", group: "SOIL" },
+  { key: "soil_ph", label: "ความเป็นกรด-ด่างของดิน pH", group: "SOIL" },
   { key: "soil_n", label: "ไนโตรเจน N (mg/kg)", group: "SOIL" },
   { key: "soil_p", label: "ฟอสฟอรัส P (mg/kg)", group: "SOIL" },
   { key: "soil_k", label: "โพแทสเซียม K (mg/kg)", group: "SOIL" },
 ];
 
 const DATASET_LABELS: Record<ExportDatasetType, string> = {
-  TELEMETRY: "ข้อมูลเซนเซอร์ (Telemetry)",
-  SUMMARY: "รายงานสรุปภาพรวมสวน (Summary)",
-  ACTIVITIES: "บันทึกกิจกรรมดูแลสวน (Activities)",
-  ALERTS: "ประวัติการแจ้งเตือน (Alerts)",
+  TELEMETRY: "ค่าที่วัดได้จากเซนเซอร์",
+  SUMMARY: "รายงานสรุปของสวน",
+  ACTIVITIES: "บันทึกกิจกรรมในสวน",
+  ALERTS: "ประวัติการแจ้งเตือน",
+};
+
+const INTERVAL_LABELS: Record<string, string> = {
+  raw: "ทุกค่าที่วัดได้",
+  "5m": "เฉลี่ยทุก 5 นาที",
+  "15m": "เฉลี่ยทุก 15 นาที",
+  "1h": "เฉลี่ยรายชั่วโมง",
+  "1d": "เฉลี่ยรายวัน",
 };
 
 function toLocalInputValue(date: Date): string {
@@ -294,7 +303,7 @@ export function ReportsCenter() {
       })
       .catch((err) => {
         if (!active) return;
-        setReportError(err instanceof ApiError ? err.message : "ไม่สามารถโหลดข้อมูลสวนได้");
+        setReportError(err instanceof ApiError ? err.message : "โหลดข้อมูลสวนไม่สำเร็จ");
         setReportLoading(false);
       });
     return () => {
@@ -340,7 +349,7 @@ export function ReportsCenter() {
       const res = await apiFetch<FarmSummaryReport>(`/farms/${farmId}/reports/summary?${qs.toString()}`);
       setReport(res);
     } catch (err) {
-      setReportError(err instanceof ApiError ? err.message : "ไม่สามารถโหลดรายงานสรุปได้");
+      setReportError(err instanceof ApiError ? err.message : "โหลดรายงานไม่สำเร็จ");
     } finally {
       setReportLoading(false);
     }
@@ -369,7 +378,7 @@ export function ReportsCenter() {
       })
       .catch((err) => {
         if (!active) return;
-        setReportError(err instanceof ApiError ? err.message : "ไม่สามารถโหลดรายงานสรุปได้");
+        setReportError(err instanceof ApiError ? err.message : "โหลดรายงานไม่สำเร็จ");
       })
       .finally(() => {
         if (active) setReportLoading(false);
@@ -435,13 +444,13 @@ export function ReportsCenter() {
       });
       if (job.status === "READY") {
         const savedName = await apiDownload(job.download_url, job.file_name);
-        showToast("success", `ดาวน์โหลดรายงานสรุป ${savedName} สำเร็จ`);
+        showToast("success", `ดาวน์โหลด ${savedName} แล้ว`);
       } else {
-        showToast("error", job.error_message || "ไม่สามารถสร้างไฟล์รายงานสรุปได้");
+        showToast("error", "สร้างไฟล์รายงานไม่สำเร็จ กรุณาลองใหม่อีกครั้ง");
       }
       await fetchExportJobs();
     } catch (err) {
-      showToast("error", err instanceof ApiError ? err.message : "เกิดข้อผิดพลาดในการส่งออกรายงานสรุป");
+      showToast("error", err instanceof ApiError ? err.message : "ดาวน์โหลดรายงานไม่สำเร็จ กรุณาลองใหม่อีกครั้ง");
     } finally {
       setDownloadingId("");
     }
@@ -455,11 +464,11 @@ export function ReportsCenter() {
     const startDt = new Date(exportStart);
     const endDt = new Date(exportEnd);
     if (Number.isNaN(startDt.getTime()) || Number.isNaN(endDt.getTime()) || startDt > endDt) {
-      showToast("error", "กรุณาระบุช่วงเวลาเริ่มต้นและสิ้นสุดให้ถูกต้อง");
+      showToast("error", "กรุณาเลือกเวลาเริ่มต้นให้อยู่ก่อนเวลาสิ้นสุด");
       return;
     }
     if (datasetType === "TELEMETRY" && selectedMetrics.length === 0) {
-      showToast("error", "กรุณาเลือกตัวแปรเซนเซอร์อย่างน้อย 1 รายการ");
+      showToast("error", "กรุณาเลือกค่าที่ต้องการอย่างน้อย 1 รายการ");
       return;
     }
 
@@ -486,12 +495,12 @@ export function ReportsCenter() {
       await fetchExportJobs();
       if (job.status === "READY") {
         const savedName = await apiDownload(job.download_url, job.file_name);
-        showToast("success", `สร้างและดาวน์โหลดไฟล์ ${savedName} (${job.row_count.toLocaleString("th-TH")} รายการ) สำเร็จ`);
+        showToast("success", `ดาวน์โหลด ${savedName} แล้ว (${job.row_count.toLocaleString("th-TH")} รายการ)`);
       } else {
-        showToast("error", job.error_message || "สร้างไฟล์ส่งออกไม่สำเร็จ");
+        showToast("error", "สร้างไฟล์ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง");
       }
     } catch (err) {
-      showToast("error", err instanceof ApiError ? err.message : "เกิดข้อผิดพลาดในการส่งออกข้อมูล");
+      showToast("error", err instanceof ApiError ? err.message : "ดาวน์โหลดข้อมูลไม่สำเร็จ กรุณาลองใหม่อีกครั้ง");
     } finally {
       setExportSubmitting(false);
     }
@@ -501,9 +510,9 @@ export function ReportsCenter() {
     setDownloadingId(job.id);
     try {
       const savedName = await apiDownload(job.download_url, job.file_name);
-      showToast("success", `ดาวน์โหลดไฟล์ ${savedName} สำเร็จ`);
+      showToast("success", `ดาวน์โหลด ${savedName} แล้ว`);
     } catch (err) {
-      showToast("error", err instanceof ApiError ? err.message : "ไม่สามารถดาวน์โหลดไฟล์ได้");
+      showToast("error", err instanceof ApiError ? err.message : "ดาวน์โหลดไฟล์ไม่สำเร็จ");
     } finally {
       setDownloadingId("");
     }
@@ -608,13 +617,13 @@ export function ReportsCenter() {
   if (!reportLoading && farms.length === 0) {
     return (
       <section style={{ padding: "2rem", background: "#fff", border: "1px solid var(--line)", borderRadius: "8px" }}>
-        <p className="eyebrow">รายงานและส่งออกข้อมูล</p>
+        <p className="eyebrow">รายงาน</p>
         <h2 style={{ fontSize: "1.6rem", marginBottom: "0.5rem" }}>ยังไม่มีสวนในบัญชีของคุณ</h2>
         <p style={{ color: "var(--ink-600)", marginBottom: "1.25rem" }}>
-          กรุณาสร้างสวนและแปลงทุเรียนก่อนเพื่อดูรายงานสรุปภาพรวมและส่งออกข้อมูล CSV / XLSX
+          เพิ่มสวนและแปลงก่อน แล้วจึงดูรายงานและดาวน์โหลดข้อมูลได้
         </p>
         <Link href="/farms" className="button button--primary">
-          ไปยังหน้าจัดการสวนและแปลง
+          ไปหน้าสวนและแปลง
         </Link>
       </section>
     );
@@ -671,20 +680,20 @@ export function ReportsCenter() {
         >
           <div>
             <p className="eyebrow" style={{ marginBottom: "0.35rem" }}>
-              Phase 2C • Analytics & Data Export
+              รายงาน
             </p>
             <h1 style={{ fontSize: "1.85rem", margin: "0 0 0.35rem 0", color: "var(--ink-950)" }}>
-              รายงานสรุปภาพรวมและส่งออกข้อมูลสวน
+              รายงานและดาวน์โหลดข้อมูลสวน
             </h1>
             <p style={{ margin: 0, color: "var(--ink-600)", fontSize: "0.98rem" }}>
-              สรุปสถิติสภาพอากาศ สุขภาพดิน กิจกรรมดูแลสวนรายวัน/สัปดาห์/เดือน พร้อมส่งออกไฟล์ Excel (.xlsx) และ CSV มาตรฐานงานวิจัย
+              ดูสรุปอากาศ ดิน และงานในสวนเป็นรายวัน รายสัปดาห์ หรือรายเดือน แล้วดาวน์โหลดเป็นไฟล์ Excel หรือ CSV
             </p>
           </div>
 
           {/* Farm & Plot Selectors */}
           <div style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem", alignItems: "center" }}>
             <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.85rem", fontWeight: 700, color: "var(--ink-700)" }}>
-              <span>เลือกสวน</span>
+              <span>สวน</span>
               <select
                 value={farmId}
                 onChange={(e) => {
@@ -711,7 +720,7 @@ export function ReportsCenter() {
             </label>
 
             <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.85rem", fontWeight: 700, color: "var(--ink-700)" }}>
-              <span>กรองเฉพาะแปลง</span>
+              <span>แปลง</span>
               <select
                 value={selectedPlotId}
                 onChange={(e) => {
@@ -728,7 +737,7 @@ export function ReportsCenter() {
                   fontWeight: 600,
                 }}
               >
-                <option value="all">ทุกแปลงในสวน ({plots.length})</option>
+                <option value="all">ทุกแปลง ({plots.length})</option>
                 {plots.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
@@ -756,10 +765,10 @@ export function ReportsCenter() {
                 gap: "0.45rem",
                 fontWeight: 700,
               }}
-              title="รีเฟรชข้อมูลรายงาน"
+              title="โหลดข้อมูลใหม่"
             >
               <RefreshCw size={17} />
-              <span>รีเฟรช</span>
+              <span>โหลดข้อมูลใหม่</span>
             </button>
           </div>
         </div>
@@ -767,7 +776,7 @@ export function ReportsCenter() {
         {/* Mode Tabs */}
         <div
           role="tablist"
-          aria-label="เลือกรูปแบบการใช้งานรายงาน"
+          aria-label="เลือกดูรายงานหรือดาวน์โหลดข้อมูล"
           style={{
             display: "flex",
             flexWrap: "wrap",
@@ -796,7 +805,7 @@ export function ReportsCenter() {
             }}
           >
             <BarChart3 size={18} />
-            <span>รายงานสรุปภาพรวม (รายวัน / สัปดาห์ / เดือน)</span>
+            <span>รายงานสรุป</span>
           </button>
 
           <button
@@ -819,7 +828,7 @@ export function ReportsCenter() {
             }}
           >
             <FileSpreadsheet size={18} />
-            <span>ส่งออกข้อมูล CSV / XLSX และประวัติไฟล์ ({exportJobs.length})</span>
+            <span>ดาวน์โหลดข้อมูล (มีไฟล์เดิม {exportJobs.length} ไฟล์)</span>
           </button>
         </div>
       </header>
@@ -851,14 +860,14 @@ export function ReportsCenter() {
             >
               <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", alignItems: "center" }}>
                 <span style={{ fontWeight: 700, color: "var(--ink-700)", marginRight: "0.25rem" }}>
-                  รอบรายงานสรุป:
+                  ช่วงของรายงาน:
                 </span>
                 {(
                   [
                     { id: "daily", label: "รายวัน (24 ชม.)" },
                     { id: "weekly", label: "รายสัปดาห์ (7 วัน)" },
                     { id: "monthly", label: "รายเดือน (30 วัน)" },
-                    { id: "custom", label: "กำหนดช่วงเวลาเอง" },
+                    { id: "custom", label: "เลือกช่วงเวลาเอง" },
                   ] as const
                 ).map((item) => (
                   <button
@@ -902,7 +911,7 @@ export function ReportsCenter() {
                   }}
                 >
                   {downloadingId === "quick-XLSX" ? <LoaderCircle size={17} /> : <FileSpreadsheet size={17} />}
-                  <span>ส่งออกรายงานสรุป (.XLSX)</span>
+                  <span>ดาวน์โหลด Excel</span>
                 </button>
 
                 <button
@@ -924,7 +933,7 @@ export function ReportsCenter() {
                   }}
                 >
                   {downloadingId === "quick-CSV" ? <LoaderCircle size={17} /> : <FileText size={17} />}
-                  <span>ส่งออก (.CSV)</span>
+                  <span>ดาวน์โหลด CSV</span>
                 </button>
               </div>
             </div>
@@ -984,7 +993,7 @@ export function ReportsCenter() {
                 }}
               >
                 <span>
-                  <strong>ขอบเขตรายงาน:</strong> {report.farm_name} ({report.selected_plot_name ?? "ทุกแปลงในสวน"})
+                  <strong>รายงานของ:</strong> {report.farm_name} ({report.selected_plot_name ?? "ทุกแปลง"})
                 </span>
                 <span>•</span>
                 <span>
@@ -992,7 +1001,7 @@ export function ReportsCenter() {
                 </span>
                 <span>•</span>
                 <span>
-                  <strong>โซนเวลาสวน:</strong> {report.timezone}
+                  <strong>เขตเวลา:</strong> {report.timezone}
                 </span>
               </div>
             )}
@@ -1010,7 +1019,7 @@ export function ReportsCenter() {
               }}
             >
               <LoaderCircle size={28} style={{ margin: "0 auto 0.75rem auto" }} />
-              กำลังประมวลผลรายงานสรุปภาพรวมสวน...
+              กำลังสร้างรายงาน...
             </div>
           ) : reportError ? (
             <div
@@ -1048,7 +1057,7 @@ export function ReportsCenter() {
                 >
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.5rem" }}>
                     <span style={{ fontSize: "0.88rem", fontWeight: 700, color: "var(--ink-600)" }}>
-                      ความสมบูรณ์ข้อมูลตรวจวัด
+                      ได้รับข้อมูลครบ
                     </span>
                     <Layers size={18} color="var(--brand-700)" />
                   </div>
@@ -1056,11 +1065,11 @@ export function ReportsCenter() {
                     {formatNum(report.data_completeness_pct, 1)}%
                   </div>
                   <div style={{ fontSize: "0.86rem", color: "var(--ink-600)", marginTop: "0.35rem" }}>
-                    รับข้อมูลรวม <strong>{report.total_readings.toLocaleString("th-TH")}</strong> จุด • สัญญาณขาดช่วง{" "}
+                    ได้รับ <strong>{report.total_readings.toLocaleString("th-TH")}</strong> ค่า • ข้อมูลขาดหาย{" "}
                     <strong>{report.total_data_gaps}</strong> ครั้ง
                   </div>
                   <div style={{ fontSize: "0.82rem", color: "var(--ink-500)", marginTop: "0.2rem" }}>
-                    สถานีอากาศ {report.active_stations_count} จุด • เซนเซอร์ดิน {report.active_sensors_count} จุด
+                    สถานีตรวจอากาศ {report.active_stations_count} สถานี • เซนเซอร์วัดดิน {report.active_sensors_count} ตัว
                   </div>
                 </article>
 
@@ -1076,7 +1085,7 @@ export function ReportsCenter() {
                 >
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.5rem" }}>
                     <span style={{ fontSize: "0.88rem", fontWeight: 700, color: "var(--ink-600)" }}>
-                      ค่าเฉลี่ยความชื้นดิน & อากาศ
+                      ความชื้นดินเฉลี่ย
                     </span>
                     <Droplets size={18} color="#2563eb" />
                   </div>
@@ -1094,11 +1103,11 @@ export function ReportsCenter() {
                     </strong>
                   </div>
                   <div style={{ fontSize: "0.82rem", color: "var(--ink-500)", marginTop: "0.2rem" }}>
-                    ค่า VPD เฉลี่ย:{" "}
+                    แรงดึงระเหยน้ำของอากาศ (VPD):{" "}
                     <strong>
                       {keyMetricLookup.vpd_kpa?.avg_value !== null && keyMetricLookup.vpd_kpa?.avg_value !== undefined
                         ? `${formatNum(keyMetricLookup.vpd_kpa.avg_value, 2)} kPa`
-                        : "รอข้อมูลคู่ Temp/RH"}
+                        : "ไม่มีข้อมูล"}
                     </strong>
                   </div>
                 </article>
@@ -1115,7 +1124,7 @@ export function ReportsCenter() {
                 >
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.5rem" }}>
                     <span style={{ fontSize: "0.88rem", fontWeight: 700, color: "var(--ink-600)" }}>
-                      การให้น้ำและกิจกรรมดูแลสวน
+                      การให้น้ำและงานในสวน
                     </span>
                     <ClipboardList size={18} color="#d97706" />
                   </div>
@@ -1123,11 +1132,11 @@ export function ReportsCenter() {
                     {formatNum(report.total_irrigation_liters, 0)} <span style={{ fontSize: "1rem", fontWeight: 700 }}>ลิตร</span>
                   </div>
                   <div style={{ fontSize: "0.86rem", color: "var(--ink-600)", marginTop: "0.35rem" }}>
-                    กิจกรรมรวม <strong>{report.activities_total}</strong> ครั้ง • ปุ๋ย{" "}
+                    ทำกิจกรรม <strong>{report.activities_total}</strong> ครั้ง • ปุ๋ย{" "}
                     <strong>{formatNum(report.total_fertilizer_kg, 1)}</strong> กก.
                   </div>
                   <div style={{ fontSize: "0.82rem", color: "var(--ink-500)", marginTop: "0.2rem" }}>
-                    สั่งงานรีเลย์ยืนยันแล้ว {report.relay_acknowledged_count}/{report.relay_commands_total} ครั้ง • เก็บเกี่ยว{" "}
+                    สั่งปั๊มและวาล์วสำเร็จ {report.relay_acknowledged_count} จาก {report.relay_commands_total} ครั้ง • เก็บเกี่ยว{" "}
                     {formatNum(report.total_harvest_kg, 1)} กก.
                   </div>
                 </article>
@@ -1144,7 +1153,7 @@ export function ReportsCenter() {
                 >
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.5rem" }}>
                     <span style={{ fontSize: "0.88rem", fontWeight: 700, color: "var(--ink-600)" }}>
-                      เหตุการณ์แจ้งเตือนในรอบนี้
+                      การแจ้งเตือนในช่วงนี้
                     </span>
                     <AlertTriangle size={18} color={report.alerts_open > 0 ? "var(--danger)" : "var(--success)"} />
                   </div>
@@ -1152,11 +1161,11 @@ export function ReportsCenter() {
                     {report.alerts_total} <span style={{ fontSize: "1rem", fontWeight: 700 }}>รายการ</span>
                   </div>
                   <div style={{ fontSize: "0.86rem", color: "var(--ink-600)", marginTop: "0.35rem" }}>
-                    ค้างดำเนินการ <strong style={{ color: report.alerts_open > 0 ? "var(--danger)" : "inherit" }}>{report.alerts_open}</strong>{" "}
-                    • วิกฤต <strong>{report.alerts_critical}</strong>
+                    รอตรวจสอบ <strong style={{ color: report.alerts_open > 0 ? "var(--danger)" : "inherit" }}>{report.alerts_open}</strong>{" "}
+                    • เร่งด่วน <strong>{report.alerts_critical}</strong>
                   </div>
                   <div style={{ fontSize: "0.82rem", color: "var(--ink-500)", marginTop: "0.2rem" }}>
-                    แก้ไขเรียบร้อยแล้ว {report.alerts_resolved} รายการ
+                    แก้ไขแล้ว {report.alerts_resolved} รายการ
                   </div>
                 </article>
               </div>
@@ -1182,10 +1191,10 @@ export function ReportsCenter() {
                 >
                   <div>
                     <h2 style={{ fontSize: "1.25rem", margin: "0 0 0.2rem 0" }}>
-                      แนวโน้มความชื้นดินและอุณหภูมิอากาศ ({report.bucket_interval === "1h" ? "เฉลี่ยรายชั่วโมง" : "เฉลี่ยรายวัน"})
+                      ความชื้นดินและอุณหภูมิอากาศ ({report.bucket_interval === "1h" ? "เฉลี่ยรายชั่วโมง" : "เฉลี่ยรายวัน"})
                     </h2>
                     <p style={{ margin: 0, fontSize: "0.9rem", color: "var(--ink-600)" }}>
-                      เปรียบเทียบการเปลี่ยนแปลงสภาพแวดล้อมควบคู่กับช่วงที่มีกิจกรรมสวนและการแจ้งเตือน
+                      ดูว่าความชื้นดินและอากาศเปลี่ยนไปอย่างไรในช่วงที่เลือก
                     </p>
                   </div>
                   <div style={{ display: "flex", gap: "1rem", fontSize: "0.86rem", fontWeight: 700 }}>
@@ -1210,7 +1219,7 @@ export function ReportsCenter() {
                       color: "var(--ink-600)",
                     }}
                   >
-                    ยังไม่มีข้อมูลตรวจวัดในช่วงเวลาที่เลือก
+                    ไม่มีข้อมูลในช่วงเวลาที่เลือก
                   </div>
                 ) : (
                   <div style={{ overflowX: "auto" }}>
@@ -1316,10 +1325,10 @@ export function ReportsCenter() {
                 >
                   <div>
                     <h2 style={{ fontSize: "1.25rem", margin: "0 0 0.2rem 0" }}>
-                      ตารางสถิติตัวแปรตรวจวัด (ต่ำสุด / เฉลี่ย / สูงสุด / ล่าสุด)
+                      สรุปค่าที่วัดได้
                     </h2>
                     <p style={{ margin: 0, fontSize: "0.9rem", color: "var(--ink-600)" }}>
-                      สรุปค่าทางสถิติพร้อมหน่วยวัดมาตรฐานและจำนวนข้อมูลผิดปกติหรือขาดหาย
+                      ค่าต่ำสุด เฉลี่ย สูงสุด และล่าสุดของแต่ละรายการในช่วงที่เลือก
                     </p>
                   </div>
 
@@ -1329,7 +1338,7 @@ export function ReportsCenter() {
                         { id: "ALL", label: "ทั้งหมด" },
                         { id: "WEATHER", label: "สภาพอากาศ" },
                         { id: "SOIL", label: "ดินและธาตุอาหาร" },
-                        { id: "DERIVED", label: "ค่าคำนวณ (VPD)" },
+                        { id: "DERIVED", label: "ค่าที่คำนวณได้" },
                       ] as const
                     ).map((cat) => (
                       <button
@@ -1356,22 +1365,22 @@ export function ReportsCenter() {
 
                 {filteredMetricsSummary.length === 0 ? (
                   <div style={{ padding: "1.75rem", textAlign: "center", color: "var(--ink-600)", background: "var(--canvas-soft)", borderRadius: "6px" }}>
-                    ไม่มีข้อมูลตัวแปรในหมวดหมู่นี้สำหรับช่วงเวลาที่เลือก
+                    ไม่มีข้อมูลกลุ่มนี้ในช่วงเวลาที่เลือก
                   </div>
                 ) : (
                   <div style={{ overflowX: "auto" }}>
                     <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.94rem" }}>
                       <thead>
                         <tr style={{ background: "var(--canvas-soft)", borderBottom: "2px solid var(--line)" }}>
-                          <th style={{ textAlign: "left", padding: "0.75rem" }}>ตัวแปรตรวจวัด</th>
-                          <th style={{ textAlign: "left", padding: "0.75rem" }}>หมวดหมู่</th>
-                          <th style={{ textAlign: "right", padding: "0.75rem" }}>ต่ำสุด (Min)</th>
-                          <th style={{ textAlign: "right", padding: "0.75rem" }}>เฉลี่ย (Avg)</th>
-                          <th style={{ textAlign: "right", padding: "0.75rem" }}>สูงสุด (Max)</th>
+                          <th style={{ textAlign: "left", padding: "0.75rem" }}>รายการ</th>
+                          <th style={{ textAlign: "left", padding: "0.75rem" }}>กลุ่ม</th>
+                          <th style={{ textAlign: "right", padding: "0.75rem" }}>ต่ำสุด</th>
+                          <th style={{ textAlign: "right", padding: "0.75rem" }}>เฉลี่ย</th>
+                          <th style={{ textAlign: "right", padding: "0.75rem" }}>สูงสุด</th>
                           <th style={{ textAlign: "right", padding: "0.75rem" }}>ล่าสุด</th>
                           <th style={{ textAlign: "center", padding: "0.75rem" }}>หน่วย</th>
-                          <th style={{ textAlign: "right", padding: "0.75rem" }}>ตัวอย่าง (N)</th>
-                          <th style={{ textAlign: "right", padding: "0.75rem" }}>ผิดปกติ/ขาด</th>
+                          <th style={{ textAlign: "right", padding: "0.75rem" }}>จำนวนค่า</th>
+                          <th style={{ textAlign: "right", padding: "0.75rem" }}>ใช้ไม่ได้</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1379,7 +1388,6 @@ export function ReportsCenter() {
                           <tr key={m.metric_key} style={{ borderBottom: "1px solid var(--line)" }}>
                             <td style={{ padding: "0.75rem", fontWeight: 700 }}>
                               <div>{m.metric_label_th}</div>
-                              <div style={{ fontSize: "0.78rem", color: "var(--ink-500)", fontWeight: 500 }}>{m.metric_key}</div>
                             </td>
                             <td style={{ padding: "0.75rem" }}>
                               <span
@@ -1403,7 +1411,7 @@ export function ReportsCenter() {
                                         : "var(--warning)",
                                 }}
                               >
-                                {m.category === "WEATHER" ? "สภาพอากาศ" : m.category === "SOIL" ? "ดิน 7-in-1" : "ค่าคำนวณ"}
+                                {m.category === "WEATHER" ? "สภาพอากาศ" : m.category === "SOIL" ? "ดินและธาตุอาหาร" : "ค่าที่คำนวณได้"}
                               </span>
                             </td>
                             <td style={{ padding: "0.75rem", textAlign: "right" }}>{formatNum(m.min_value)}</td>
@@ -1413,7 +1421,7 @@ export function ReportsCenter() {
                             <td style={{ padding: "0.75rem", textAlign: "right" }}>{formatNum(m.max_value)}</td>
                             <td style={{ padding: "0.75rem", textAlign: "right" }}>{formatNum(m.latest_value)}</td>
                             <td style={{ padding: "0.75rem", textAlign: "center", fontWeight: 600, color: "var(--ink-600)" }}>
-                              {m.unit}
+                              {m.unit === "degree" ? "องศา" : m.unit}
                             </td>
                             <td style={{ padding: "0.75rem", textAlign: "right" }}>{m.sample_count.toLocaleString("th-TH")}</td>
                             <td
@@ -1446,10 +1454,10 @@ export function ReportsCenter() {
                 <div style={{ marginBottom: "1rem" }}>
                   <h2 style={{ fontSize: "1.25rem", margin: "0 0 0.2rem 0", display: "flex", alignItems: "center", gap: "0.5rem" }}>
                     <LandPlot size={20} color="var(--brand-700)" />
-                    <span>เปรียบเทียบภาพรวมรายแปลงทุเรียน</span>
+                    <span>เปรียบเทียบแต่ละแปลง</span>
                   </h2>
                   <p style={{ margin: 0, fontSize: "0.9rem", color: "var(--ink-600)" }}>
-                    เปรียบเทียบค่าเฉลี่ยความชื้นดิน pH EC ปริมาณการให้น้ำ และเหตุการณ์แจ้งเตือนแยกตามแปลง
+                    ค่าเฉลี่ยของดินและอากาศ ปริมาณน้ำที่ให้ และจำนวนการแจ้งเตือนของแต่ละแปลง
                   </p>
                 </div>
 
@@ -1462,15 +1470,15 @@ export function ReportsCenter() {
                     <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.93rem" }}>
                       <thead>
                         <tr style={{ background: "var(--canvas-soft)", borderBottom: "2px solid var(--line)" }}>
-                          <th style={{ textAlign: "left", padding: "0.75rem" }}>แปลง / พันธุ์</th>
+                          <th style={{ textAlign: "left", padding: "0.75rem" }}>แปลงและพันธุ์</th>
                           <th style={{ textAlign: "right", padding: "0.75rem" }}>พื้นที่ (ไร่)</th>
-                          <th style={{ textAlign: "center", padding: "0.75rem" }}>สถานี / เซนเซอร์</th>
+                          <th style={{ textAlign: "center", padding: "0.75rem" }}>สถานีและเซนเซอร์</th>
                           <th style={{ textAlign: "right", padding: "0.75rem" }}>อากาศเฉลี่ย (°C)</th>
                           <th style={{ textAlign: "right", padding: "0.75rem" }}>ความชื้นดิน (%)</th>
                           <th style={{ textAlign: "right", padding: "0.75rem" }}>pH ดิน</th>
                           <th style={{ textAlign: "right", padding: "0.75rem" }}>EC (µS/cm)</th>
                           <th style={{ textAlign: "right", padding: "0.75rem" }}>ให้น้ำ (ลิตร)</th>
-                          <th style={{ textAlign: "right", padding: "0.75rem" }}>กิจกรรม / แจ้งเตือน</th>
+                          <th style={{ textAlign: "right", padding: "0.75rem" }}>กิจกรรมและแจ้งเตือน</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1496,10 +1504,10 @@ export function ReportsCenter() {
                               {formatNum(p.irrigation_liters, 0)}
                             </td>
                             <td style={{ padding: "0.75rem", textAlign: "right" }}>
-                              <span>{p.activities_count} ครั้ง</span>
+                              <span>ทำกิจกรรม {p.activities_count} ครั้ง</span>
                               {" / "}
                               <span style={{ color: p.alerts_count > 0 ? "var(--danger)" : "var(--ink-600)", fontWeight: 700 }}>
-                                {p.alerts_count} แจ้งเตือน
+                                แจ้งเตือน {p.alerts_count} ครั้ง
                               </span>
                             </td>
                           </tr>
@@ -1528,10 +1536,10 @@ export function ReportsCenter() {
                 >
                   <h3 style={{ fontSize: "1.12rem", marginBottom: "0.85rem", display: "flex", alignItems: "center", gap: "0.5rem" }}>
                     <ClipboardList size={18} color="var(--brand-700)" />
-                    <span>สรุปกิจกรรมดูแลสวนตามประเภท</span>
+                    <span>กิจกรรมในสวนแยกตามประเภท</span>
                   </h3>
                   {report.activities_breakdown.length === 0 ? (
-                    <p style={{ color: "var(--ink-600)", margin: 0 }}>ไม่มีบันทึกกิจกรรมสวนในช่วงเวลานี้</p>
+                    <p style={{ color: "var(--ink-600)", margin: 0 }}>ไม่มีบันทึกกิจกรรมในช่วงเวลานี้</p>
                   ) : (
                     <div style={{ display: "grid", gap: "0.6rem" }}>
                       {report.activities_breakdown.map((act) => (
@@ -1551,7 +1559,7 @@ export function ReportsCenter() {
                             <div style={{ fontWeight: 700 }}>{act.activity_label_th}</div>
                             <div style={{ fontSize: "0.82rem", color: "var(--ink-600)" }}>
                               {act.total_volume_liters > 0 && `น้ำ ${formatNum(act.total_volume_liters, 0)} ลิตร `}
-                              {act.total_amount_kg > 0 && `ปุ๋ย/สาร ${formatNum(act.total_amount_kg, 1)} กก. `}
+                              {act.total_amount_kg > 0 && `ปุ๋ยและสาร ${formatNum(act.total_amount_kg, 1)} กก. `}
                               {act.total_harvest_kg > 0 && `ผลผลิต ${formatNum(act.total_harvest_kg, 1)} กก.`}
                             </div>
                           </div>
@@ -1583,10 +1591,10 @@ export function ReportsCenter() {
                 >
                   <h3 style={{ fontSize: "1.12rem", marginBottom: "0.85rem", display: "flex", alignItems: "center", gap: "0.5rem" }}>
                     <AlertTriangle size={18} color="var(--warning)" />
-                    <span>เหตุการณ์แจ้งเตือนล่าสุดในรอบรายงาน</span>
+                    <span>การแจ้งเตือนล่าสุดในช่วงนี้</span>
                   </h3>
                   {report.recent_alerts.length === 0 ? (
-                    <p style={{ color: "var(--ink-600)", margin: 0 }}>ไม่พบเหตุการณ์แจ้งเตือนผิดปกติในช่วงเวลานี้</p>
+                    <p style={{ color: "var(--ink-600)", margin: 0 }}>ไม่มีการแจ้งเตือนในช่วงเวลานี้</p>
                   ) : (
                     <div style={{ display: "grid", gap: "0.6rem" }}>
                       {report.recent_alerts.slice(0, 6).map((al) => (
@@ -1602,7 +1610,7 @@ export function ReportsCenter() {
                           <div style={{ display: "flex", justifyContent: "space-between", gap: "0.5rem", fontWeight: 700 }}>
                             <span>{al.title}</span>
                             <span style={{ fontSize: "0.78rem", color: al.severity === "CRITICAL" ? "var(--danger)" : "var(--warning)" }}>
-                              {al.severity} • {al.state}
+                              {ALERT_SEVERITY_LABELS[al.severity] ?? al.severity} • {ALERT_STATE_LABELS[al.state] ?? al.state}
                             </span>
                           </div>
                           <div style={{ fontSize: "0.82rem", color: "var(--ink-600)", marginTop: "0.2rem" }}>
@@ -1639,10 +1647,10 @@ export function ReportsCenter() {
             <div>
               <h2 style={{ fontSize: "1.3rem", margin: "0 0 0.25rem 0", display: "flex", alignItems: "center", gap: "0.5rem" }}>
                 <Download size={20} color="var(--brand-700)" />
-                <span>กำหนดเงื่อนไขการส่งออกข้อมูล (CSV / XLSX)</span>
+                <span>เลือกข้อมูลที่ต้องการดาวน์โหลด</span>
               </h2>
               <p style={{ margin: 0, fontSize: "0.92rem", color: "var(--ink-600)" }}>
-                ทุกไฟล์ระบุโซนเวลาสวน ({currentFarm?.timezone ?? "Asia/Bangkok"}) เวลา UTC และหน่วยวัดอย่างชัดเจน พร้อมบันทึกประวัติ Audit Log
+                ในไฟล์มีเวลาตามเขตเวลาของสวน ({currentFarm?.timezone ?? "Asia/Bangkok"}) เวลาสากล (UTC) และหน่วยวัดกำกับทุกค่า
               </p>
             </div>
 
@@ -1655,7 +1663,7 @@ export function ReportsCenter() {
             >
               {/* Dataset Type */}
               <label style={{ display: "grid", gap: "0.35rem", fontWeight: 700, fontSize: "0.9rem" }}>
-                <span>ชุดข้อมูลที่ต้องการส่งออก</span>
+                <span>ข้อมูลที่ต้องการ</span>
                 <select
                   value={datasetType}
                   onChange={(e) => setDatasetType(e.target.value as ExportDatasetType)}
@@ -1667,16 +1675,16 @@ export function ReportsCenter() {
                     background: "#fff",
                   }}
                 >
-                  <option value="TELEMETRY">ข้อมูลเซนเซอร์ (Telemetry)</option>
-                  <option value="SUMMARY">รายงานสรุปภาพรวมสวน (Summary 4 ชีต)</option>
-                  <option value="ACTIVITIES">บันทึกกิจกรรมดูแลสวน (Activities)</option>
-                  <option value="ALERTS">ประวัติเหตุการณ์แจ้งเตือน (Alerts)</option>
+                  <option value="TELEMETRY">{DATASET_LABELS.TELEMETRY}</option>
+                  <option value="SUMMARY">{DATASET_LABELS.SUMMARY}</option>
+                  <option value="ACTIVITIES">{DATASET_LABELS.ACTIVITIES}</option>
+                  <option value="ALERTS">{DATASET_LABELS.ALERTS}</option>
                 </select>
               </label>
 
               {/* File Format */}
               <label style={{ display: "grid", gap: "0.35rem", fontWeight: 700, fontSize: "0.9rem" }}>
-                <span>รูปแบบไฟล์ผลลัพธ์</span>
+                <span>ชนิดไฟล์</span>
                 <select
                   value={fileFormat}
                   onChange={(e) => setFileFormat(e.target.value as ExportFileFormat)}
@@ -1688,19 +1696,21 @@ export function ReportsCenter() {
                     background: "#fff",
                   }}
                 >
-                  <option value="XLSX">Excel (.xlsx) — แยกชีตพร้อมข้อมูลอ้างอิง</option>
-                  <option value="CSV">CSV (.csv) — รองรับภาษาไทย UTF-8 BOM</option>
+                  <option value="XLSX">Excel (.xlsx)</option>
+                  <option value="CSV">CSV (.csv)</option>
                 </select>
               </label>
 
               {/* Device Filter (only for TELEMETRY) */}
               {datasetType === "TELEMETRY" && (
                 <label style={{ display: "grid", gap: "0.35rem", fontWeight: 700, fontSize: "0.9rem" }}>
-                  <span>กรองตามอุปกรณ์</span>
+                  <span>อุปกรณ์</span>
                   <select
                     value={exportDeviceId}
                     onChange={(e) => setExportDeviceId(e.target.value)}
                     style={{
+                      width: "100%",
+                      minWidth: 0,
                       minHeight: "44px",
                       padding: "0.45rem 0.75rem",
                       borderRadius: "6px",
@@ -1708,10 +1718,10 @@ export function ReportsCenter() {
                       background: "#fff",
                     }}
                   >
-                    <option value="all">ทุกสถานีและเซนเซอร์ดิน ({filteredDevicesForPlot.length})</option>
+                    <option value="all">ทุกอุปกรณ์ ({filteredDevicesForPlot.length})</option>
                     {filteredDevicesForPlot.map((d) => (
                       <option key={d.id} value={d.id}>
-                        [{d.kind === "WEATHER_STATION" ? "สถานี" : "ดิน"}] {d.display_name} ({d.device_code})
+                        {d.kind === "WEATHER_STATION" ? "สถานี" : "เซนเซอร์"}: {d.display_name} ({d.device_code})
                       </option>
                     ))}
                   </select>
@@ -1721,7 +1731,7 @@ export function ReportsCenter() {
               {/* Interval Bucket (only for TELEMETRY) */}
               {datasetType === "TELEMETRY" && (
                 <label style={{ display: "grid", gap: "0.35rem", fontWeight: 700, fontSize: "0.9rem" }}>
-                  <span>ความละเอียดเวลา (Aggregation)</span>
+                  <span>ความละเอียดของข้อมูล</span>
                   <select
                     value={intervalBucket}
                     onChange={(e) => setIntervalBucket(e.target.value as "raw" | "5m" | "15m" | "1h" | "1d")}
@@ -1733,11 +1743,11 @@ export function ReportsCenter() {
                       background: "#fff",
                     }}
                   >
-                    <option value="raw">ข้อมูลดิบทุกจุดตรวจวัด (Raw)</option>
-                    <option value="5m">เฉลี่ยทุก 5 นาที (Avg/Min/Max)</option>
-                    <option value="15m">เฉลี่ยทุก 15 นาที (Avg/Min/Max)</option>
-                    <option value="1h">เฉลี่ยรายชั่วโมง (1 ชม.)</option>
-                    <option value="1d">เฉลี่ยรายวัน (1 วัน)</option>
+                    <option value="raw">{INTERVAL_LABELS.raw}</option>
+                    <option value="5m">{INTERVAL_LABELS["5m"]}</option>
+                    <option value="15m">{INTERVAL_LABELS["15m"]}</option>
+                    <option value="1h">{INTERVAL_LABELS["1h"]}</option>
+                    <option value="1d">{INTERVAL_LABELS["1d"]}</option>
                   </select>
                 </label>
               )}
@@ -1757,13 +1767,13 @@ export function ReportsCenter() {
               <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "0.5rem" }}>
                 <span style={{ fontWeight: 700, fontSize: "0.92rem", display: "inline-flex", alignItems: "center", gap: "0.4rem" }}>
                   <Calendar size={17} color="var(--brand-700)" />
-                  <span>ช่วงเวลาที่ต้องการส่งออก</span>
+                  <span>ช่วงเวลา</span>
                 </span>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: "0.45rem" }}>
                   {[
-                    { label: "24 ชม. ล่าสุด", days: 1 },
-                    { label: "7 วันย้อนหลัง", days: 7 },
-                    { label: "30 วันย้อนหลัง", days: 30 },
+                    { label: "24 ชม. ที่ผ่านมา", days: 1 },
+                    { label: "7 วันที่ผ่านมา", days: 7 },
+                    { label: "30 วันที่ผ่านมา", days: 30 },
                   ].map((preset) => (
                     <button
                       key={preset.days}
@@ -1829,7 +1839,7 @@ export function ReportsCenter() {
                 <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "0.5rem" }}>
                   <span style={{ fontWeight: 700, fontSize: "0.92rem", display: "inline-flex", alignItems: "center", gap: "0.4rem" }}>
                     <Thermometer size={17} color="var(--brand-700)" />
-                    <span>เลือกตัวแปรเซนเซอร์ ({selectedMetrics.length}/{SELECTABLE_METRICS.length})</span>
+                    <span>เลือกค่าที่ต้องการ ({selectedMetrics.length}/{SELECTABLE_METRICS.length})</span>
                   </span>
                   <div style={{ display: "flex", gap: "0.5rem" }}>
                     <button
@@ -1864,7 +1874,7 @@ export function ReportsCenter() {
                         cursor: "pointer",
                       }}
                     >
-                      เฉพาะดิน 7-in-1
+                      เฉพาะค่าดิน
                     </button>
                   </div>
                 </div>
@@ -1925,8 +1935,8 @@ export function ReportsCenter() {
                 {exportSubmitting ? <LoaderCircle size={18} /> : <Download size={18} />}
                 <span>
                   {exportSubmitting
-                    ? "กำลังจัดเตรียมไฟล์ส่งออก..."
-                    : `สร้างและดาวน์โหลดไฟล์ .${fileFormat}`}
+                    ? "กำลังสร้างไฟล์..."
+                    : `ดาวน์โหลด ${fileFormat === "XLSX" ? "Excel" : "CSV"}`}
                 </span>
               </button>
             </div>
@@ -1954,10 +1964,10 @@ export function ReportsCenter() {
               <div>
                 <h2 style={{ fontSize: "1.25rem", margin: "0 0 0.2rem 0", display: "flex", alignItems: "center", gap: "0.5rem" }}>
                   <Clock size={19} color="var(--brand-700)" />
-                  <span>ประวัติการส่งออกข้อมูลของสวน</span>
+                  <span>ไฟล์ที่เคยสร้างไว้</span>
                 </h2>
                 <p style={{ margin: 0, fontSize: "0.9rem", color: "var(--ink-600)" }}>
-                  สามารถดาวน์โหลดไฟล์ย้อนหลังและตรวจสอบสถานะรายการส่งออก (พร้อมดาวน์โหลด / กำลังประมวลผล / ล้มเหลว)
+                  กลับมาดาวน์โหลดไฟล์เดิมได้โดยไม่ต้องสร้างใหม่
                 </p>
               </div>
 
@@ -1976,16 +1986,16 @@ export function ReportsCenter() {
                   }}
                 >
                   <option value="ALL">ทุกสถานะ</option>
-                  <option value="READY">พร้อมดาวน์โหลด (READY)</option>
-                  <option value="QUEUED">กำลังประมวลผล (QUEUED)</option>
-                  <option value="FAILED">ล้มเหลว (FAILED)</option>
+                  <option value="READY">พร้อมดาวน์โหลด</option>
+                  <option value="QUEUED">กำลังสร้างไฟล์</option>
+                  <option value="FAILED">สร้างไฟล์ไม่สำเร็จ</option>
                 </select>
               </label>
             </div>
 
             {jobsLoading && exportJobs.length === 0 ? (
               <div style={{ padding: "2rem", textAlign: "center", color: "var(--ink-600)" }}>
-                กำลังโหลดประวัติการส่งออก...
+                กำลังโหลดรายการไฟล์...
               </div>
             ) : exportJobs.length === 0 ? (
               <div
@@ -1997,20 +2007,20 @@ export function ReportsCenter() {
                   color: "var(--ink-600)",
                 }}
               >
-                ยังไม่มีประวัติการสร้างไฟล์ส่งออกในสถานะที่เลือก
+                ยังไม่มีไฟล์ในสถานะที่เลือก
               </div>
             ) : (
               <div style={{ overflowX: "auto" }}>
                 <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.92rem" }}>
                   <thead>
                     <tr style={{ background: "var(--canvas-soft)", borderBottom: "2px solid var(--line)" }}>
-                      <th style={{ textAlign: "left", padding: "0.75rem" }}>วันเวลาที่สร้าง</th>
-                      <th style={{ textAlign: "left", padding: "0.75rem" }}>ชุดข้อมูล / ขอบเขต</th>
-                      <th style={{ textAlign: "center", padding: "0.75rem" }}>รูปแบบ</th>
-                      <th style={{ textAlign: "left", padding: "0.75rem" }}>ช่วงเวลาข้อมูล</th>
-                      <th style={{ textAlign: "right", padding: "0.75rem" }}>จำนวนแถว / ขนาด</th>
+                      <th style={{ textAlign: "left", padding: "0.75rem" }}>สร้างเมื่อ</th>
+                      <th style={{ textAlign: "left", padding: "0.75rem" }}>ข้อมูล</th>
+                      <th style={{ textAlign: "center", padding: "0.75rem" }}>ชนิดไฟล์</th>
+                      <th style={{ textAlign: "left", padding: "0.75rem" }}>ช่วงเวลาของข้อมูล</th>
+                      <th style={{ textAlign: "right", padding: "0.75rem" }}>จำนวนและขนาด</th>
                       <th style={{ textAlign: "center", padding: "0.75rem" }}>สถานะ</th>
-                      <th style={{ textAlign: "right", padding: "0.75rem" }}>การดำเนินการ</th>
+                      <th style={{ textAlign: "right", padding: "0.75rem" }}>ดาวน์โหลด</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -2024,7 +2034,7 @@ export function ReportsCenter() {
                           <div style={{ fontSize: "0.8rem", color: "var(--ink-500)" }}>
                             {job.plot_name ?? "ทุกแปลง"}
                             {job.device_name ? ` • ${job.device_name}` : ""}
-                            {job.dataset_type === "TELEMETRY" ? ` • ${job.interval_bucket}` : ""}
+                            {job.dataset_type === "TELEMETRY" ? ` • ${INTERVAL_LABELS[job.interval_bucket] ?? job.interval_bucket}` : ""}
                           </div>
                         </td>
                         <td style={{ padding: "0.75rem", textAlign: "center" }}>
@@ -2039,7 +2049,7 @@ export function ReportsCenter() {
                               color: job.file_format === "XLSX" ? "var(--brand-800)" : "var(--info)",
                             }}
                           >
-                            {job.file_format}
+                            {job.file_format === "XLSX" ? "Excel" : job.file_format}
                           </span>
                         </td>
                         <td style={{ padding: "0.75rem", fontSize: "0.85rem", color: "var(--ink-700)" }}>
@@ -2062,6 +2072,7 @@ export function ReportsCenter() {
                                 color: "var(--success)",
                                 fontWeight: 700,
                                 fontSize: "0.8rem",
+                                whiteSpace: "nowrap",
                               }}
                             >
                               <CheckCircle2 size={14} />
@@ -2069,7 +2080,7 @@ export function ReportsCenter() {
                             </span>
                           ) : job.status === "FAILED" ? (
                             <span
-                              title={job.error_message ?? ""}
+                              title="ลองสร้างไฟล์ใหม่อีกครั้ง"
                               style={{
                                 display: "inline-flex",
                                 alignItems: "center",
@@ -2080,10 +2091,11 @@ export function ReportsCenter() {
                                 color: "var(--danger)",
                                 fontWeight: 700,
                                 fontSize: "0.8rem",
+                                whiteSpace: "nowrap",
                               }}
                             >
                               <XCircle size={14} />
-                              <span>ล้มเหลว</span>
+                              <span>สร้างไฟล์ไม่สำเร็จ</span>
                             </span>
                           ) : (
                             <span
@@ -2097,10 +2109,11 @@ export function ReportsCenter() {
                                 color: "var(--warning)",
                                 fontWeight: 700,
                                 fontSize: "0.8rem",
+                                whiteSpace: "nowrap",
                               }}
                             >
                               <Clock size={14} />
-                              <span>กำลังประมวลผล</span>
+                              <span>กำลังสร้างไฟล์</span>
                             </span>
                           )}
                         </td>

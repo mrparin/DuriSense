@@ -1530,11 +1530,6 @@ h3 {
   margin-top: var(--space-6);
 }
 
-.relay-state-list dt {
-  font-family: var(--font-mono, monospace);
-  font-size: 14px;
-}
-
 .troubleshooting-list {
   border-top: 1px solid var(--line-strong);
 }

@@ -38,14 +38,14 @@ export function ProfileForm() {
   }
 
   if (loading) return <div className="auth-success auth-success--info" role="status"><LoaderCircle className="is-spinning" aria-hidden="true" /><h2>กำลังโหลดโปรไฟล์</h2></div>;
-  if (unauthorized || !profile) return <div className="auth-success auth-success--warning" role="alert"><AlertCircle aria-hidden="true" /><h2>กรุณาเข้าสู่ระบบ</h2><p>หน้านี้แสดงข้อมูลของบัญชีที่ยืนยันตัวตนแล้วเท่านั้น</p><Link className="button button--primary button--full" href="/login">ไปหน้าเข้าสู่ระบบ</Link></div>;
+  if (unauthorized || !profile) return <div className="auth-success auth-success--warning" role="alert"><AlertCircle aria-hidden="true" /><h2>กรุณาเข้าสู่ระบบ</h2><p>ต้องเข้าสู่ระบบก่อนจึงจะดูโปรไฟล์ได้</p><Link className="button button--primary button--full" href="/login">ไปหน้าเข้าสู่ระบบ</Link></div>;
 
   return (
     <>
       {saved && (
         <div className="form-status form-status--success" role="status">
           <CheckCircle2 aria-hidden="true" />
-          <div><strong>บันทึกโปรไฟล์แล้ว</strong><span>ข้อมูลบัญชีถูกอัปเดตเรียบร้อย</span></div>
+          <div><strong>บันทึกโปรไฟล์แล้ว</strong><span>ข้อมูลบัญชีเป็นปัจจุบันแล้ว</span></div>
         </div>
       )}
       {saveError && (
@@ -58,7 +58,7 @@ export function ProfileForm() {
         <div className="form-field">
           <label htmlFor="profile-email">อีเมลบัญชี</label>
           <input id="profile-email" type="email" value={profile.email} disabled aria-describedby="profile-email-note" />
-          <span className="form-field__hint" id="profile-email-note">อีเมลเปลี่ยนผ่านกระบวนการยืนยันแยกต่างหาก</span>
+          <span className="form-field__hint" id="profile-email-note">เปลี่ยนอีเมลจากหน้านี้ไม่ได้</span>
         </div>
         <div className="form-field">
           <label htmlFor="profile-name">ชื่อ-นามสกุล</label>
@@ -71,7 +71,7 @@ export function ProfileForm() {
         <div className="form-field">
           <label htmlFor="profile-timezone">เขตเวลา</label>
           <select id="profile-timezone" name="timezone" defaultValue={profile.timezone}>
-            <option value="Asia/Bangkok">Asia/Bangkok (UTC+7)</option>
+            <option value="Asia/Bangkok">เวลาประเทศไทย (UTC+7)</option>
           </select>
         </div>
         <button className="button button--primary button--full button--large" type="submit">

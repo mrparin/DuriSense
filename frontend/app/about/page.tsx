@@ -5,7 +5,7 @@ import { PublicShell } from "@/components/public-shell";
 
 export const metadata: Metadata = {
   title: "เกี่ยวกับระบบ",
-  description: "ที่มา แนวคิด และขอบเขตของระบบ DuriSense",
+  description: "ที่มา แนวคิด และสิ่งที่ DuriSense ทำได้",
 };
 
 export default function AboutPage() {
@@ -15,11 +15,11 @@ export default function AboutPage() {
         <div className="container page-hero__grid">
           <div>
             <p className="eyebrow eyebrow--light">เกี่ยวกับระบบ</p>
-            <h1>DuriSense เชื่อมแปลง อุปกรณ์ และข้อมูลไว้ในบริบทเดียว</h1>
+            <h1>DuriSense รวมข้อมูลแปลงและอุปกรณ์ไว้ที่เดียว</h1>
           </div>
           <p>
-            ระบบถูกออกแบบให้เกษตรกรเริ่มจากการมองเห็นข้อมูลที่เชื่อถือได้
-            ก่อนขยายไปสู่การแจ้งเตือน การบันทึกกิจกรรม และการควบคุมอุปกรณ์อย่างปลอดภัย
+            เกษตรกรดูข้อมูลสวนที่เชื่อถือได้ รับการแจ้งเตือนเมื่อมีสิ่งผิดปกติ
+            จดบันทึกงานในสวน และสั่งปั๊มน้ำหรือวาล์วได้จากหน้าจอ
           </p>
         </div>
       </section>
@@ -28,16 +28,16 @@ export default function AboutPage() {
         <div className="container about-content__grid">
           <aside>
             <p className="eyebrow">หลักคิด</p>
-            <h2>ข้อมูลต้องบอกได้ว่ามาจากไหนและใหม่แค่ไหน</h2>
+            <h2>ทุกค่าต้องบอกได้ว่ามาจากไหน และวัดเมื่อไร</h2>
           </aside>
           <div className="prose">
             <p>
-              DuriSense แยกโครงสร้างตั้งแต่บัญชี สวน แปลง Weather Station ไปจนถึง Soil Sensor
-              ทุกค่าจึงเชื่อมกลับไปยังตำแหน่ง อุปกรณ์ เวลา หน่วย และสถานะคุณภาพได้
+              DuriSense เก็บข้อมูลแยกตามสวน แปลง สถานีตรวจอากาศ และเซนเซอร์วัดดิน
+              ทุกค่าจึงย้อนดูได้ว่ามาจากอุปกรณ์ตัวไหน ติดตั้งอยู่ที่ไหน และวัดเมื่อไร
             </p>
             <p>
-              ระบบระยะแรกใช้ข้อมูลจาก Sensor Simulator และ Relay Simulator เพื่อทดสอบทุกสถานะ
-              ด้วย contract เดียวกับ ESP32 จริง เมื่อพร้อมเชื่อมภาคสนามจึงไม่ต้องสร้างช่องทางเฉพาะใหม่
+              ตอนนี้ระบบใช้ข้อมูลจำลองเพื่อทดสอบการทำงานให้ครบก่อน ข้อมูลจำลองมีรูปแบบเดียวกับ
+              ที่อุปกรณ์จริงส่งมา เมื่อติดตั้งในสวนจึงใช้งานต่อได้โดยไม่ต้องเปลี่ยนระบบ
             </p>
           </div>
         </div>
@@ -47,13 +47,13 @@ export default function AboutPage() {
         <div className="container">
           <header className="section-heading">
             <p className="eyebrow">หลักการของระบบ</p>
-            <h2 id="principles-title">เรียบง่ายต่อผู้ใช้ และเข้มงวดกับข้อมูลเบื้องหลัง</h2>
+            <h2 id="principles-title">ใช้งานง่าย และข้อมูลตรวจสอบได้</h2>
           </header>
           <div className="principle-grid">
-            <article><Sprout aria-hidden="true" /><h3>ตามโครงสร้างสวนจริง</h3><p>รองรับหลายสวน หลายแปลง หลายสถานี และประวัติการย้ายเซนเซอร์</p></article>
-            <article><Database aria-hidden="true" /><h3>รักษาที่มาของข้อมูล</h3><p>แยกเวลาวัด เวลารับ ค่าดิบ ค่าประมวลผล หน่วย และคุณภาพข้อมูล</p></article>
-            <article><ShieldCheck aria-hidden="true" /><h3>แยกสิทธิ์ทุกชั้น</h3><p>ผู้ใช้เห็นเฉพาะสวนและอุปกรณ์ที่ได้รับสิทธิ์ โดย backend ตรวจทุกคำขอ</p></article>
-            <article><RadioTower aria-hidden="true" /><h3>พร้อมเชื่อมภาคสนาม</h3><p>MQTT/TLS, credential รายอุปกรณ์ และคำสั่งรีเลย์ที่รอ ACK ก่อนยืนยัน</p></article>
+            <article><Sprout aria-hidden="true" /><h3>ตรงกับสวนจริง</h3><p>ใช้ได้กับหลายสวน หลายแปลง หลายสถานี และดูประวัติการย้ายเซนเซอร์ได้</p></article>
+            <article><Database aria-hidden="true" /><h3>รู้ที่มาของข้อมูล</h3><p>เก็บทั้งค่าที่เซนเซอร์อ่านได้ ค่าที่ปรับตามผลสอบเทียบ และเวลาที่วัด</p></article>
+            <article><ShieldCheck aria-hidden="true" /><h3>ข้อมูลเป็นส่วนตัว</h3><p>แต่ละคนเห็นเฉพาะสวนที่ตัวเองเป็นสมาชิก ระบบตรวจสิทธิ์ทุกครั้งที่เรียกดู</p></article>
+            <article><RadioTower aria-hidden="true" /><h3>รองรับอุปกรณ์จริง</h3><p>เชื่อมต่อแบบเข้ารหัส แต่ละสถานีมีรหัสของตัวเอง และการสั่งปั๊มต้องรออุปกรณ์ยืนยัน</p></article>
           </div>
         </div>
       </section>

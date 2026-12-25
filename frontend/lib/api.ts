@@ -5,12 +5,56 @@ export type ApiErrorBody = {
   request_id?: string;
 };
 
+// Pages show these messages as they are, but the API writes most of them in English.
+const ERROR_MESSAGES: Record<string, string> = {
+  ACCOUNT_UNAVAILABLE: "บัญชีนี้ใช้งานไม่ได้ในขณะนี้ กรุณาติดต่อผู้ดูแลระบบ",
+  ACTIVITY_NOT_FOUND: "ไม่พบบันทึกกิจกรรมนี้ อาจถูกลบไปแล้ว",
+  ADMIN_REQUIRED: "เฉพาะผู้ดูแลระบบเท่านั้นที่ทำรายการนี้ได้",
+  ALERT_EVENT_NOT_FOUND: "ไม่พบการแจ้งเตือนนี้",
+  ALERT_RULE_NOT_FOUND: "ไม่พบเงื่อนไขแจ้งเตือนนี้ อาจถูกลบไปแล้ว",
+  ASSIGNMENT_INVALID: "เซนเซอร์และสถานีต้องยังใช้งานอยู่และอยู่ในสวนเดียวกัน",
+  ASSIGNMENT_OVERLAP: "เวลาเริ่มติดตั้งต้องอยู่หลังการติดตั้งครั้งก่อน",
+  AUTH_REQUIRED: "กรุณาเข้าสู่ระบบก่อน",
+  CALIBRATION_INVALID: "บันทึกการสอบเทียบได้เฉพาะเซนเซอร์วัดดินที่ยังใช้งานอยู่",
+  CREDENTIAL_UNAVAILABLE: "สร้างรหัสเชื่อมต่อได้เฉพาะสถานีที่ยังใช้งานอยู่",
+  CSRF_INVALID: "หน้านี้เปิดค้างไว้นานเกินไป กรุณาโหลดหน้าใหม่แล้วลองอีกครั้ง",
+  DEVICE_ALREADY_DECOMMISSIONED: "อุปกรณ์นี้เลิกใช้ไปแล้ว",
+  DEVICE_CODE_EXISTS: "รหัสอุปกรณ์นี้มีอยู่แล้ว กรุณาใช้รหัสอื่น",
+  DEVICE_INACTIVE: "อุปกรณ์นี้เลิกใช้แล้ว จึงติดตั้งไม่ได้",
+  DEVICE_NOT_FOUND: "ไม่พบอุปกรณ์นี้ หรือบัญชีของคุณไม่มีสิทธิ์ดู",
+  ELIGIBLE_USER_NOT_FOUND: "ไม่พบอีเมลนี้ในองค์กรของคุณ หรือบัญชียังไม่เปิดใช้งาน",
+  FARM_MANAGER_REQUIRED: "เฉพาะเจ้าของสวนหรือผู้จัดการเท่านั้นที่ทำรายการนี้ได้",
+  FARM_MEMBERSHIP_EXISTS: "ผู้ใช้นี้เป็นสมาชิกของสวนอยู่แล้ว",
+  FARM_NAME_EXISTS: "มีสวนชื่อนี้อยู่แล้ว กรุณาใช้ชื่ออื่น",
+  FARM_NOT_FOUND: "ไม่พบสวนนี้ หรือบัญชีของคุณไม่มีสิทธิ์ดู",
+  FARM_OWNER_IMMUTABLE: "เปลี่ยนสิทธิ์ของเจ้าของสวนไม่ได้",
+  FARM_OWNER_REQUIRED: "เฉพาะเจ้าของสวนเท่านั้นที่ทำรายการนี้ได้",
+  FARM_ROLE_INVALID: "ไม่มีหน้าที่นี้ในระบบ กรุณาเลือกใหม่",
+  MEMBERSHIP_SELF_CHANGE_FORBIDDEN: "เปลี่ยนสิทธิ์ของตัวเองไม่ได้",
+  ORIGIN_REJECTED: "ระบบไม่รับคำขอจากที่อยู่เว็บนี้ กรุณาเข้าใช้งานจากเว็บ DuriSense",
+  OWNER_TRANSFER_REQUIRED: "เพิ่มเจ้าของสวนจากหน้านี้ไม่ได้",
+  PLOT_NAME_EXISTS: "มีแปลงชื่อนี้อยู่แล้ว กรุณาใช้ชื่ออื่น",
+  PLOT_NOT_FOUND: "ไม่พบแปลงนี้ในสวน",
+  RATE_LIMITED: "ส่งคำขอถี่เกินไป กรุณารอสักครู่แล้วลองใหม่",
+  RELAY_CHANNEL_NOT_FOUND: "ไม่พบช่องควบคุมนี้ หรือบัญชีของคุณไม่มีสิทธิ์ดู",
+  RESOURCE_NOT_FOUND: "ไม่พบข้อมูลนี้ หรือบัญชีของคุณไม่มีสิทธิ์ดู",
+  SENSOR_REQUIRED: "กรุณาเลือกเซนเซอร์วัดดิน",
+  SESSION_INVALID: "หมดเวลาการเข้าสู่ระบบ กรุณาเข้าสู่ระบบใหม่",
+  VALIDATION_ERROR: "ข้อมูลบางช่องไม่ถูกต้อง กรุณาตรวจสอบแล้วลองอีกครั้ง",
+};
+
+function errorText(body: ApiErrorBody): string {
+  if (/[ก-๙]/.test(body.message ?? "")) return body.message;
+  return ERROR_MESSAGES[body.code] ?? "ทำรายการไม่สำเร็จ กรุณาลองใหม่อีกครั้ง";
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,
     public body: ApiErrorBody,
   ) {
-    super(body.message);
+    super(errorText(body));
+    this.body = { ...body, message: this.message };
   }
 }
 
@@ -54,7 +98,7 @@ export async function apiDownload(path: string, fallbackFilename: string): Promi
     cache: "no-store",
   });
   if (!response.ok) {
-    let errBody: ApiErrorBody = { code: "EXPORT_FAILED", message: "ไม่สามารถดาวน์โหลดไฟล์ได้" };
+    let errBody: ApiErrorBody = { code: "EXPORT_FAILED", message: "ดาวน์โหลดไฟล์ไม่สำเร็จ" };
     try {
       errBody = (await response.json()) as ApiErrorBody;
     } catch {

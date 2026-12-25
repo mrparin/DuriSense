@@ -14,25 +14,25 @@ const loginStates = {
   invalid: {
     icon: AlertCircle,
     title: "อีเมลหรือรหัสผ่านไม่ถูกต้อง",
-    detail: "ตรวจสอบข้อมูลแล้วลองอีกครั้ง โดยระบบจะไม่ระบุว่าส่วนใดไม่ถูกต้อง",
+    detail: "ตรวจสอบอีเมลและรหัสผ่านแล้วลองอีกครั้ง",
     tone: "danger",
   },
   pending: {
     icon: Clock3,
     title: "บัญชียังไม่พร้อมใช้งาน",
-    detail: "ตรวจสอบอีเมลยืนยันหรือสถานะการอนุมัติก่อนเข้าสู่ระบบ",
+    detail: "กดลิงก์ยืนยันในอีเมล หรือรอผู้ดูแลระบบอนุมัติก่อน",
     tone: "warning",
   },
   suspended: {
     icon: ShieldX,
     title: "บัญชีถูกระงับการใช้งาน",
-    detail: "ติดต่อผู้ดูแลระบบเพื่อตรวจสอบสถานะบัญชี โดยไม่สมัครบัญชีซ้ำ",
+    detail: "กรุณาติดต่อผู้ดูแลระบบ ไม่ต้องสมัครใหม่",
     tone: "danger",
   },
   "rate-limited": {
     icon: Ban,
-    title: "มีการเข้าสู่ระบบหลายครั้งเกินไป",
-    detail: "โปรดรอสักครู่ก่อนลองใหม่ หรือตั้งรหัสผ่านใหม่หากจำข้อมูลไม่ได้",
+    title: "ลองเข้าสู่ระบบหลายครั้งเกินไป",
+    detail: "กรุณารอสักครู่แล้วลองใหม่ หรือตั้งรหัสผ่านใหม่หากจำไม่ได้",
     tone: "warning",
   },
   mfa: {
@@ -101,7 +101,7 @@ export function LoginForm({ initialState = "default" }: { initialState?: LoginSt
   const statusDetail = status !== "default" && status !== "submitting" ? loginStates[status] : null;
   const StatusIcon = statusDetail?.icon;
 
-  if (checkingSession) return <div className="auth-success auth-success--info" role="status"><LoaderCircle className="is-spinning" aria-hidden="true" /><h2>กำลังตรวจสอบการเข้าสู่ระบบ</h2><p>หาก session ยังใช้งานได้ ระบบจะพากลับไปยังพื้นที่ทำงานโดยอัตโนมัติ</p></div>;
+  if (checkingSession) return <div className="auth-success auth-success--info" role="status"><LoaderCircle className="is-spinning" aria-hidden="true" /><h2>กำลังตรวจสอบการเข้าสู่ระบบ</h2><p>หากคุณเข้าสู่ระบบอยู่แล้ว ระบบจะพาไปหน้าสวนของคุณ</p></div>;
 
   return (
     <>
@@ -125,7 +125,7 @@ export function LoginForm({ initialState = "default" }: { initialState?: LoginSt
 
         {showOtp && (
           <div className="form-field">
-            <label htmlFor={useRecoveryCode ? "recovery_code" : "otp"}>{useRecoveryCode ? "รหัสกู้คืน Admin" : "รหัสยืนยันสำหรับ Admin"}</label>
+            <label htmlFor={useRecoveryCode ? "recovery_code" : "otp"}>{useRecoveryCode ? "รหัสกู้คืน" : "รหัสจากแอปยืนยันตัวตน"}</label>
             {useRecoveryCode ? (
               <>
                 <input id="recovery_code" name="recovery_code" type="text" autoComplete="one-time-code" placeholder="XXXXXX-XXXXXX" pattern="[A-Fa-f0-9]{6}-[A-Fa-f0-9]{6}" maxLength={13} aria-describedby="recovery-code-hint" required />
