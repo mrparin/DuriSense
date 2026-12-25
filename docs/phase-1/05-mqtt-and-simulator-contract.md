@@ -85,6 +85,7 @@ durian/{tenant_id}/{farm_id}/{plot_id}/{station_id}/relay/state
   "type": "SET_RELAY",
   "relay_channel": 1,
   "desired_state": "ON",
+  "duration_seconds": 900,
   "issued_at": "2026-08-07T14:30:00+07:00",
   "expires_at": "2026-08-07T14:30:15+07:00"
 }
@@ -92,6 +93,27 @@ durian/{tenant_id}/{farm_id}/{plot_id}/{station_id}/relay/state
 
 ACK ต้องส่ง `command_id`, `accepted`, `relay_channel`, `reported_state`, `executed_at`,
 `error_code` และ optional `message` เมื่อ reconnect อุปกรณ์ต้อง publish state snapshot ของทั้ง 4 ช่อง
+
+`duration_seconds` ไม่บังคับ: เมื่อมีค่า อุปกรณ์ต้องปิดช่องนั้นเองเมื่อครบเวลาแม้ขาดการเชื่อมต่อ
+คำสั่งที่ได้รับหลัง `expires_at` ต้องไม่ถูกทำ และตอบ `accepted: false` พร้อม `error_code: "COMMAND_EXPIRED"`
+
+State snapshot บน `relay/state` ส่งเมื่อ boot, reconnect, สถานะเปลี่ยน และเป็นระยะ:
+
+```json
+{
+  "schema_version": "1.0",
+  "station_id": "ws_001",
+  "observed_at": "2026-08-07T14:45:02+07:00",
+  "channels": [
+    { "relay_channel": 1, "reported_state": "OFF" },
+    { "relay_channel": 2, "reported_state": "OFF" },
+    { "relay_channel": 3, "reported_state": "OFF" },
+    { "relay_channel": 4, "reported_state": "OFF" }
+  ]
+}
+```
+
+Schema ที่ใช้ตรวจจริงอยู่ใน `packages/contracts/relay.py`
 
 ## Simulator Design
 

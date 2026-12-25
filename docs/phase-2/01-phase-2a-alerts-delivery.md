@@ -34,6 +34,13 @@ Phase 2A มุ่งเน้นการพัฒนาระบบตรว�
 - รองรับการประเมินค่าเซนเซอร์ตามเงื่อนไข: `LESS_THAN`, `GREATER_THAN`, `OUT_OF_RANGE`, `OFFLINE_TIMEOUT`
 - มีระบบ **Hysteresis / Deadband**: ป้องกันการแจ้งเตือนติดๆ ดับๆ (Flapping) โดยต้องให้ค่าฟื้นตัวพ้นระยะ Deadband ก่อนจะ Auto-Resolve เหตุการณ์
 
+- **ปรับปรุง 25 ธันวาคม 2026** — เดิม engine มีโค้ดแต่ไม่ถูกเรียกใช้ จึงไม่มีแจ้งเตือนจากค่าเซนเซอร์จริง ปัจจุบัน:
+  - `mqtt-ingestor` เรียก `evaluate_readings` หลังบันทึก telemetry ทุกข้อความ และตรวจ `OFFLINE_TIMEOUT` ทุก 30 วินาทีตาม `duration_seconds` ของแต่ละกฎ
+  - `duration_seconds` ทำงานจริง: ค่าต้องผิดปกติต่อเนื่องครบเวลา จึงไม่แจ้งจากค่า spike ครั้งเดียว
+  - เหตุการณ์แยกตามกฎและอุปกรณ์ต้นทาง (`alert_events.source_device_id`, migration `20260826_13`) แปลงที่ปกติจึงไม่ปิดแจ้งเตือนของแปลงที่ผิดปกติ
+  - ข้ามค่าที่คุณภาพไม่น่าเชื่อถือ (`out_of_bounds`, `error`, `missing`, `suspect`) และข้อความที่มาช้ากว่าค่าล่าสุด
+  - API ปฏิเสธกฎที่ไม่มีเกณฑ์ตรงกับเงื่อนไข เช่น `GREATER_THAN` ที่ไม่ระบุ `threshold_max`
+
 ### 1.4 Frontend UI Components & Farmer Shell Integration
 - **Alerts Operations Manager (`/alerts`)**:
   - การ์ดสรุป KPI ด้านบน (🚨 เหตุการณ์เปิดอยู่, ⚠️ วิกฤต, 👀 รับทราบแล้ว, 📻 กฎที่ทำงานอยู่)

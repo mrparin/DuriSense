@@ -58,6 +58,27 @@ Phase 1E มุ่งเน้นการจัดทำระบบสั่�
 
 ---
 
+## 2.1 ปรับปรุง 25 ธันวาคม 2026: ACK จากอุปกรณ์และสิทธิ์ควบคุม
+
+เดิม backend บันทึก `ACKNOWLEDGED` เองทันที แม้ส่ง MQTT ไม่สำเร็จ และปิดสถานะเองเมื่อครบเวลา ปัจจุบัน:
+
+| เหตุการณ์ | ผลลัพธ์ |
+| --- | --- |
+| ส่งคำสั่งถึง broker | API ตอบ `202` + `PENDING`; ช่องเดิมสั่งซ้ำได้ `409 RELAY_COMMAND_PENDING` |
+| อุปกรณ์ตอบรับและสถานะตรง | `ACKNOWLEDGED` และเริ่มนับถอยหลังจากเวลาที่ได้รับ ACK |
+| อุปกรณ์ปฏิเสธ / คำสั่งหมดอายุ (15 วินาที) / สถานะไม่ตรง | `FAILED` / `EXPIRED` / `STATE_MISMATCH` พร้อมเหตุผล |
+| ไม่มี ACK ใน 20 วินาที | `TIMEOUT`, `state_confirmed = false`, หน้าจอให้สั่งปิดได้อย่างเดียว และไม่ retry |
+| ACK มาช้า | คำสั่งคงเป็น `TIMEOUT` แต่สถานะรีเลย์อัปเดตตามที่อุปกรณ์รายงาน |
+| ครบเวลา Pulse | แสดง OFF เมื่ออุปกรณ์รายงานเท่านั้น; เกิน 20 วินาทีแสดงว่าไม่ทราบสถานะ |
+| broker ใช้งานไม่ได้ | `503 RELAY_DISPATCH_FAILED` และคำสั่งเป็น `FAILED` |
+
+- Payload คำสั่งเปลี่ยนให้ตรงกับ [MQTT Contract](./05-mqtt-and-simulator-contract.md) (`relay_channel`, `desired_state`, `expires_at`)
+- เฉพาะ OWNER/MANAGER สั่งรีเลย์ได้; MEMBER/TECHNICIAN ดูสถานะได้ (กำหนดที่ `RELAY_CONTROL_ROLES` ใน `backend/app/domains/registry/access.py`)
+- สมาชิกที่ถูกถอนสิทธิ์เข้าถึงรีเลย์ กิจกรรม แจ้งเตือน และ telemetry ไม่ได้อีก; เดิมยังเข้าถึงได้
+- ทุกคำสั่งบันทึก `AuditLog` (`operations.relay_command_issued`)
+
+---
+
 ## 3. เอกสารประกอบที่อัปเดต
 
 1. [Roadmap โครงการ (`docs/ROADMAP.md`)](file:///d:/code_project/durian_portal/docs/ROADMAP.md) - ปรับสถานะ Phase 1E เป็น Complete

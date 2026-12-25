@@ -8,7 +8,7 @@
 
 ## สถานะปัจจุบัน
 
-วันที่ตรวจสถานะ: 5 ธันวาคม 2026
+วันที่ตรวจสถานะ: 25 ธันวาคม 2026
 
 | Phase / Milestone | สถานะ | ขอบเขต |
 | --- | --- | --- |
@@ -83,6 +83,7 @@ Phase 1 จะถือว่าเสร็จเมื่อ vertical slice �
 - Backend Telemetry APIs (`/telemetry/latest`, `/telemetry/series` รองรับ `15m`/`1h`/`1d` intervals, `/devices/{id}/health`, `/admin/telemetry/overview`)
 - Frontend Farmer Dashboard (`/telemetry`): สภาพอากาศสดและสุขภาพดิน 7-in-1 ครบทุกแปลงทุเรียนในสวน
 - Interactive SVG Chart UX Upgrades: Smooth Bézier Spline Curves, Area Gradient Shading, Glassmorphism Hover Tooltip, Auto-Downsampling (15m/1h/1d), Moving Average Filter และ Plot-by-Plot complete rendering
+- กราฟเลือกดูรายอุปกรณ์หรือรวมทั้งสวนได้ และปุ่ม "ดูกราฟ" พาไปที่กราฟของอุปกรณ์นั้น (ปรับปรุง 25 ธันวาคม 2026)
 - Admin Telemetry Monitor (`/admin/telemetry`): Ingestion queue monitor, Raw MQTT stream inspection และ Quarantine audit
 - Automated Tests (Pytest 14/14 passed) และ Frontend ESLint / TypeScript typecheck ผ่าน 0 errors
 
@@ -93,6 +94,8 @@ Phase 1 จะถือว่าเสร็จเมื่อ vertical slice �
 - ตารางฐานข้อมูล `relay_channels`, `relay_commands`, `relay_command_events`, และ `farm_activities` พร้อม Alembic migration `20260823_10`
 - REST APIs สำหรับ Relay Control (`/relays`, `/relays/{id}/command`) และ Farm Activity Logs (`/activities`)
 - MQTT Relay Command Dispatcher: ส่งสัญญาณคำสั่งเปิด/ปิดไปยัง MQTT Broker และรองรับ Pulse Duration Timers (5m, 15m, 30m, 1h)
+- ACK จากอุปกรณ์จริงบน `relay/command_ack` และ `relay/state` (ปรับปรุง 25 ธันวาคม 2026 แทน ACK ที่ backend สร้างเอง): API ตอบ `PENDING`, หมดเวลาเป็น `TIMEOUT` และหน้าจอแสดง "ไม่ทราบสถานะ"
+- สั่งรีเลย์ได้เฉพาะ OWNER/MANAGER ของสวน และทุก mutation ของ Phase 1E/2A/2B ตรวจ CSRF
 - Relay Control Center UI (`/relays`): จัดกลุ่ม 4 ช่องแยกตามแปลง/สถานี, ปุ่มควบคุมสวิตช์กำลังขนาดใหญ่ (Power Switch) พร้อมไฟ LED สัญลักษณ์ Real-Time 🟢 ON / ⚪ OFF / 🟡 PENDING, ตัวนับถอยหลังเวลาปิดอัตโนมัติแบบเรียลไทม์รายวินาทีพร้อมแถบ Progress Bar, Floating Toast Notifications และประวัติสั่งการ
 - Farm Activity Journal UI (`/activities`): บันทึกและติดตามประวัติการให้น้ำ ใส่ปุ๋ย ฉีดพ่นสารเคมี ตัดแต่งกิ่ง และผลผลิตเก็บเกี่ยวแบบ Timeline
 - Pytest Unit Tests (`test_operations.py`) และ Frontend Lint/Typecheck ผ่าน 0 errors
@@ -105,6 +108,7 @@ Phase 1 จะถือว่าเสร็จเมื่อ vertical slice �
 - ตารางฐานข้อมูล `alert_rules`, `alert_events`, และ `notification_preferences` พร้อม Alembic migration `20260824_11`
 - REST APIs สำหรับ Alert Rules CRUD, Event Lifecycle (`/alerts/events/{id}/acknowledge`, `/resolve`), Summary KPIs, และ User Notification Preferences
 - Rule Evaluation Engine พร้อมเงื่อนไข `LESS_THAN`, `GREATER_THAN`, `OUT_OF_RANGE`, `OFFLINE_TIMEOUT` และกลไก Hysteresis / Deadband ป้องกันแจ้งเตือนซ้ำ
+- Ingestor เรียก Rule Evaluation Engine ทุกข้อความ telemetry และตรวจสถานีออฟไลน์เองทุก 30 วินาที (ปรับปรุง 25 ธันวาคม 2026; ก่อนหน้านี้ engine ไม่ถูกเรียกใช้) รองรับหน่วงเวลา `duration_seconds` และแยกเหตุการณ์รายอุปกรณ์
 - Frontend Alerts Operations Center (`/alerts`): สรุป KPI, ไทม์ไลน์เหตุการณ์, จัดการและสร้างกฎใหม่ด้วย Modal, และการตั้งค่าช่องทางแจ้งเตือน/ช่วงเวลาเงียบ (Quiet Hours)
 - Header Notification Bell 🔔: แสดงตัวเลข Badge เหตุการณ์ Open และ Dropdown Drawer เปิดดูแจ้งเตือนด่วนได้จากทุกหน้า
 - Automated Tests (`test_alerts.py`) และ Frontend Lint/Typecheck ผ่าน 0 errors
@@ -134,6 +138,20 @@ Phase 1 จะถือว่าเสร็จเมื่อ vertical slice �
 - REST APIs (`/farms/{id}/reports/summary`, `/farms/{id}/exports`, `/exports/{id}/download`, `/farms/{id}/telemetry/export`, `/telemetry/export`) พร้อมบังคับตรวจสิทธิ์รายสวนและบันทึก `AuditLog`
 - หน้าจอ Frontend `/reports` (`ReportsCenter`) และเมนูนำทางใน `FarmerShell` รองรับทั้งการดูรายงานสรุปพร้อมกราฟแนวโน้มและการส่งออกชุดข้อมูลแบบกำหนดเงื่อนไขละเอียด
 - Automated Tests (`test_reports.py` และ `test_operations.py`, รวมทั้งระบบ 26/26 passed, 0 warnings) และ Frontend Lint/Typecheck ผ่าน 0 errors
+
+## ช่องว่างที่ยังเปิดอยู่
+
+รายงานงานล่าสุดและรายการที่รอตัดสินใจ: [Device Readiness Update](./phase-2/04-device-readiness-update.md) (25 ธันวาคม 2026)
+
+ต้องปิดก่อนเชื่อมอุปกรณ์จริงหรือเริ่ม automation ใน Phase 3:
+
+- Mosquitto ยังเปิด anonymous และพอร์ต 8883 ยังไม่มี TLS จึงปลอม telemetry, ACK และคำสั่งรีเลย์ได้ถ้าเข้าถึง broker; credential รายสถานีที่ออกไว้ยังไม่ถูกใช้ตรวจ
+- ฐานข้อมูลยังเป็น PostgreSQL ปกติ ยังไม่มี TimescaleDB hypertable
+- ตัวเลือกแจ้งเตือนทางอีเมล, quiet hours และระดับความรุนแรงขั้นต่ำบันทึกค่าได้ แต่ยังไม่มีการส่งหรือกรองจริง
+- `alembic upgrade head` บนฐานข้อมูลเปล่าล้มเหลวที่ `20260816_03` เพราะ `20260816_01` สร้างตารางจากโมเดลปัจจุบันทั้งหมด; ฐานข้อมูลที่มีอยู่แล้วอัปเกรดได้ปกติ
+- ยังไม่ตรวจว่าสถานีออนไลน์ก่อนส่งคำสั่งรีเลย์ คำสั่งถึงสถานีที่ออฟไลน์จะจบที่ `TIMEOUT`
+- อุปกรณ์ 8 รายการในฐานข้อมูล local ยังใช้รหัสภาษาไทยที่ฟอร์มลงทะเบียนไม่รับ ต้องเปลี่ยนก่อนตั้งค่าบอร์ดจริง
+- ข้อมูลก่อน 25 ธันวาคม 2026 ของอุปกรณ์ที่รหัสซ้ำกันต่าง tenant อาจปนกัน ต้องคัดออกก่อนใช้เป็นชุดข้อมูลวิจัย
 
 ## Phase 3: Research and Automation
 

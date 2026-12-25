@@ -1,3 +1,10 @@
 # MQTT Ingestor
 
-พื้นที่สำหรับ Python MQTT ingestion service ซึ่งจะเริ่มพัฒนาใน Phase 1D: Telemetry Vertical Slice
+รับทุกข้อความใต้ `durian/#` แล้ว:
+
+- ตรวจและบันทึก weather, soil และ status ลงฐานข้อมูล; ข้อความที่ไม่ผ่านเข้า quarantine
+- ประเมินกฎแจ้งเตือนหลังบันทึกค่าเซนเซอร์
+- อัปเดตสถานะรีเลย์จาก `relay/command_ack` และ `relay/state`
+- ทุก 30 วินาที: ปิดคำสั่งรีเลย์ที่ไม่มี ACK เป็น `TIMEOUT` และตรวจสถานีออฟไลน์
+
+ให้รันเพียง instance เดียว เพราะลำดับข้อความรีเลย์และการกันแจ้งเตือนซ้ำใช้ lock ภายใน process
