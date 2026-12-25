@@ -9,6 +9,7 @@ from sqlalchemy import select
 
 from app.core.timezones import resolve_tz
 from app.db.session import SessionLocal
+from app.domains.alerts.models import AlertEvent
 from app.domains.identity.models import AuditLog
 from app.domains.operations.models import RelayCommand, RelaySchedule
 from app.domains.operations.relay_schedules import MISSED_REASON, due_run, next_start, overlaps, run_minutes
@@ -251,6 +252,160 @@ async def test_a_decommissioned_station_is_never_switched_on(client, run_at, sen
     await run_at(bangkok(4, 6))
     assert sent_relay_messages == []
     assert (await relay(client, farm_id, ch1))["schedules"][0]["next_run_at"] is None
+
+
+@pytest.fixture
+def no_ack_at(ingestor, run_at):  # noqa: F811
+    """Let the pending commands time out, then run the schedules."""
+    async def run(moment):
+        await run_at(moment)
+        await ingestor.run_maintenance_once(moment)
+        await run_at(moment)
+    return run
+
+
+async def bell(client):
+    response = await client.get("/api/v1/notifications/inbox")
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def alerts(client, farm_id):
+    response = await client.get(f"/api/v1/farms/{farm_id}/alerts/events")
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def test_a_run_without_an_answer_rings_the_bell_once(client, run_at, no_ack_at, sent_relay_messages):
+    farm_id, headers, (ch1, *_) = await set_up_station(client)
+    renamed = await client.patch(
+        f"/api/v1/farms/{farm_id}/relays/{ch1['id']}", json={"display_name": "ปั๊มน้ำแปลงบน"}, headers=headers
+    )
+    assert renamed.status_code == 200, renamed.text
+    await backdate((await add(client, farm_id, ch1, headers)).json()["id"], bangkok(4, 0))
+
+    await run_at(bangkok(4, 6))
+    await run_at(bangkok(4, 6, 0, 10))
+    assert await bell(client) == []  # The device may still answer.
+
+    await no_ack_at(bangkok(4, 6, 0, 30))
+    await no_ack_at(bangkok(4, 6, 10))
+    (alert,) = await bell(client)
+    assert (alert["severity"], alert["state"], alert["rule_id"], alert["rule_name"]) == ("CRITICAL", "OPEN", None, None)
+    assert (alert["station_id"], alert["plot_id"]) == (ch1["station_id"], ch1["plot_id"])
+    assert alert["title"] == "ปั๊มน้ำแปลงบน เปิดตามเวลาไม่สำเร็จ"
+    assert "สถานี ZoneA" in alert["message"] and "06:00 น. วันที่ 4 ม.ค." in alert["message"]
+    assert "อุปกรณ์ไม่ตอบกลับในเวลาที่กำหนด" in alert["message"]
+    shown = (await relay(client, farm_id, ch1))["schedules"][0]
+    assert (shown["last_run_ok"], shown["last_run_error"]) == (False, "อุปกรณ์ไม่ตอบกลับในเวลาที่กำหนด")
+
+    # Closing it by hand is final for this run; the next day's failure is news again.
+    closed = await client.post(
+        f"/api/v1/farms/{farm_id}/alerts/events/{alert['id']}/resolve", json={"reason": "ไปเปิดเองแล้ว"}, headers=headers
+    )
+    assert (closed.status_code, closed.json()["rule_id"]) == (200, None)
+    await run_at(bangkok(4, 6, 20))
+    assert await bell(client) == []
+    await run_at(bangkok(5, 6))
+    await no_ack_at(bangkok(5, 6, 1))
+    (second,) = await bell(client)
+    assert second["id"] != alert["id"] and "วันที่ 5 ม.ค." in second["message"]
+    assert len(sent_relay_messages) == 2  # An alert never makes the pump start again.
+
+
+@pytest.mark.parametrize("cause, reason", [
+    ("missed", MISSED_REASON),
+    ("broker", "ส่งคำสั่งไปไม่ถึงอุปกรณ์"),
+    ("rejected", "วาล์วค้าง"),
+    ("mismatch", "สั่งเปิดแล้ว แต่อุปกรณ์แจ้งว่ายังปิดอยู่"),
+])
+async def test_every_kind_of_failed_start_rings_the_bell(client, run_at, monkeypatch, sent_relay_messages, cause, reason):
+    farm_id, headers, (ch1, *_) = await set_up_station(client)
+    await backdate((await add(client, farm_id, ch1, headers)).json()["id"], bangkok(4, 0))
+
+    async def refuse(topic, payload):
+        raise ConnectionRefusedError
+
+    if cause == "broker":
+        monkeypatch.setattr("app.domains.operations.relay_dispatch.publish_relay_message", refuse)
+    await run_at(bangkok(4, 6, 6) if cause == "missed" else bangkok(4, 6))
+    if cause in ("rejected", "mismatch"):
+        refused = {"accepted": False, "error_code": "VALVE_STUCK", "message": reason} if cause == "rejected" else {}
+        await device_ack(ch1, str((await commands())[0].id), reported="OFF", **refused)
+        await run_at(bangkok(4, 6, 0, 10))
+    (alert,) = await bell(client)
+    assert reason in alert["message"]
+
+
+async def test_a_late_answer_closes_the_alert(client, run_at, no_ack_at, sent_relay_messages):
+    farm_id, headers, (ch1, *_) = await set_up_station(client)
+    await backdate((await add(client, farm_id, ch1, headers)).json()["id"], bangkok(4, 0))
+    await run_at(bangkok(4, 6))
+    await no_ack_at(bangkok(4, 6, 0, 30))
+    assert len(await bell(client)) == 1
+
+    await device_ack(ch1, str((await commands())[0].id))
+    await run_at(bangkok(4, 6, 0, 40))
+    assert await bell(client) == []
+    (alert,) = await alerts(client, farm_id)
+    assert (alert["state"], alert["resolve_reason"]) == ("RESOLVED", "อุปกรณ์ยืนยันแล้วว่าเปิดในรอบนี้ แต่ตอบกลับช้า")
+
+
+async def test_a_missed_run_stays_until_someone_has_seen_it(client, run_at, sent_relay_messages):
+    farm_id, headers, (ch1, *_) = await set_up_station(client)
+    await backdate((await add(client, farm_id, ch1, headers)).json()["id"], bangkok(4, 0))
+    await run_at(bangkok(4, 6, 6))
+    await run_at(bangkok(5, 6))
+    await device_ack(ch1, str((await commands())[0].id))
+    await run_at(bangkok(5, 6, 0, 10))
+    (alert,) = await bell(client)  # Today's run is fine, but yesterday the trees got no water.
+    assert (alert["state"], "วันที่ 4 ม.ค." in alert["message"]) == ("OPEN", True)
+
+    seen = await client.post(
+        f"/api/v1/farms/{farm_id}/alerts/events/{alert['id']}/acknowledge", json={}, headers=headers
+    )
+    assert (seen.status_code, seen.json()["state"]) == (200, "ACKNOWLEDGED")
+    await run_at(bangkok(5, 6, 0, 20))
+    assert await bell(client) == []
+    (alert,) = await alerts(client, farm_id)
+    assert (alert["state"], alert["resolve_reason"]) == ("RESOLVED", "เปิดตามเวลาได้แล้ว เมื่อ 06:00 น. วันที่ 5 ม.ค.")
+
+
+async def test_a_good_run_never_rings_the_bell(client, run_at, sent_relay_messages):
+    farm_id, headers, (ch1, *_) = await set_up_station(client)
+    await backdate((await add(client, farm_id, ch1, headers)).json()["id"], bangkok(4, 0))
+    await run_at(bangkok(4, 6))
+    await device_ack(ch1, str((await commands())[0].id))
+    await run_at(bangkok(4, 6, 0, 10))
+    assert (await send(client, farm_id, ch1, headers, state="OFF")).status_code == 202
+    await run_at(bangkok(4, 6, 40))
+    assert await alerts(client, farm_id) == []
+
+
+async def test_the_alert_survives_its_schedule_and_stays_in_the_farm(client, run_at, sent_relay_messages):
+    farm_id, headers, (ch1, *_) = await set_up_station(client)
+    schedule = (await add(client, farm_id, ch1, headers)).json()
+    await backdate(schedule["id"], bangkok(4, 0))
+    await run_at(bangkok(4, 6, 6))
+    deleted = await client.delete(
+        f"/api/v1/farms/{farm_id}/relays/{ch1['id']}/schedules/{schedule['id']}", headers=headers
+    )
+    assert deleted.status_code == 204
+    await run_at(bangkok(4, 6, 7))
+    assert len(await bell(client)) == 1
+    summary = await client.get(f"/api/v1/farms/{farm_id}/reports/summary?period=daily")
+    assert summary.status_code == 200, summary.text
+
+    tenant_id = (await client.get(f"/api/v1/farms/{farm_id}")).json()["tenant_id"]
+    client.cookies.clear()
+    other = await register_tenant_colleague(
+        client, tenant_id, email="other@example.com", name="Other", farm_name="Other Farm"
+    )
+    client.cookies.clear()
+    await login(client, email=other["email"])
+    assert await bell(client) == []
+    async with SessionLocal() as db:
+        assert len((await db.scalars(select(AlertEvent))).all()) == 1
 
 
 async def test_only_farm_managers_change_schedules(client):

@@ -4,7 +4,7 @@ import { FarmerShell } from "@/components/farmer/farmer-shell";
 
 export const metadata: Metadata = {
   title: "การแจ้งเตือน | DuriSense",
-  description: "แจ้งให้ทราบเมื่ออากาศหรือดินในแปลงผิดปกติ หรือเมื่อสถานีขาดการติดต่อ",
+  description: "แจ้งให้ทราบเมื่ออากาศหรือดินในแปลงผิดปกติ สถานีขาดการติดต่อ หรือปั๊มและวาล์วไม่เปิดตามเวลาที่ตั้งไว้",
 };
 
 export default function AlertsPage() {

@@ -183,7 +183,7 @@ async def get_farm_alert_events(
     events = (await db.scalars(query)).all()
 
     # Enrich rule names and acknowledged_by user names
-    rule_ids = {e.rule_id for e in events}
+    rule_ids = {e.rule_id for e in events if e.rule_id}
     ack_user_ids = {e.acknowledged_by_id for e in events if e.acknowledged_by_id}
 
     rules = {}
@@ -419,7 +419,7 @@ async def get_user_notification_inbox(
         .limit(limit)
     )).all()
 
-    rule_ids = {e.rule_id for e in events}
+    rule_ids = {e.rule_id for e in events if e.rule_id}
     rules = {}
     if rule_ids:
         r_list = (await db.scalars(select(AlertRule).where(AlertRule.id.in_(rule_ids)))).all()

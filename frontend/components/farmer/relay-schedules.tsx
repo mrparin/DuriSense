@@ -265,7 +265,7 @@ export function RelaySchedules({
                 {!schedule.last_run_ok && <AlertTriangle size={13} />}
                 <span>
                   ครั้งล่าสุด {formatMoment(schedule.last_run_at, timeZone)}{" "}
-                  {schedule.last_run_ok ? "เปิดแล้ว" : `ไม่ได้เปิดตามเวลา: ${schedule.last_run_error || "อุปกรณ์ไม่ยืนยันคำสั่ง"}`}
+                  {schedule.last_run_ok ? "เปิดแล้ว" : `เปิดตามเวลาไม่สำเร็จ: ${schedule.last_run_error || "อุปกรณ์ไม่ยืนยันคำสั่ง"}`}
                 </span>
               </p>
             )}

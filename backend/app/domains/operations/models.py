@@ -77,6 +77,7 @@ class RelaySchedule(Base):
 
     last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # Planned start
     last_run_error: Mapped[str | None] = mapped_column(String(255), nullable=True)  # Set when no command was sent
+    last_run_reported_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # Newest run whose result was handled
 
     # The person behind the commands this schedule sends.
     updated_by_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)

@@ -49,7 +49,8 @@ type AlertEvent = {
   id: string;
   tenant_id: string;
   farm_id: string;
-  rule_id: string;
+  /** Null when a planned relay run raised the alert instead of a rule. */
+  rule_id: string | null;
   rule_name: string | null;
   station_id: string | null;
   plot_id: string | null;
@@ -409,7 +410,7 @@ export function AlertsManager() {
             </h1>
           </div>
           <p style={{ color: "#6b7280", margin: "0.25rem 0 0 0", fontSize: "0.95rem" }}>
-            แจ้งให้ทราบเมื่ออากาศหรือดินในแปลงผิดปกติ หรือเมื่อสถานีขาดการติดต่อ
+            แจ้งให้ทราบเมื่ออากาศหรือดินในแปลงผิดปกติ สถานีขาดการติดต่อ หรือปั๊มและวาล์วไม่เปิดตามเวลาที่ตั้งไว้
           </p>
         </div>
 

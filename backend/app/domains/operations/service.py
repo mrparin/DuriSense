@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.errors import APIError
 from app.core.timezones import resolve_tz
 from app.domains.identity.models import User
-from app.domains.operations.models import FarmActivity, RelayChannel, RelayCommand, RelayCommandState, RelaySchedule
+from app.domains.operations.models import FarmActivity, RelayChannel, RelaySchedule
 from app.domains.operations.relay_dispatch import IssuedRelayCommand, create_relay_command, send_issued_command
 from app.domains.operations.relay_reports import (
     ensure_utc,
@@ -16,7 +16,7 @@ from app.domains.operations.relay_reports import (
     latest_commands,
     pulse_deadline,
 )
-from app.domains.operations.relay_schedules import next_start, overlaps
+from app.domains.operations.relay_schedules import last_run_results, next_start, overlaps
 from app.domains.operations.schemas import (
     DispatchRelayCommandRequest,
     FarmActivityCreate,
@@ -220,27 +220,11 @@ async def schedule_responses(
 ) -> list[RelayScheduleResponse]:
     """`stopped_channels`: channels of decommissioned stations, whose schedules never run."""
     tz, now = resolve_tz(farm.timezone), now_utc()
-    newest: dict[UUID, RelayCommand] = {}
-    if schedules:
-        for command in await db.scalars(
-            select(RelayCommand).join(RelaySchedule, RelaySchedule.id == RelayCommand.schedule_id)
-            .where(
-                RelaySchedule.id.in_([schedule.id for schedule in schedules]),
-                RelayCommand.created_at >= RelaySchedule.last_run_at,
-            )
-        ):
-            newest[command.schedule_id] = command
+    results = await last_run_results(db, schedules)
 
     responses = []
     for schedule in schedules:
-        command = newest.get(schedule.id)
-        ok, error = None, schedule.last_run_error
-        if error:
-            ok = False
-        elif command is not None and command.acknowledged_at is not None:
-            ok = True
-        elif command is not None and command.state != RelayCommandState.PENDING:
-            ok, error = False, command.failure_reason
+        ok, error = results[schedule.id]
         responses.append(RelayScheduleResponse(
             id=schedule.id,
             channel_id=schedule.channel_id,

@@ -79,7 +79,11 @@ class AlertEvent(Base):
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
     farm_id: Mapped[UUID] = mapped_column(ForeignKey("farms.id", ondelete="CASCADE"), nullable=False, index=True)
-    rule_id: Mapped[UUID] = mapped_column(ForeignKey("alert_rules.id", ondelete="CASCADE"), nullable=False, index=True)
+    # What raised the alert: a rule set by the user, or a planned relay run that did not switch on.
+    rule_id: Mapped[UUID | None] = mapped_column(ForeignKey("alert_rules.id", ondelete="CASCADE"), nullable=True, index=True)
+    relay_schedule_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("relay_schedules.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     station_id: Mapped[UUID | None] = mapped_column(ForeignKey("devices.id", ondelete="SET NULL"), nullable=True, index=True)
     # Device that measured the value: a soil sensor, or the station itself.
     source_device_id: Mapped[UUID | None] = mapped_column(ForeignKey("devices.id", ondelete="SET NULL"), nullable=True, index=True)
@@ -111,7 +115,7 @@ class AlertEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc, nullable=False)
 
-    rule: Mapped["AlertRule"] = relationship("AlertRule", back_populates="events")
+    rule: Mapped["AlertRule | None"] = relationship("AlertRule", back_populates="events")
 
 
 class NotificationPreference(Base):

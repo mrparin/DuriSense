@@ -18,7 +18,7 @@ from app.domains.telemetry import models as telemetry_models  # noqa: F401
 from app.domains.alerts.service import UNTRUSTED_QUALITIES, evaluate_readings
 from app.domains.operations.relay_dispatch import send_issued_command
 from app.domains.operations.relay_reports import apply_relay_ack, apply_relay_state, expire_pending_commands
-from app.domains.operations.relay_schedules import find_due_schedules, start_due_schedule
+from app.domains.operations.relay_schedules import find_due_schedules, report_last_runs, start_due_schedule
 from app.domains.telemetry.service import check_farm_offline_devices, farms_with_offline_rules
 from packages.contracts.relay import RelayAckPayload, RelayStatePayload
 
@@ -485,6 +485,12 @@ async def run_schedules_once():
                     logger.info(f"Schedule {schedule_id}: relay command {'sent' if sent else 'could not be sent'}")
         except Exception:
             logger.exception(f"Schedule {schedule_id} failed to start")
+
+    async with SessionLocal() as db:
+        events = await report_last_runs(db, now_utc())
+        await db.commit()
+    for event in events:
+        logger.warning(f"Alert {event.state.value}: {event.title}")
 
 
 async def run_schedules():

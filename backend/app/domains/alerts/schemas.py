@@ -76,7 +76,7 @@ class AlertEventResponse(BaseModel):
     id: UUID
     tenant_id: UUID
     farm_id: UUID
-    rule_id: UUID
+    rule_id: UUID | None
     rule_name: str | None = None
     station_id: UUID | None = None
     plot_id: UUID | None = None
