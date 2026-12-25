@@ -1,5 +1,6 @@
 import asyncio
 from datetime import datetime, timezone
+from itertools import count
 import json
 import logging
 import math
@@ -81,6 +82,17 @@ def generate_soil_readings(hour_of_day: float, depth_cm: float = 30.0) -> dict:
     }
 
 
+async def next_device_code(db: AsyncSession, tenant_id, prefix: str) -> str:
+    """First free WS-001, WS-002, ... in the tenant.
+
+    Not built from farm or plot names: registration only accepts A-Z, 0-9, dot, dash and underscore,
+    and shortened Thai names collide or turn into other words.
+    """
+    codes = await db.scalars(select(Device.device_code).where(Device.tenant_id == tenant_id))
+    taken = {code.upper() for code in codes}
+    return next(code for number in count(1) if (code := f"{prefix}-{number:03d}") not in taken)
+
+
 async def ensure_demo_devices(db: AsyncSession):
     farms = (await db.scalars(select(Farm))).all()
     user = await db.scalar(select(identity_models.User).limit(1))
@@ -92,8 +104,6 @@ async def ensure_demo_devices(db: AsyncSession):
             continue
 
         for plot in farm_plots:
-            plot_code_suffix = plot.name.replace(" ", "_")
-
             # 1. Ensure Weather Station for this Plot
             station = await db.scalar(
                 select(Device).where(
@@ -104,7 +114,7 @@ async def ensure_demo_devices(db: AsyncSession):
                 )
             )
             if not station:
-                station_code = f"WS-{farm.name[:3].upper()}-{plot_code_suffix[:6].upper()}"
+                station_code = await next_device_code(db, farm.tenant_id, "WS")
                 station = Device(
                     tenant_id=farm.tenant_id,
                     farm_id=farm.id,
@@ -130,7 +140,7 @@ async def ensure_demo_devices(db: AsyncSession):
                 )
             )
             if not sensor:
-                sensor_code = f"SOIL-{farm.name[:3].upper()}-{plot_code_suffix[:6].upper()}"
+                sensor_code = await next_device_code(db, farm.tenant_id, "SOIL")
                 sensor = Device(
                     tenant_id=farm.tenant_id,
                     farm_id=farm.id,
