@@ -12,6 +12,7 @@ from app.domains.operations.schemas import (
     FarmActivityCreate,
     FarmActivityResponse,
     RelayChannelResponse,
+    RelayChannelUpdate,
     RelayCommandResponse,
 )
 from app.api.errors import APIError
@@ -29,6 +30,34 @@ async def get_farm_relays(
     if channels is None:
         raise APIError(404, "FARM_NOT_FOUND", "Farm not found or access denied")
     return channels
+
+
+@router.patch("/farms/{farm_id}/relays/{channel_id}", response_model=RelayChannelResponse)
+async def rename_relay_channel(
+    request: Request,
+    farm_id: UUID = Path(...),
+    channel_id: UUID = Path(...),
+    req: RelayChannelUpdate = ...,
+    db: AsyncSession = Depends(get_db),
+    auth: AuthContext = Depends(csrf_protected),
+):
+    renamed = await service.rename_relay_channel(db, farm_id, channel_id, req, auth.user)
+    if renamed is None:
+        raise APIError(404, "RELAY_CHANNEL_NOT_FOUND", "Relay channel not found or access denied")
+    channel, previous_name = renamed
+    await audit(
+        db,
+        request.state.request_id,
+        "operations.relay_channel_renamed",
+        "relay_channel",
+        channel.id,
+        actor_id=auth.user.id,
+        tenant_id=channel.tenant_id,
+        detail={"farm_id": str(farm_id), "previous_name": previous_name, "display_name": channel.display_name},
+    )
+    await db.commit()
+    channels = await service.get_farm_relay_channels(db, farm_id, auth.user)
+    return next(item for item in channels if item.id == channel_id)
 
 
 @router.post("/farms/{farm_id}/relays/{channel_id}/command", response_model=RelayCommandResponse, status_code=202)

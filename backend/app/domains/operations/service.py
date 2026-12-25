@@ -25,6 +25,7 @@ from app.domains.operations.schemas import (
     FarmActivityCreate,
     FarmActivityResponse,
     RelayChannelResponse,
+    RelayChannelUpdate,
     RelayCommandResponse,
 )
 from app.domains.registry.access import can_control_relays, check_farm_access
@@ -142,6 +143,29 @@ async def get_farm_relay_channels(db: AsyncSession, farm_id: UUID, user: User) -
         ))
 
     return res
+
+
+async def rename_relay_channel(
+    db: AsyncSession, farm_id: UUID, channel_id: UUID, req: RelayChannelUpdate, user: User
+) -> tuple[RelayChannel, str] | None:
+    """Change the labels people see. Returns the channel and its previous name; the caller commits.
+
+    Commands address a relay by station and channel number, so this never affects the device.
+    """
+    if not await check_farm_access(db, farm_id, user):
+        return None
+    if not await can_control_relays(db, farm_id, user):
+        raise APIError(403, "FARM_MANAGER_REQUIRED", "Farm owner or manager permission is required")
+    channel = await db.scalar(
+        select(RelayChannel).where(RelayChannel.id == channel_id, RelayChannel.farm_id == farm_id)
+    )
+    if not channel:
+        return None
+    previous_name = channel.display_name
+    channel.display_name = req.display_name
+    if "description" in req.model_fields_set:
+        channel.description = req.description or None
+    return channel, previous_name
 
 
 @dataclass

@@ -129,6 +129,44 @@ async def test_command_stays_pending_until_the_device_acks(client, sent_relay_me
         assert audited.resource_id == command["id"]
 
 
+async def test_renaming_a_channel_only_changes_its_labels(client, sent_relay_messages):
+    farm_id, headers, (ch1, ch2, *_) = await set_up_station(client)
+    url = f"/api/v1/farms/{farm_id}/relays/{ch1['id']}"
+
+    renamed = await client.patch(
+        url, json={"display_name": "  ปั๊มบ่อหลังบ้าน  ", "description": " สูบน้ำเข้าถังพัก "}, headers=headers
+    )
+    assert renamed.status_code == 200
+    assert (renamed.json()["display_name"], renamed.json()["description"]) == ("ปั๊มบ่อหลังบ้าน", "สูบน้ำเข้าถังพัก")
+    assert await relay(client, farm_id, ch1) == renamed.json()
+    assert (await relay(client, farm_id, ch2))["display_name"] == ch2["display_name"]
+    assert sent_relay_messages == []
+
+    async with SessionLocal() as db:
+        audited = await db.scalar(select(AuditLog).where(AuditLog.action == "operations.relay_channel_renamed"))
+        assert audited.resource_id == ch1["id"]
+        assert audited.detail["previous_name"] == ch1["display_name"]
+        assert audited.detail["display_name"] == "ปั๊มบ่อหลังบ้าน"
+
+    # The device is still addressed by channel number, and the name survives a command.
+    assert (await send(client, farm_id, ch1, headers, duration=45 * 60)).status_code == 202
+    assert (sent_relay_messages[0][1]["relay_channel"], sent_relay_messages[0][1]["duration_seconds"]) == (1, 2700)
+    assert (await relay(client, farm_id, ch1))["display_name"] == "ปั๊มบ่อหลังบ้าน"
+
+    kept = await client.patch(url, json={"display_name": "ปั๊มใหญ่"}, headers=headers)
+    assert kept.json()["description"] == "สูบน้ำเข้าถังพัก"
+    cleared = await client.patch(url, json={"display_name": "ปั๊มใหญ่", "description": "   "}, headers=headers)
+    assert cleared.json()["description"] is None
+
+    for bad in ({"display_name": "   "}, {"display_name": "ก" * 101}, {"display_name": None}, {"description": "x"},
+                {"display_name": "ปั๊ม", "description": "ก" * 256}):
+        assert (await client.patch(url, json=bad, headers=headers)).status_code == 422, bad
+    missing = await client.patch(
+        f"/api/v1/farms/{farm_id}/relays/{uuid4()}", json={"display_name": "ปั๊ม"}, headers=headers
+    )
+    assert (missing.status_code, missing.json()["code"]) == (404, "RELAY_CHANNEL_NOT_FOUND")
+
+
 async def test_pulse_end_is_only_shown_once_the_device_reports_it(client):
     farm_id, headers, (ch1, *_) = await set_up_station(client)
     command = (await send(client, farm_id, ch1, headers, duration=300)).json()
@@ -241,6 +279,10 @@ async def test_only_farm_managers_control_relays_and_revocation_removes_access(c
         assert response.status_code == (202 if allowed else 403), role
         if not allowed:
             assert response.json()["code"] == "RELAY_CONTROL_FORBIDDEN"
+        renamed = await client.patch(
+            f"/api/v1/farms/{farm_id}/relays/{ch1['id']}", json={"display_name": f"ชื่อจาก {role}"}, headers=worker_headers
+        )
+        assert renamed.status_code == (200 if allowed else 403), role
 
     owner_headers = await as_owner()
     revoked = await client.delete(f"/api/v1/farms/{farm_id}/memberships/{membership_id}", headers=owner_headers)
@@ -248,6 +290,10 @@ async def test_only_farm_managers_control_relays_and_revocation_removes_access(c
 
     worker_headers = await as_worker()
     assert (await send(client, farm_id, ch1, worker_headers, state="OFF")).status_code == 404
+    renamed = await client.patch(
+        f"/api/v1/farms/{farm_id}/relays/{ch1['id']}", json={"display_name": "ชื่อใหม่"}, headers=worker_headers
+    )
+    assert renamed.status_code == 404
     for path in (
         "relays", "activities", "alerts/rules", "alerts/events", "alerts/summary",
         "telemetry/latest", "health/summary", "reports/summary",
@@ -258,6 +304,7 @@ async def test_only_farm_managers_control_relays_and_revocation_removes_access(c
 
 @pytest.mark.parametrize("method, path", [
     ("POST", "/farms/{farm}/relays/{other}/command"),
+    ("PATCH", "/farms/{farm}/relays/{other}"),
     ("POST", "/farms/{farm}/activities"),
     ("DELETE", "/farms/{farm}/activities/{other}"),
     ("POST", "/farms/{farm}/alerts/rules"),

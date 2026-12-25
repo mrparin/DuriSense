@@ -6,13 +6,14 @@ import {
   Clock,
   LandPlot,
   LoaderCircle,
+  Pencil,
   Power,
   RefreshCw,
   Timer,
   X,
   Zap,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, apiFetch } from "@/lib/api";
 
 type Farm = { id: string; name: string };
@@ -112,13 +113,106 @@ function formatCountdown(totalSeconds: number): string {
 }
 
 function formatDurationLabel(durationSeconds: number): string {
-  if (durationSeconds >= 3600 && durationSeconds % 3600 === 0) {
-    return `${durationSeconds / 3600} ชม.`;
-  }
-  if (durationSeconds >= 60) {
-    return `${Math.round(durationSeconds / 60)} นาที`;
-  }
-  return `${durationSeconds} วินาที`;
+  if (durationSeconds < 60) return `${durationSeconds} วินาที`;
+  const totalMinutes = Math.round(durationSeconds / 60);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return [hours > 0 && `${hours} ชม.`, minutes > 0 && `${minutes} นาที`].filter(Boolean).join(" ");
+}
+
+const DURATION_CHOICES: { label: string; value: number | null | "custom" }[] = [
+  { label: "5 นาที", value: 300 },
+  { label: "15 นาที", value: 900 },
+  { label: "30 นาที", value: 1800 },
+  { label: "1 ชั่วโมง", value: 3600 },
+  { label: "กำหนดเอง", value: "custom" },
+  { label: "ไม่ตั้งเวลา", value: null },
+];
+
+const MAX_DURATION_SECONDS = 24 * 3600; // Same limit as the API.
+
+/** Seconds for the typed hours and minutes, or null when they do not make a usable time. */
+function parseCustomDuration(hours: string, minutes: string): number | null {
+  const parts = [hours, minutes].map((text) => text.trim());
+  if (parts.some((text) => !/^\d*$/.test(text))) return null;
+  const seconds = Number(parts[0]) * 3600 + Number(parts[1]) * 60;
+  return seconds >= 60 && seconds <= MAX_DURATION_SECONDS ? seconds : null;
+}
+
+function ChannelNameForm({
+  farmId,
+  channel,
+  onSaved,
+  onCancel,
+}: {
+  farmId: string;
+  channel: RelayChannel;
+  onSaved: (channel: RelayChannel) => void;
+  onCancel: () => void;
+}) {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  const save = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setSaving(true);
+    setError("");
+    try {
+      onSaved(
+        await apiFetch<RelayChannel>(`/farms/${farmId}/relays/${channel.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({ display_name: form.get("display_name"), description: form.get("description") }),
+        })
+      );
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "บันทึกชื่อไม่สำเร็จ กรุณาลองใหม่อีกครั้ง");
+      setSaving(false);
+    }
+  };
+
+  return (
+    <form
+      onSubmit={save}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") onCancel();
+      }}
+      style={{ display: "grid", gap: "0.75rem", marginBottom: "1rem" }}
+    >
+      <div className="form-field">
+        <label htmlFor={`relay-name-${channel.id}`}>ชื่อช่อง {channel.channel_number}</label>
+        <input
+          id={`relay-name-${channel.id}`}
+          name="display_name"
+          defaultValue={channel.display_name}
+          placeholder="เช่น ปั๊มบ่อหลังบ้าน"
+          minLength={2}
+          maxLength={100}
+          autoComplete="off"
+          autoFocus
+          required
+        />
+      </div>
+      <div className="form-field">
+        <label htmlFor={`relay-description-${channel.id}`}>ใช้ทำอะไร <span>(ไม่บังคับ)</span></label>
+        <input
+          id={`relay-description-${channel.id}`}
+          name="description"
+          defaultValue={channel.description ?? ""}
+          placeholder="เช่น สูบน้ำเข้าถังพัก"
+          maxLength={255}
+          autoComplete="off"
+        />
+      </div>
+      {error && <p role="alert" style={{ margin: 0, fontSize: 13, fontWeight: 600, color: "var(--danger)" }}>{error}</p>}
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
+        <button className="button button--primary" type="submit" disabled={saving}>
+          {saving ? "กำลังบันทึก..." : "บันทึกชื่อ"}
+        </button>
+        <button className="button button--secondary" type="button" onClick={onCancel} disabled={saving}>ยกเลิก</button>
+      </div>
+    </form>
+  );
 }
 
 export function RelayControlCenter() {
@@ -127,11 +221,18 @@ export function RelayControlCenter() {
   const [channels, setChannels] = useState<RelayChannel[]>([]);
   const [loading, setLoading] = useState(true);
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
-  const [selectedDuration, setSelectedDuration] = useState<number | null>(900); // Default 15 mins (900s)
+  const [durationChoice, setDurationChoice] = useState<number | null | "custom">(900); // Default 15 mins (900s)
+  const [customHours, setCustomHours] = useState("0");
+  const [customMinutes, setCustomMinutes] = useState("15");
+  const [editingChannelId, setEditingChannelId] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastNotification[]>([]);
   const [nowMs, setNowMs] = useState<number>(getNowMs);
   const expirySyncGuardRef = useRef<number>(0);
   const trackedCommandsRef = useRef<Map<string, TrackedCommand>>(new Map());
+
+  const customDuration = parseCustomDuration(customHours, customMinutes);
+  // A null duration means "stay on", so an unusable custom time must block switching on instead.
+  const isTimerInvalid = durationChoice === "custom" && customDuration === null;
 
   // Toast Helper
   const addToast = useCallback((type: "success" | "error", title: string, detail: string) => {
@@ -306,7 +407,9 @@ export function RelayControlCenter() {
 
   // The relay only counts as switched once the device confirms, so this just marks the command PENDING.
   const sendRelayCommand = async (channel: RelayChannel, targetState: RelayState) => {
-    const durationSeconds = targetState === "ON" ? selectedDuration : null;
+    if (targetState === "ON" && isTimerInvalid) return;
+    const chosenDuration = durationChoice === "custom" ? customDuration : durationChoice;
+    const durationSeconds = targetState === "ON" ? chosenDuration : null;
     setActionLoadingId(channel.id);
     try {
       const res = await apiFetch<RelayCommandResponse>(
@@ -402,10 +505,9 @@ export function RelayControlCenter() {
         </div>
         <button
           type="button"
-          className="farmer-button"
+          className="button button--secondary"
           onClick={loadRelayChannels}
           disabled={loading}
-          style={{ gap: "var(--space-2)" }}
         >
           <RefreshCw className={loading ? "is-spinning" : ""} style={{ width: 16 }} />
           โหลดสถานะใหม่
@@ -431,23 +533,18 @@ export function RelayControlCenter() {
           <span style={{ fontSize: 13, color: "var(--ink-700)", fontWeight: 600, display: "flex", alignItems: "center", gap: "4px" }}>
             <Clock style={{ width: 15 }} /> ปิดเองเมื่อครบ:
           </span>
-          <div className="button-group" style={{ display: "flex", border: "1px solid var(--line-strong)", borderRadius: "var(--radius-sm)", overflow: "hidden" }}>
-            {[
-              { label: "5 นาที", val: 300 },
-              { label: "15 นาที", val: 900 },
-              { label: "30 นาที", val: 1800 },
-              { label: "1 ชั่วโมง", val: 3600 },
-              { label: "ไม่ตั้งเวลา", val: null },
-            ].map((p) => (
+          <div className="button-group" style={{ display: "flex", flexWrap: "wrap", border: "1px solid var(--line-strong)", borderRadius: "var(--radius-sm)", overflow: "hidden" }}>
+            {DURATION_CHOICES.map((p) => (
               <button
                 key={p.label}
                 type="button"
-                onClick={() => setSelectedDuration(p.val)}
+                aria-pressed={durationChoice === p.value}
+                onClick={() => setDurationChoice(p.value)}
                 style={{
                   padding: "6px 12px",
                   border: 0,
-                  background: selectedDuration === p.val ? "var(--brand-700)" : "#fff",
-                  color: selectedDuration === p.val ? "#fff" : "var(--ink-800)",
+                  background: durationChoice === p.value ? "var(--brand-700)" : "#fff",
+                  color: durationChoice === p.value ? "#fff" : "var(--ink-800)",
                   cursor: "pointer",
                   fontWeight: 600,
                   fontSize: 12.5,
@@ -457,6 +554,43 @@ export function RelayControlCenter() {
               </button>
             ))}
           </div>
+          {durationChoice === "custom" && (
+            <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "6px" }}>
+              {[
+                { id: "custom-hours", label: "ชั่วโมง", value: customHours, onChange: setCustomHours },
+                { id: "custom-minutes", label: "นาที", value: customMinutes, onChange: setCustomMinutes },
+              ].map((field) => (
+                <label key={field.id} htmlFor={field.id} style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: 13 }}>
+                  <input
+                    id={field.id}
+                    inputMode="numeric"
+                    autoComplete="off"
+                    maxLength={4}
+                    value={field.value}
+                    onChange={(e) => field.onChange(e.target.value)}
+                    onFocus={(e) => e.target.select()}
+                    aria-invalid={isTimerInvalid}
+                    aria-describedby={isTimerInvalid ? "custom-duration-error" : undefined}
+                    style={{
+                      width: 60,
+                      minHeight: 40,
+                      padding: "6px 8px",
+                      border: `1px solid ${isTimerInvalid ? "var(--danger)" : "var(--line-strong)"}`,
+                      borderRadius: "var(--radius-sm)",
+                      fontSize: 16,
+                      textAlign: "center",
+                    }}
+                  />
+                  {field.label}
+                </label>
+              ))}
+            </div>
+          )}
+          {isTimerInvalid && (
+            <p id="custom-duration-error" role="alert" style={{ width: "100%", margin: 0, fontSize: 13, fontWeight: 600, color: "var(--danger)" }}>
+              ใส่เป็นตัวเลขจำนวนเต็ม รวมแล้วตั้งแต่ 1 นาที ถึง 24 ชั่วโมง
+            </p>
+          )}
         </div>
       </div>
 
@@ -613,7 +747,8 @@ export function RelayControlCenter() {
                     const isBusy = isPending || actionLoadingId === ch.id;
                     // With an unknown state the only safe command is OFF.
                     const nextState: RelayState = isOn || isUnknown ? "OFF" : "ON";
-                    const isDisabled = isBusy || !ch.can_control;
+                    const needsValidTimer = nextState === "ON" && isTimerInvalid;
+                    const isDisabled = isBusy || !ch.can_control || needsValidTimer;
                     const lastCommandFailed =
                       ch.command_state != null && ch.command_state !== "PENDING" && ch.command_state !== "ACKNOWLEDGED";
 
@@ -687,12 +822,57 @@ export function RelayControlCenter() {
                           </div>
 
                           {/* Channel Details */}
-                          <h3 style={{ fontSize: "1.05rem", fontWeight: 700, margin: "0 0 4px", color: "var(--ink-950)" }}>
-                            {ch.display_name}
-                          </h3>
-                          <p style={{ fontSize: "0.85rem", color: "var(--ink-600)", margin: "0 0 0.85rem", minHeight: 36 }}>
-                            {ch.description || (ch.plot_name ? `ใช้กับ ${ch.plot_name}` : "ใช้ร่วมกันทั้งสวน")}
-                          </p>
+                          {editingChannelId === ch.id ? (
+                            <ChannelNameForm
+                              farmId={farmId}
+                              channel={ch}
+                              onCancel={() => setEditingChannelId(null)}
+                              onSaved={(saved) => {
+                                setEditingChannelId(null);
+                                setChannels((prev) =>
+                                  prev.map((c) =>
+                                    c.id === saved.id
+                                      ? { ...c, display_name: saved.display_name, description: saved.description }
+                                      : c
+                                  )
+                                );
+                                addToast("success", "บันทึกชื่อแล้ว", `ช่อง ${saved.channel_number}: ${saved.display_name}`);
+                              }}
+                            />
+                          ) : (
+                            <>
+                              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "0.5rem" }}>
+                                <h3 style={{ fontSize: "1.05rem", fontWeight: 700, margin: "0 0 4px", color: "var(--ink-950)", minWidth: 0, overflowWrap: "anywhere" }}>
+                                  {ch.display_name}
+                                </h3>
+                                {ch.can_control && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingChannelId(ch.id)}
+                                    aria-label={`ตั้งชื่อช่อง ${ch.channel_number} (${ch.display_name})`}
+                                    title="ตั้งชื่อช่องนี้"
+                                    style={{
+                                      flexShrink: 0,
+                                      width: 36,
+                                      height: 36,
+                                      display: "grid",
+                                      placeItems: "center",
+                                      border: "1px solid var(--line-strong)",
+                                      borderRadius: "var(--radius-sm)",
+                                      background: "#fff",
+                                      color: "var(--brand-800)",
+                                      cursor: "pointer",
+                                    }}
+                                  >
+                                    <Pencil size={16} />
+                                  </button>
+                                )}
+                              </div>
+                              <p style={{ fontSize: "0.85rem", color: "var(--ink-600)", margin: "0 0 0.85rem", minHeight: 36, overflowWrap: "anywhere" }}>
+                                {ch.description || (ch.plot_name ? `ใช้กับ ${ch.plot_name}` : "ใช้ร่วมกันทั้งสวน")}
+                              </p>
+                            </>
+                          )}
 
                           {/* Unknown state or failed command */}
                           {(isUnknown || lastCommandFailed) && !isPending && (
@@ -871,7 +1051,9 @@ export function RelayControlCenter() {
                                   ? "สั่งปิดเพื่อความปลอดภัย"
                                   : isOn
                                     ? "ปิด"
-                                    : "เปิด"}
+                                    : needsValidTimer
+                                      ? "ใส่เวลาให้ถูกต้องก่อน"
+                                      : "เปิด"}
                           </button>
 
                           <div style={{ marginTop: "0.6rem", paddingTop: "0.4rem", borderTop: "1px solid var(--line)", fontSize: 11, color: "var(--ink-500)", display: "flex", justifyContent: "space-between" }}>

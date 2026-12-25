@@ -35,6 +35,13 @@ class RelayChannelResponse(BaseModel):
     can_control: bool = False
 
 
+class RelayChannelUpdate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    display_name: str = Field(min_length=2, max_length=100)
+    description: str | None = Field(default=None, max_length=255)
+
+
 class DispatchRelayCommandRequest(BaseModel):
     target_state: str = Field(..., pattern="^(ON|OFF)$")
     duration_seconds: int | None = Field(default=None, ge=1, le=86400)  # max 24 hrs
