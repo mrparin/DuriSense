@@ -1,16 +1,16 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone, tzinfo
+from datetime import datetime, timedelta, timezone
 import math
 from typing import Any
 from uuid import UUID
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import APIError
+from app.core.timezones import resolve_tz
 from app.domains.alerts.models import AlertEvent, AlertSeverity, AlertState
 from app.domains.identity.models import User
 from app.domains.identity.service import audit
@@ -90,16 +90,6 @@ def ensure_utc(dt: datetime) -> datetime:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
-
-
-def resolve_tz(tz_name: str | None) -> tzinfo:
-    name = tz_name or "Asia/Bangkok"
-    try:
-        return ZoneInfo(name)
-    except ZoneInfoNotFoundError:
-        if name == "Asia/Bangkok":
-            return timezone(timedelta(hours=7), name="Asia/Bangkok")
-        return timezone.utc
 
 
 def format_local_dt(dt: datetime | None, tz_obj: tzinfo) -> str:

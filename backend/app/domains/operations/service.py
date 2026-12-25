@@ -1,18 +1,14 @@
-import asyncio
-from dataclasses import dataclass
 from datetime import datetime, timezone
-import json
-import logging
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from paho.mqtt import publish as mqtt_publish
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import APIError
-from app.core.config import get_settings
+from app.core.timezones import resolve_tz
 from app.domains.identity.models import User
-from app.domains.operations.models import FarmActivity, RelayChannel, RelayCommand, RelayCommandEvent, RelayCommandState
+from app.domains.operations.models import FarmActivity, RelayChannel, RelayCommand, RelayCommandState, RelaySchedule
+from app.domains.operations.relay_dispatch import IssuedRelayCommand, create_relay_command, send_issued_command
 from app.domains.operations.relay_reports import (
     ensure_utc,
     expire_pending_commands,
@@ -20,6 +16,7 @@ from app.domains.operations.relay_reports import (
     latest_commands,
     pulse_deadline,
 )
+from app.domains.operations.relay_schedules import next_start, overlaps
 from app.domains.operations.schemas import (
     DispatchRelayCommandRequest,
     FarmActivityCreate,
@@ -27,13 +24,11 @@ from app.domains.operations.schemas import (
     RelayChannelResponse,
     RelayChannelUpdate,
     RelayCommandResponse,
+    RelayScheduleResponse,
+    RelayScheduleWrite,
 )
 from app.domains.registry.access import can_control_relays, check_farm_access
 from app.domains.registry.models import Device, DeviceKind, DeviceStatus, Farm, Plot
-
-MQTT_PUBLISH_TIMEOUT_SECONDS = 5
-
-logger = logging.getLogger("durisense-operations")
 
 
 def now_utc() -> datetime:
@@ -112,6 +107,14 @@ async def get_farm_relay_channels(db: AsyncSession, farm_id: UUID, user: User) -
     plots = {p.id: p.name for p in (await db.scalars(select(Plot).where(Plot.farm_id == farm_id))).all()}
     stations = {d.id: d for d in (await db.scalars(select(Device).where(Device.farm_id == farm_id))).all()}
 
+    schedules = (await db.scalars(
+        select(RelaySchedule).where(RelaySchedule.farm_id == farm_id).order_by(RelaySchedule.start_time, RelaySchedule.id)
+    )).all()
+    stopped = {ch.id for ch in channels if stations[ch.station_id].status != DeviceStatus.ACTIVE}
+    by_channel: dict[UUID, list[RelayScheduleResponse]] = {}
+    for item in await schedule_responses(db, farm, schedules, stopped):
+        by_channel.setdefault(item.channel_id, []).append(item)
+
     res: list[RelayChannelResponse] = []
     for ch in channels:
         st = stations.get(ch.station_id)
@@ -140,6 +143,7 @@ async def get_farm_relay_channels(db: AsyncSession, farm_id: UUID, user: User) -
             failure_reason=command.failure_reason if command else None,
             state_confirmed=is_state_confirmed(ch, command, deadline, now),
             can_control=can_control,
+            schedules=by_channel.get(ch.id, []),
         ))
 
     return res
@@ -168,13 +172,6 @@ async def rename_relay_channel(
     return channel, previous_name
 
 
-@dataclass
-class IssuedRelayCommand:
-    command: RelayCommand
-    topic: str
-    payload: dict
-
-
 async def issue_relay_command(
     db: AsyncSession,
     farm_id: UUID,
@@ -199,101 +196,127 @@ async def issue_relay_command(
     if not channel:
         return None
 
-    now = now_utc()
-    await expire_pending_commands(db, now, farm_id=farm_id)
-    await db.flush()
-    pending = await db.scalar(select(RelayCommand.id).where(
-        RelayCommand.channel_id == channel.id,
-        RelayCommand.state == RelayCommandState.PENDING,
-    ).limit(1))
-    if pending:
-        raise APIError(409, "RELAY_COMMAND_PENDING", "The previous command is still waiting for the device")
-
-    station = await db.scalar(select(Device).where(Device.id == channel.station_id))
-    command = RelayCommand(
-        tenant_id=farm.tenant_id,
-        farm_id=farm.id,
-        channel_id=channel.id,
-        issued_by_id=user.id,
+    issued = await create_relay_command(
+        db, channel,
         target_state=req.target_state,
-        duration_seconds=req.duration_seconds if req.target_state == "ON" else None,
-        state=RelayCommandState.PENDING,
-        created_at=now,
+        duration_seconds=req.duration_seconds,
+        issued_by_id=user.id,
+        origin=user.email,
+        now=now_utc(),
     )
-    db.add(command)
-    await db.flush()
-    db.add(RelayCommandEvent(
-        command_id=command.id,
-        event_type="ISSUED",
-        details=f"Command issued by {user.email}: Set Ch {channel.channel_number} ({channel.display_name}) to {req.target_state}",
-        created_at=now,
-    ))
-    channel.desired_state = req.target_state
-    channel.last_command_at = now
-
-    plot_segment = str(channel.plot_id) if channel.plot_id else "unassigned"
-    return IssuedRelayCommand(
-        command=command,
-        topic=f"durian/{farm.tenant_id}/{farm.id}/{plot_segment}/{station.device_code}/relay/command",
-        payload={
-            "schema_version": "1.0",
-            "command_id": str(command.id),
-            "type": "SET_RELAY",
-            "relay_channel": channel.channel_number,
-            "desired_state": command.target_state,
-            "duration_seconds": command.duration_seconds,
-            "issued_at": now.isoformat(),
-            "expires_at": command.expires_at.isoformat(),
-        },
-    )
-
-
-async def publish_relay_message(topic: str, payload: dict) -> None:
-    settings = get_settings()
-    await asyncio.wait_for(
-        asyncio.to_thread(
-            mqtt_publish.single,
-            topic,
-            payload=json.dumps(payload),
-            hostname=settings.mqtt_host,
-            port=settings.mqtt_port,
-            qos=1,
-        ),
-        timeout=MQTT_PUBLISH_TIMEOUT_SECONDS,
-    )
+    if issued is None:
+        raise APIError(409, "RELAY_COMMAND_PENDING", "The previous command is still waiting for the device")
+    return issued
 
 
 async def send_relay_command(db: AsyncSession, issued: IssuedRelayCommand) -> RelayCommandResponse:
-    """Hand the command to the broker. Success only means PENDING; the device ACK arrives via the ingestor."""
-    sent_at = now_utc()
-    try:
-        await publish_relay_message(issued.topic, issued.payload)
-    except Exception as exc:
-        logger.exception("Could not publish relay command %s", issued.command.id)
-        command = await db.scalar(
-            select(RelayCommand).where(RelayCommand.id == issued.command.id)
-            .with_for_update().execution_options(populate_existing=True)
-        )
-        if command.state == RelayCommandState.PENDING:
-            command.state = RelayCommandState.FAILED
-            command.failure_reason = "ส่งคำสั่งไปไม่ถึงอุปกรณ์"
-            db.add(RelayCommandEvent(
-                command_id=command.id,
-                event_type="FAILED",
-                details=f"MQTT publish failed: {type(exc).__name__}",
-                created_at=now_utc(),
-            ))
-        await db.commit()
-        raise APIError(503, "RELAY_DISPATCH_FAILED", "The command could not be sent to the device") from exc
-
-    db.add(RelayCommandEvent(
-        command_id=issued.command.id,
-        event_type="DISPATCHED",
-        details=f"Published to {issued.topic}",
-        created_at=sent_at,
-    ))
-    await db.commit()
+    if not await send_issued_command(db, issued):
+        raise APIError(503, "RELAY_DISPATCH_FAILED", "The command could not be sent to the device")
     return RelayCommandResponse.model_validate(issued.command)
+
+
+async def schedule_responses(
+    db: AsyncSession, farm: Farm, schedules: list[RelaySchedule], stopped_channels: set[UUID] = frozenset()
+) -> list[RelayScheduleResponse]:
+    """`stopped_channels`: channels of decommissioned stations, whose schedules never run."""
+    tz, now = resolve_tz(farm.timezone), now_utc()
+    newest: dict[UUID, RelayCommand] = {}
+    if schedules:
+        for command in await db.scalars(
+            select(RelayCommand).join(RelaySchedule, RelaySchedule.id == RelayCommand.schedule_id)
+            .where(
+                RelaySchedule.id.in_([schedule.id for schedule in schedules]),
+                RelayCommand.created_at >= RelaySchedule.last_run_at,
+            )
+        ):
+            newest[command.schedule_id] = command
+
+    responses = []
+    for schedule in schedules:
+        command = newest.get(schedule.id)
+        ok, error = None, schedule.last_run_error
+        if error:
+            ok = False
+        elif command is not None and command.acknowledged_at is not None:
+            ok = True
+        elif command is not None and command.state != RelayCommandState.PENDING:
+            ok, error = False, command.failure_reason
+        responses.append(RelayScheduleResponse(
+            id=schedule.id,
+            channel_id=schedule.channel_id,
+            start_time=schedule.start_time,
+            end_time=schedule.end_time,
+            days=schedule.days,
+            enabled=schedule.enabled,
+            next_run_at=None if schedule.channel_id in stopped_channels else next_start(schedule, tz, now),
+            last_run_at=ensure_utc(schedule.last_run_at) if schedule.last_run_at else None,
+            last_run_ok=ok,
+            last_run_error=error,
+        ))
+    return responses
+
+
+async def lock_channel_for_schedules(
+    db: AsyncSession, farm_id: UUID, channel_id: UUID, user: User
+) -> tuple[Farm, RelayChannel] | None:
+    """The runner takes the same lock, so a schedule never changes while it is being started."""
+    farm = await check_farm_access(db, farm_id, user)
+    if not farm:
+        return None
+    if not await can_control_relays(db, farm_id, user):
+        raise APIError(403, "FARM_MANAGER_REQUIRED", "Farm owner or manager permission is required")
+    channel = await db.scalar(
+        select(RelayChannel).where(RelayChannel.id == channel_id, RelayChannel.farm_id == farm_id).with_for_update()
+    )
+    return (farm, channel) if channel else None
+
+
+async def find_schedule(db: AsyncSession, channel_id: UUID, schedule_id: UUID) -> RelaySchedule:
+    schedule = await db.scalar(
+        select(RelaySchedule).where(RelaySchedule.id == schedule_id, RelaySchedule.channel_id == channel_id)
+    )
+    if not schedule:
+        raise APIError(404, "RELAY_SCHEDULE_NOT_FOUND", "Relay schedule not found")
+    return schedule
+
+
+async def save_relay_schedule(
+    db: AsyncSession, farm_id: UUID, channel_id: UUID, req: RelayScheduleWrite, user: User, schedule_id: UUID | None = None
+) -> tuple[Farm, RelaySchedule] | None:
+    """Create a schedule, or replace the one with `schedule_id`. The caller commits."""
+    locked = await lock_channel_for_schedules(db, farm_id, channel_id, user)
+    if locked is None:
+        return None
+    farm, channel = locked
+    if schedule_id is None:
+        schedule = RelaySchedule(id=uuid4(), tenant_id=farm.tenant_id, farm_id=farm.id, channel_id=channel.id)
+    else:
+        schedule = await find_schedule(db, channel_id, schedule_id)
+
+    others = (await db.scalars(select(RelaySchedule).where(
+        RelaySchedule.channel_id == channel.id,
+        RelaySchedule.enabled.is_(True),
+        RelaySchedule.id != schedule.id,
+    ))).all()
+    schedule.start_time, schedule.end_time = req.start_time, req.end_time
+    schedule.days, schedule.enabled = req.days, req.enabled
+    if schedule.enabled and any(overlaps(schedule, other) for other in others):
+        raise APIError(409, "RELAY_SCHEDULE_OVERLAP", "The channel already has a schedule at this time")
+    schedule.effective_from = now_utc()
+    schedule.updated_by_id = user.id
+    db.add(schedule)
+    await db.flush()
+    return farm, schedule
+
+
+async def delete_relay_schedule(
+    db: AsyncSession, farm_id: UUID, channel_id: UUID, schedule_id: UUID, user: User
+) -> RelaySchedule | None:
+    if await lock_channel_for_schedules(db, farm_id, channel_id, user) is None:
+        return None
+    schedule = await find_schedule(db, channel_id, schedule_id)
+    await db.delete(schedule)
+    return schedule
 
 
 async def get_farm_activities(db: AsyncSession, farm_id: UUID, user: User) -> list[FarmActivityResponse] | None:

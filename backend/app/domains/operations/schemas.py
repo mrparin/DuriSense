@@ -1,9 +1,42 @@
 from datetime import datetime
+from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.domains.operations.models import ActivityType, RelayCommandState
+
+
+class RelayScheduleWrite(BaseModel):
+    start_time: str = Field(pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
+    end_time: str = Field(pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
+    days: list[Annotated[int, Field(ge=0, le=6)]] = Field(min_length=1, max_length=7)  # 0 = Monday
+    enabled: bool = True
+
+    @field_validator("days")
+    @classmethod
+    def sort_days(cls, value: list[int]) -> list[int]:
+        return sorted(set(value))
+
+    @model_validator(mode="after")
+    def check_length(self):
+        if self.start_time == self.end_time:
+            raise ValueError("start_time and end_time must differ")
+        return self
+
+
+class RelayScheduleResponse(BaseModel):
+    id: UUID
+    channel_id: UUID
+    start_time: str
+    end_time: str
+    days: list[int]
+    enabled: bool
+    next_run_at: datetime | None
+    last_run_at: datetime | None
+    # None while the device has not answered yet, or when there was no run.
+    last_run_ok: bool | None
+    last_run_error: str | None
 
 
 class RelayChannelResponse(BaseModel):
@@ -33,6 +66,7 @@ class RelayChannelResponse(BaseModel):
     # False: reported_state is only the last known value and must be shown as unknown.
     state_confirmed: bool = True
     can_control: bool = False
+    schedules: list[RelayScheduleResponse] = []
 
 
 class RelayChannelUpdate(BaseModel):

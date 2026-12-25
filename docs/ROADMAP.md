@@ -94,6 +94,7 @@ Phase 1 จะถือว่าเสร็จเมื่อ vertical slice �
 - ตารางฐานข้อมูล `relay_channels`, `relay_commands`, `relay_command_events`, และ `farm_activities` พร้อม Alembic migration `20260823_10`
 - REST APIs สำหรับ Relay Control (`/relays`, ตั้งชื่อช่องที่ `PATCH /relays/{id}`, `/relays/{id}/command`) และ Farm Activity Logs (`/activities`)
 - MQTT Relay Command Dispatcher: ส่งสัญญาณคำสั่งเปิด/ปิดไปยัง MQTT Broker และรองรับ Pulse Duration Timers (5m, 15m, 30m, 1h หรือกำหนดเอง 1 นาทีถึง 24 ชั่วโมง)
+- เปิดปิดตามเวลาในแต่ละวันของสัปดาห์ (`relay_schedules`, migration `20261225_14`) โดยตัวจับเวลาอยู่ใน `mqtt-ingestor`
 - ACK จากอุปกรณ์จริงบน `relay/command_ack` และ `relay/state` (ปรับปรุง 25 ธันวาคม 2026 แทน ACK ที่ backend สร้างเอง): API ตอบ `PENDING`, หมดเวลาเป็น `TIMEOUT` และหน้าจอแสดง "ไม่ทราบสถานะ"
 - สั่งรีเลย์ได้เฉพาะ OWNER/MANAGER ของสวน และทุก mutation ของ Phase 1E/2A/2B ตรวจ CSRF
 - Relay Control Center UI (`/relays`): จัดกลุ่ม 4 ช่องแยกตามแปลง/สถานี, ปุ่มควบคุมสวิตช์กำลังขนาดใหญ่ (Power Switch) พร้อมไฟ LED สัญลักษณ์ Real-Time 🟢 ON / ⚪ OFF / 🟡 PENDING, ตัวนับถอยหลังเวลาปิดอัตโนมัติแบบเรียลไทม์รายวินาทีพร้อมแถบ Progress Bar, Floating Toast Notifications และประวัติสั่งการ

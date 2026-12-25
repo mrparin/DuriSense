@@ -14,9 +14,10 @@ import {
   Zap,
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { RelaySchedules, type RelaySchedule } from "@/components/farmer/relay-schedules";
 import { ApiError, apiFetch } from "@/lib/api";
 
-type Farm = { id: string; name: string };
+type Farm = { id: string; name: string; timezone: string };
 
 type RelayState = "ON" | "OFF";
 
@@ -52,6 +53,7 @@ type RelayChannel = {
   /** false: reported_state is only the last known value, so show it as unknown. */
   state_confirmed: boolean;
   can_control: boolean;
+  schedules: RelaySchedule[];
   client_deadline_ms?: number | null;
 };
 
@@ -1011,6 +1013,19 @@ export function RelayControlCenter() {
                               <span>เปิดค้างไว้ ต้องกดปิดเอง</span>
                             </div>
                           )}
+
+                          <RelaySchedules
+                            farmId={farmId}
+                            channelId={ch.id}
+                            schedules={ch.schedules}
+                            timeZone={farms.find((f) => f.id === farmId)?.timezone ?? "Asia/Bangkok"}
+                            canControl={ch.can_control}
+                            onChanged={(message) => {
+                              addToast("success", `บันทึกเวลาของ ${ch.display_name} แล้ว`, message);
+                              loadRelayChannels();
+                            }}
+                            onError={(message) => addToast("error", "เปลี่ยนเวลาไม่สำเร็จ", message)}
+                          />
                         </div>
 
                         {/* Power Button & Timestamp */}
@@ -1077,6 +1092,9 @@ export function RelayControlCenter() {
                 <h4 style={{ margin: "0 0 4px", fontSize: 14 }}>ข้อควรรู้ก่อนสั่งงาน</h4>
                 <p style={{ margin: 0, fontSize: 13, color: "var(--ink-700)" }}>
                   คำสั่งจะส่งตรงไปยังกล่องควบคุมที่สวน หากตั้งเวลาไว้ กล่องจะนับเวลาและปิดเองแม้อินเทอร์เน็ตหลุด หากเลือกไม่ตั้งเวลา ต้องกดปิดเองทุกครั้ง
+                </p>
+                <p style={{ margin: "6px 0 0", fontSize: 13, color: "var(--ink-700)" }}>
+                  การเปิดตามเวลาต้องมีอินเทอร์เน็ตในตอนที่เริ่มเปิด หากกล่องควบคุมขาดการติดต่อพอดี รอบนั้นจะไม่เปิด และระบบจะไม่เปิดย้อนหลังให้
                 </p>
               </div>
             </div>

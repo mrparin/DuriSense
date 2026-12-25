@@ -14,6 +14,8 @@ from app.domains.operations.schemas import (
     RelayChannelResponse,
     RelayChannelUpdate,
     RelayCommandResponse,
+    RelayScheduleResponse,
+    RelayScheduleWrite,
 )
 from app.api.errors import APIError
 
@@ -89,6 +91,79 @@ async def dispatch_relay_command(
     )
     await db.commit()
     return await service.send_relay_command(db, issued)
+
+
+async def save_relay_schedule(request, db, auth, farm_id, channel_id, req, schedule_id=None) -> RelayScheduleResponse:
+    saved = await service.save_relay_schedule(db, farm_id, channel_id, req, auth.user, schedule_id)
+    if saved is None:
+        raise APIError(404, "RELAY_CHANNEL_NOT_FOUND", "Relay channel not found or access denied")
+    farm, schedule = saved
+    await audit(
+        db,
+        request.state.request_id,
+        "operations.relay_schedule_updated" if schedule_id else "operations.relay_schedule_created",
+        "relay_schedule",
+        schedule.id,
+        actor_id=auth.user.id,
+        tenant_id=farm.tenant_id,
+        detail={"farm_id": str(farm_id), "channel_id": str(channel_id), **req.model_dump()},
+    )
+    await db.commit()
+    return (await service.schedule_responses(db, farm, [schedule]))[0]
+
+
+@router.post("/farms/{farm_id}/relays/{channel_id}/schedules", response_model=RelayScheduleResponse, status_code=201)
+async def create_relay_schedule(
+    request: Request,
+    farm_id: UUID = Path(...),
+    channel_id: UUID = Path(...),
+    req: RelayScheduleWrite = ...,
+    db: AsyncSession = Depends(get_db),
+    auth: AuthContext = Depends(csrf_protected),
+):
+    return await save_relay_schedule(request, db, auth, farm_id, channel_id, req)
+
+
+@router.put("/farms/{farm_id}/relays/{channel_id}/schedules/{schedule_id}", response_model=RelayScheduleResponse)
+async def update_relay_schedule(
+    request: Request,
+    farm_id: UUID = Path(...),
+    channel_id: UUID = Path(...),
+    schedule_id: UUID = Path(...),
+    req: RelayScheduleWrite = ...,
+    db: AsyncSession = Depends(get_db),
+    auth: AuthContext = Depends(csrf_protected),
+):
+    return await save_relay_schedule(request, db, auth, farm_id, channel_id, req, schedule_id)
+
+
+@router.delete("/farms/{farm_id}/relays/{channel_id}/schedules/{schedule_id}", status_code=204)
+async def delete_relay_schedule(
+    request: Request,
+    farm_id: UUID = Path(...),
+    channel_id: UUID = Path(...),
+    schedule_id: UUID = Path(...),
+    db: AsyncSession = Depends(get_db),
+    auth: AuthContext = Depends(csrf_protected),
+):
+    deleted = await service.delete_relay_schedule(db, farm_id, channel_id, schedule_id, auth.user)
+    if deleted is None:
+        raise APIError(404, "RELAY_CHANNEL_NOT_FOUND", "Relay channel not found or access denied")
+    await audit(
+        db,
+        request.state.request_id,
+        "operations.relay_schedule_deleted",
+        "relay_schedule",
+        schedule_id,
+        actor_id=auth.user.id,
+        tenant_id=deleted.tenant_id,
+        detail={
+            "farm_id": str(farm_id), "channel_id": str(channel_id),
+            "start_time": deleted.start_time, "end_time": deleted.end_time, "days": deleted.days,
+        },
+    )
+    await db.commit()
+    return None
 
 
 @router.get("/farms/{farm_id}/activities", response_model=list[FarmActivityResponse])

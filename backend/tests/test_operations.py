@@ -207,7 +207,7 @@ async def test_unreachable_broker_is_reported_as_a_failure(client, monkeypatch):
     async def refuse(topic, payload):
         raise ConnectionRefusedError
 
-    monkeypatch.setattr("app.domains.operations.service.publish_relay_message", refuse)
+    monkeypatch.setattr("app.domains.operations.relay_dispatch.publish_relay_message", refuse)
     failed = await send(client, farm_id, ch1, headers)
     assert failed.status_code == 503
     assert failed.json()["code"] == "RELAY_DISPATCH_FAILED"

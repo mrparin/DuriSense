@@ -3037,3 +3037,30 @@ h3 {
     animation-iteration-count: 1 !important;
   }
 }
+
+/* Relay schedules */
+.relay-schedules { display: grid; gap: 8px; margin-bottom: 14px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px; }
+.relay-schedules header { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; }
+.relay-schedules header span { display: inline-flex; align-items: center; gap: 5px; color: var(--ink-700); font-weight: 700; }
+.relay-schedules header button { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 4px 8px; border: 0; background: transparent; color: var(--brand-700); cursor: pointer; font-weight: 700; }
+.relay-schedules p { display: flex; gap: 4px; margin: 0; color: var(--ink-600); font-size: 12px; }
+.relay-schedules p.is-problem { color: var(--danger); font-weight: 600; }
+.relay-schedules p svg { flex: 0 0 auto; margin-top: 3px; }
+.relay-schedule { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--canvas-soft); }
+.relay-schedule > p { grid-column: 1 / -1; }
+.relay-schedule__main strong { display: block; color: var(--ink-950); font-size: 15px; }
+.relay-schedule__main span { color: var(--ink-600); }
+.relay-schedule.is-off .relay-schedule__main { opacity: 0.55; }
+.relay-schedule__tools { display: flex; align-items: center; gap: 8px; }
+.relay-schedule__tools label { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; cursor: pointer; font-weight: 600; }
+.relay-schedule__tools input { width: 18px; height: 18px; accent-color: var(--brand-700); }
+.relay-schedule__tools button { display: grid; width: 32px; height: 32px; place-items: center; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: #fff; color: var(--brand-800); cursor: pointer; }
+.relay-schedule-form { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: #fff; }
+.relay-schedule-form__times { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.relay-schedule-form__times label { display: grid; gap: 4px; min-width: 0; font-weight: 700; }
+.relay-schedule-form__times input { width: 100%; min-width: 0; min-height: 44px; padding: 8px 6px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: #fff; font-size: 14px; }
+.relay-schedule-form fieldset { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.relay-schedule-form legend { margin-bottom: 4px; padding: 0; font-weight: 700; }
+.relay-schedule-form fieldset button { min-width: 0; min-height: 40px; padding: 4px 0; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: #fff; color: var(--ink-700); cursor: pointer; font-weight: 700; }
+.relay-schedule-form fieldset button[aria-pressed="true"] { border-color: var(--brand-700); background: var(--brand-700); color: #fff; }
+.relay-schedule-form__actions { display: flex; flex-wrap: wrap; gap: 8px; }

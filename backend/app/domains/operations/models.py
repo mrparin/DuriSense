@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 import enum
 from uuid import UUID, uuid4
 
-from sqlalchemy import DateTime, Enum, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Integer, JSON, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -58,6 +58,32 @@ class RelayChannel(Base):
     commands: Mapped[list["RelayCommand"]] = relationship("RelayCommand", back_populates="channel", cascade="all, delete-orphan")
 
 
+class RelaySchedule(Base):
+    """Weekly on/off time of one channel, in the farm's local time."""
+
+    __tablename__ = "relay_schedules"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    farm_id: Mapped[UUID] = mapped_column(ForeignKey("farms.id", ondelete="CASCADE"), nullable=False, index=True)
+    channel_id: Mapped[UUID] = mapped_column(ForeignKey("relay_channels.id", ondelete="CASCADE"), nullable=False, index=True)
+
+    start_time: Mapped[str] = mapped_column(String(5), nullable=False)  # e.g. "06:00"
+    end_time: Mapped[str] = mapped_column(String(5), nullable=False)  # At or before start_time: the next day
+    days: Mapped[list[int]] = mapped_column(JSON, nullable=False)  # 0 = Monday ... 6 = Sunday
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # Starts planned before this are ignored, so saving a schedule never starts a run that already began.
+    effective_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, nullable=False)
+
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # Planned start
+    last_run_error: Mapped[str | None] = mapped_column(String(255), nullable=True)  # Set when no command was sent
+
+    # The person behind the commands this schedule sends.
+    updated_by_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc, nullable=False)
+
+
 class RelayCommand(Base):
     __tablename__ = "relay_commands"
 
@@ -66,6 +92,8 @@ class RelayCommand(Base):
     farm_id: Mapped[UUID] = mapped_column(ForeignKey("farms.id", ondelete="CASCADE"), nullable=False, index=True)
     channel_id: Mapped[UUID] = mapped_column(ForeignKey("relay_channels.id", ondelete="CASCADE"), nullable=False, index=True)
     issued_by_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    # Set when a schedule sent the command instead of a person.
+    schedule_id: Mapped[UUID | None] = mapped_column(ForeignKey("relay_schedules.id", ondelete="SET NULL"), nullable=True, index=True)
 
     target_state: Mapped[str] = mapped_column(String(10), nullable=False)  # ON / OFF
     duration_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)  # Pulse duration

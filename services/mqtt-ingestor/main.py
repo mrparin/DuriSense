@@ -16,7 +16,9 @@ from app.domains.identity import models as identity_models  # noqa: F401
 from app.domains.registry import models as registry_models  # noqa: F401
 from app.domains.telemetry import models as telemetry_models  # noqa: F401
 from app.domains.alerts.service import UNTRUSTED_QUALITIES, evaluate_readings
+from app.domains.operations.relay_dispatch import send_issued_command
 from app.domains.operations.relay_reports import apply_relay_ack, apply_relay_state, expire_pending_commands
+from app.domains.operations.relay_schedules import find_due_schedules, start_due_schedule
 from app.domains.telemetry.service import check_farm_offline_devices, farms_with_offline_rules
 from packages.contracts.relay import RelayAckPayload, RelayStatePayload
 
@@ -31,6 +33,7 @@ MQTT_PORT = int(os.environ.get("DURISENSE_MQTT_PORT", "1883"))
 MQTT_TOPIC_ROOT = os.environ.get("DURISENSE_MQTT_TOPIC", "durian/#")
 
 MAINTENANCE_INTERVAL_SECONDS = 30
+SCHEDULE_INTERVAL_SECONDS = 10
 
 engine = create_async_engine(DATABASE_URL, echo=False)
 SessionLocal = async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
@@ -467,6 +470,32 @@ async def run_maintenance():
             logger.exception("Maintenance run failed")
 
 
+async def run_schedules_once():
+    """Switch on every relay whose planned time has come. The device switches it off by itself."""
+    async with SessionLocal() as db:
+        due = await find_due_schedules(db, now_utc())
+    for schedule_id, channel_id in due:
+        # One session each: a schedule that fails must not hold back the others.
+        try:
+            async with SessionLocal() as db:
+                issued = await start_due_schedule(db, schedule_id, channel_id, now_utc())
+                await db.commit()
+                if issued:
+                    sent = await send_issued_command(db, issued)
+                    logger.info(f"Schedule {schedule_id}: relay command {'sent' if sent else 'could not be sent'}")
+        except Exception:
+            logger.exception(f"Schedule {schedule_id} failed to start")
+
+
+async def run_schedules():
+    while True:
+        try:
+            await run_schedules_once()
+        except Exception:
+            logger.exception("Schedule run failed")
+        await asyncio.sleep(SCHEDULE_INTERVAL_SECONDS)
+
+
 class MqttIngestorWorker:
     def __init__(self, loop: asyncio.AbstractEventLoop):
         self.loop = loop
@@ -509,7 +538,7 @@ async def main():
     worker = MqttIngestorWorker(loop)
     worker.start()
     logger.info("MQTT Ingestion Service is running...")
-    await run_maintenance()
+    await asyncio.gather(run_maintenance(), run_schedules())
 
 
 if __name__ == "__main__":

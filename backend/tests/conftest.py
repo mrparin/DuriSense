@@ -36,5 +36,5 @@ async def sent_relay_messages(monkeypatch):
     async def record(topic: str, payload: dict) -> None:
         sent.append((topic, payload))
 
-    monkeypatch.setattr("app.domains.operations.service.publish_relay_message", record)
+    monkeypatch.setattr("app.domains.operations.relay_dispatch.publish_relay_message", record)
     return sent
