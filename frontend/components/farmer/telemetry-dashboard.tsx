@@ -17,7 +17,7 @@ import {
   Zap,
 } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
 
 type Farm = { id: string; name: string; timezone: string };
@@ -75,6 +75,7 @@ type TimeSeriesPoint = {
 type TimeSeriesData = {
   farm_id: string;
   metric_key: string;
+  device_id: string | null;
   unit: string;
   interval: string;
   points: TimeSeriesPoint[];
@@ -107,11 +108,12 @@ export function TelemetryDashboard() {
 
   // Time Series States
   const [selectedMetric, setSelectedMetric] = useState<string>("soil_moisture");
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
   const [timeRange, setTimeRange] = useState<"24h" | "7d" | "30d">("24h");
   const [seriesInterval, setSeriesInterval] = useState<"auto" | "raw" | "5m" | "15m" | "1h" | "1d">("auto");
   const [seriesData, setSeriesData] = useState<TimeSeriesData | null>(null);
-  const [seriesLoading, setSeriesLoading] = useState(false);
   const [error, setError] = useState("");
+  const chartRef = useRef<HTMLElement>(null);
 
   // Determine effective downsample interval
   const effectiveInterval = useMemo(() => {
@@ -183,60 +185,6 @@ export function TelemetryDashboard() {
     return () => clearInterval(interval);
   }, [autoRefresh, farmId, loadLatestTelemetry]);
 
-  // Load time series
-  const loadTimeSeries = useCallback(async () => {
-    if (!farmId || !selectedMetric) return;
-    setSeriesLoading(true);
-    try {
-      const now = new Date();
-      let fromTime: Date;
-      if (timeRange === "24h") fromTime = new Date(now.getTime() - 24 * 3600 * 1000);
-      else if (timeRange === "7d") fromTime = new Date(now.getTime() - 7 * 24 * 3600 * 1000);
-      else fromTime = new Date(now.getTime() - 30 * 24 * 3600 * 1000);
-
-      const qs = new URLSearchParams({
-        metric_key: selectedMetric,
-        from_time: fromTime.toISOString(),
-        to_time: now.toISOString(),
-        interval: effectiveInterval,
-      });
-
-      const res = await apiFetch<TimeSeriesData>(`/farms/${farmId}/telemetry/series?${qs.toString()}`);
-      setSeriesData(res);
-    } catch {
-      setSeriesData(null);
-    } finally {
-      setSeriesLoading(false);
-    }
-  }, [farmId, selectedMetric, timeRange, effectiveInterval]);
-
-  useEffect(() => {
-    let active = true;
-    if (!farmId || !selectedMetric) return;
-    const now = new Date();
-    let fromTime: Date;
-    if (timeRange === "24h") fromTime = new Date(now.getTime() - 24 * 3600 * 1000);
-    else if (timeRange === "7d") fromTime = new Date(now.getTime() - 7 * 24 * 3600 * 1000);
-    else fromTime = new Date(now.getTime() - 30 * 24 * 3600 * 1000);
-
-    const qs = new URLSearchParams({
-      metric_key: selectedMetric,
-      from_time: fromTime.toISOString(),
-      to_time: now.toISOString(),
-      interval: effectiveInterval,
-    });
-
-    apiFetch<TimeSeriesData>(`/farms/${farmId}/telemetry/series?${qs.toString()}`)
-      .then((res) => {
-        if (active) setSeriesData(res);
-      })
-      .catch(() => {
-        if (active) setSeriesData(null);
-      });
-
-    return () => { active = false; };
-  }, [farmId, selectedMetric, timeRange, effectiveInterval, refreshTick]);
-
   // Filtered stations and sensors by plot
   const filteredStations = useMemo(() => {
     if (!telemetry) return [];
@@ -250,7 +198,68 @@ export function TelemetryDashboard() {
     return telemetry.sensors.filter((s) => s.plot_id === selectedPlotId);
   }, [telemetry, selectedPlotId]);
 
+  // Devices that measure the selected metric, within the plot filter
+  const isSoilMetric = selectedMetric.startsWith("soil_");
+  const chartDevices = useMemo(() => {
+    const place = (plotName: string | null) => (plotName ? ` · แปลง ${plotName}` : "");
+    return isSoilMetric
+      ? filteredSensors.map((s) => ({ id: s.sensor_id, name: s.display_name + place(s.plot_name) }))
+      : filteredStations.map((s) => ({ id: s.station_id, name: s.display_name + place(s.plot_name) }));
+  }, [isSoilMetric, filteredSensors, filteredStations]);
 
+  // null means every device in the farm combined, which only makes sense without a plot filter
+  const chartDevice =
+    chartDevices.find((d) => d.id === selectedDeviceId)
+    ?? (selectedPlotId === "all" ? null : chartDevices[0] ?? null);
+  const chartDeviceId = chartDevice?.id ?? null;
+  const plotHasNoDevice = selectedPlotId !== "all" && chartDevice === null;
+
+  const isCharted = (metricKey: string, deviceId: string) =>
+    selectedMetric === metricKey && !plotHasNoDevice && (chartDeviceId === null || chartDeviceId === deviceId);
+
+  // The chart sits below every device card, so bring it into view as well.
+  // Not smooth: the browser drops a smooth scroll when the chart re-renders partway through it.
+  const showChart = (metricKey: string, deviceId: string) => {
+    setSelectedMetric(metricKey);
+    setSelectedDeviceId(deviceId);
+    chartRef.current?.scrollIntoView({ block: "start", behavior: "instant" });
+  };
+
+  // Load time series
+  useEffect(() => {
+    let active = true;
+    if (!farmId || !selectedMetric || plotHasNoDevice) return;
+    const now = new Date();
+    let fromTime: Date;
+    if (timeRange === "24h") fromTime = new Date(now.getTime() - 24 * 3600 * 1000);
+    else if (timeRange === "7d") fromTime = new Date(now.getTime() - 7 * 24 * 3600 * 1000);
+    else fromTime = new Date(now.getTime() - 30 * 24 * 3600 * 1000);
+
+    const qs = new URLSearchParams({
+      metric_key: selectedMetric,
+      from_time: fromTime.toISOString(),
+      to_time: now.toISOString(),
+      interval: effectiveInterval,
+    });
+    if (chartDeviceId) qs.set("device_id", chartDeviceId);
+
+    apiFetch<TimeSeriesData>(`/farms/${farmId}/telemetry/series?${qs.toString()}`)
+      .then((res) => {
+        if (active) setSeriesData(res);
+      })
+      .catch(() => {
+        if (active) setSeriesData(null);
+      });
+
+    return () => { active = false; };
+  }, [farmId, selectedMetric, chartDeviceId, plotHasNoDevice, timeRange, effectiveInterval, refreshTick]);
+
+  // Never draw one device's line under another device's name while the next one loads
+  const seriesLoading =
+    seriesData !== null
+    && (seriesData.farm_id !== farmId
+      || seriesData.metric_key !== selectedMetric
+      || (seriesData.device_id ?? null) !== chartDeviceId);
 
   return (
     <>
@@ -269,7 +278,7 @@ export function TelemetryDashboard() {
             <Radio style={{ width: 16, color: autoRefresh ? "var(--brand-700)" : "inherit" }} />
             {autoRefresh ? "อัปเดตสด (10s)" : "หยุดอัปเดตสด"}
           </button>
-          <button className="button button--secondary" onClick={() => { loadLatestTelemetry(); loadTimeSeries(); }}>
+          <button className="button button--secondary" onClick={() => { loadLatestTelemetry(); setRefreshTick((t) => t + 1); }}>
             <RefreshCw style={{ width: 16 }} />รีเฟรช
           </button>
         </div>
@@ -349,9 +358,7 @@ export function TelemetryDashboard() {
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "var(--space-3)", flexWrap: "wrap" }}>
                       <div>
                         <strong style={{ fontSize: 16, color: "var(--ink-900)" }}>{station.display_name}</strong>
-                        <span style={{ fontSize: 13, color: "var(--ink-600)", marginLeft: "8px" }}>
-                          ({station.station_code} · แปลง {station.plot_name || "ไม่ระบุ"})
-                        </span>
+                        <DeviceCaption plotName={station.plot_name} code={station.station_code} />
                       </div>
                       <div style={{ display: "flex", gap: "var(--space-3)", alignItems: "center" }}>
                         {station.battery_pct != null && (
@@ -373,8 +380,9 @@ export function TelemetryDashboard() {
                         unit="°C"
                         color="#e0633b"
                         quality={station.metrics?.air_temperature?.quality}
-                        active={selectedMetric === "air_temperature"}
-                        onClick={() => setSelectedMetric("air_temperature")}
+                        deviceName={station.display_name}
+                        active={isCharted("air_temperature", station.station_id)}
+                        onClick={() => showChart("air_temperature", station.station_id)}
                       />
                       <MetricCard
                         icon={Droplets}
@@ -383,8 +391,9 @@ export function TelemetryDashboard() {
                         unit="%RH"
                         color="#1982c4"
                         quality={station.metrics?.air_relative_humidity?.quality}
-                        active={selectedMetric === "air_relative_humidity"}
-                        onClick={() => setSelectedMetric("air_relative_humidity")}
+                        deviceName={station.display_name}
+                        active={isCharted("air_relative_humidity", station.station_id)}
+                        onClick={() => showChart("air_relative_humidity", station.station_id)}
                       />
                       <MetricCard
                         icon={Sun}
@@ -393,8 +402,9 @@ export function TelemetryDashboard() {
                         unit="lux"
                         color="#e89923"
                         quality={station.metrics?.illuminance?.quality}
-                        active={selectedMetric === "illuminance"}
-                        onClick={() => setSelectedMetric("illuminance")}
+                        deviceName={station.display_name}
+                        active={isCharted("illuminance", station.station_id)}
+                        onClick={() => showChart("illuminance", station.station_id)}
                       />
                       <MetricCard
                         icon={Wind}
@@ -403,8 +413,9 @@ export function TelemetryDashboard() {
                         unit="m/s"
                         color="#6a7b82"
                         quality={station.metrics?.wind_speed_avg_5m?.quality}
-                        active={selectedMetric === "wind_speed_avg_5m"}
-                        onClick={() => setSelectedMetric("wind_speed_avg_5m")}
+                        deviceName={station.display_name}
+                        active={isCharted("wind_speed_avg_5m", station.station_id)}
+                        onClick={() => showChart("wind_speed_avg_5m", station.station_id)}
                       />
                     </div>
                   </div>
@@ -455,9 +466,7 @@ export function TelemetryDashboard() {
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "var(--space-3)", flexWrap: "wrap" }}>
                         <div>
                           <strong style={{ fontSize: 16, color: "var(--ink-900)" }}>{sensor.display_name}</strong>
-                          <span style={{ fontSize: 13, color: "var(--ink-600)", marginLeft: "8px" }}>
-                            ({sensor.sensor_code} · {sensor.sensor_type} · แปลง {sensor.plot_name || "ไม่ระบุ"})
-                          </span>
+                          <DeviceCaption plotName={sensor.plot_name} code={sensor.sensor_code} />
                         </div>
                         {sensor.last_seen && (
                           <span style={{ fontSize: 12, color: "var(--ink-500)" }}>
@@ -476,8 +485,9 @@ export function TelemetryDashboard() {
                           color="#2563eb"
                           quality={m.soil_moisture?.quality}
                           badge={moisture != null ? (moisture >= 45 && moisture <= 65 ? "เหมาะสม" : moisture < 45 ? "ดินแห้ง" : "ดินแฉะ") : undefined}
-                          active={selectedMetric === "soil_moisture"}
-                          onClick={() => setSelectedMetric("soil_moisture")}
+                          deviceName={sensor.display_name}
+                          active={isCharted("soil_moisture", sensor.sensor_id)}
+                          onClick={() => showChart("soil_moisture", sensor.sensor_id)}
                         />
                         <MetricCard
                           icon={Sliders}
@@ -487,8 +497,9 @@ export function TelemetryDashboard() {
                           color="#10b981"
                           quality={m.soil_ph?.quality}
                           badge={ph != null ? (ph >= 5.5 && ph <= 6.5 ? "เหมาะสม" : ph < 5.5 ? "กรดจัด" : "ด่าง") : undefined}
-                          active={selectedMetric === "soil_ph"}
-                          onClick={() => setSelectedMetric("soil_ph")}
+                          deviceName={sensor.display_name}
+                          active={isCharted("soil_ph", sensor.sensor_id)}
+                          onClick={() => showChart("soil_ph", sensor.sensor_id)}
                         />
                         <MetricCard
                           icon={Zap}
@@ -497,8 +508,9 @@ export function TelemetryDashboard() {
                           unit="µS/cm"
                           color="#8b5cf6"
                           quality={m.soil_ec?.quality}
-                          active={selectedMetric === "soil_ec"}
-                          onClick={() => setSelectedMetric("soil_ec")}
+                          deviceName={sensor.display_name}
+                          active={isCharted("soil_ec", sensor.sensor_id)}
+                          onClick={() => showChart("soil_ec", sensor.sensor_id)}
                         />
                         <MetricCard
                           icon={Thermometer}
@@ -507,8 +519,9 @@ export function TelemetryDashboard() {
                           unit="°C"
                           color="#b36200"
                           quality={m.soil_temperature?.quality}
-                          active={selectedMetric === "soil_temperature"}
-                          onClick={() => setSelectedMetric("soil_temperature")}
+                          deviceName={sensor.display_name}
+                          active={isCharted("soil_temperature", sensor.sensor_id)}
+                          onClick={() => showChart("soil_temperature", sensor.sensor_id)}
                         />
                       </div>
 
@@ -529,20 +542,37 @@ export function TelemetryDashboard() {
           </section>
 
           {/* Section 3: Interactive Time-Series Charts */}
-          <section className="registry-surface" style={{ padding: "var(--space-5)" }}>
+          <section ref={chartRef} className="registry-surface" style={{ padding: "var(--space-5)" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "var(--space-4)", flexWrap: "wrap", gap: "var(--space-3)" }}>
               <div>
                 <h2 style={{ fontSize: 18, margin: 0, display: "flex", alignItems: "center", gap: "var(--space-2)" }}>
                   <LineChart style={{ color: "var(--brand-700)", width: 22 }} />
                   แนวโน้มย้อนหลัง: {METRIC_LABELS[selectedMetric]?.label || selectedMetric}
                 </h2>
+                {!plotHasNoDevice && (
+                  <p style={{ fontSize: 14, fontWeight: 600, color: "var(--ink-900)", margin: "4px 0 0" }}>
+                    ข้อมูลจาก: {chartDevice?.name ?? (isSoilMetric ? "โพรบวัดดินทุกตัวในสวนรวมกัน" : "สถานีตรวจอากาศทุกสถานีในสวนรวมกัน")}
+                  </p>
+                )}
                 <p style={{ fontSize: 13, color: "var(--ink-600)", margin: "2px 0 0" }}>
                   {METRIC_LABELS[selectedMetric]?.desc || ""}
                 </p>
               </div>
 
-              {/* Controls: Metric, Downsample Interval, Time Range */}
-              <div style={{ display: "flex", gap: "var(--space-2)", alignItems: "center", flexWrap: "wrap" }}>
+              {/* Controls: Device, Metric, Downsample Interval, Time Range */}
+              <div style={{ display: "flex", minWidth: 0, gap: "var(--space-2)", alignItems: "center", flexWrap: "wrap" }}>
+                {chartDevices.length > 0 && (
+                  <select
+                    aria-label="อุปกรณ์ที่แสดงในกราฟ"
+                    value={chartDeviceId ?? ""}
+                    onChange={(e) => setSelectedDeviceId(e.target.value || null)}
+                    style={{ fontWeight: 600, padding: "6px 12px", maxWidth: "100%" }}
+                  >
+                    {selectedPlotId === "all" && <option value="">ทุกตัวในสวนรวมกัน</option>}
+                    {chartDevices.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                  </select>
+                )}
+
                 <select
                   value={selectedMetric}
                   onChange={(e) => setSelectedMetric(e.target.value)}
@@ -591,8 +621,12 @@ export function TelemetryDashboard() {
             </div>
 
             {/* Chart Area */}
-            {seriesLoading ? (
-              <div style={{ height: 260, display: "flex", alignItems: "center", justifyContent: "center" }}>
+            {plotHasNoDevice ? (
+              <div style={{ height: 200, display: "flex", alignItems: "center", justifyContent: "center", color: "var(--ink-500)" }}>
+                <p>แปลงนี้ยังไม่มี{isSoilMetric ? "โพรบวัดดิน" : "สถานีตรวจอากาศ"} จึงยังไม่มีกราฟให้แสดง</p>
+              </div>
+            ) : seriesLoading ? (
+              <div style={{ width: "100%", minHeight: 240, aspectRatio: "860 / 295", display: "flex", alignItems: "center", justifyContent: "center" }}>
                 <LoaderCircle className="is-spinning" />
               </div>
             ) : !seriesData || seriesData.points.length === 0 ? (
@@ -643,9 +677,18 @@ export function TelemetryDashboard() {
   );
 }
 
+function DeviceCaption({ plotName, code }: { plotName: string | null; code: string }) {
+  return (
+    <div style={{ fontSize: 13, color: "var(--ink-600)", marginTop: 2 }}>
+      {plotName ? `ติดตั้งที่แปลง ${plotName}` : "ยังไม่ได้ระบุแปลง"} · รหัสอุปกรณ์ {code}
+    </div>
+  );
+}
+
 function MetricCard({
   icon: Icon,
   label,
+  deviceName,
   value,
   unit,
   color,
@@ -656,6 +699,7 @@ function MetricCard({
 }: {
   icon: typeof Thermometer;
   label: string;
+  deviceName: string;
   value?: number | null;
   unit: string;
   color: string;
@@ -710,7 +754,25 @@ function MetricCard({
         ) : (
           <span style={{ color: "var(--ink-500)" }}>ปกติ</span>
         )}
-        {onClick && <span style={{ color: "var(--brand-700)", fontSize: 11 }}>ดูกราฟ &rarr;</span>}
+        {/* No handler of its own: the click bubbles up to the card, and a real button adds keyboard access */}
+        {onClick && (
+          <button
+            type="button"
+            aria-label={`ดูกราฟ${label} ${deviceName}`}
+            style={{
+              padding: "4px 10px",
+              border: "1px solid var(--brand-700)",
+              borderRadius: 4,
+              background: active ? "var(--brand-700)" : "#fff",
+              color: active ? "#fff" : "var(--brand-700)",
+              fontSize: 12,
+              fontWeight: 700,
+              cursor: "pointer",
+            }}
+          >
+            ดูกราฟ &darr;
+          </button>
+        )}
       </div>
     </div>
   );
