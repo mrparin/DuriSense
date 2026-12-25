@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity, LogOut, ShieldCheck, UserCheck } from "lucide-react";
+import { Activity, FlaskConical, LogOut, ShieldCheck, UserCheck } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -29,6 +29,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
         <nav className="admin-nav" aria-label="เมนูผู้ดูแลระบบ">
           <Link href="/admin/telemetry" aria-current={pathname === "/admin/telemetry" ? "page" : undefined}><Activity aria-hidden="true" />สถานะการรับข้อมูล</Link>
           <Link href="/admin/users" aria-current={pathname === "/admin/users" ? "page" : undefined}><UserCheck aria-hidden="true" />ผู้สมัครที่รออนุมัติ</Link>
+          <Link href="/admin/research" aria-current={pathname === "/admin/research" ? "page" : undefined}><FlaskConical aria-hidden="true" />ข้อมูลเพื่องานวิจัย</Link>
           <Link href="/admin/security" aria-current={pathname === "/admin/security" ? "page" : undefined}><ShieldCheck aria-hidden="true" />ความปลอดภัย</Link>
         </nav>
         <main className="admin-main">{children}</main>

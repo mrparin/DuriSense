@@ -4,5 +4,6 @@ export type SessionUser = {
 };
 
 export function workspacePath(user: Pick<SessionUser, "roles">): string {
-  return user.roles.includes("ADMIN") ? "/admin/users" : "/farms";
+  if (user.roles.includes("ADMIN")) return "/admin/users";
+  return user.roles.includes("RESEARCHER") && !user.roles.includes("FARMER") ? "/research" : "/farms";
 }

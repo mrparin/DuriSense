@@ -70,7 +70,7 @@ async def ensure_roles(db: AsyncSession) -> dict[RoleCode, Role]:
         role.code: role
         for role in (await db.scalars(select(Role).options(selectinload(Role.permissions)))).all()
     }
-    for code, name in ((RoleCode.ADMIN, "Administrator"), (RoleCode.FARMER, "Farmer")):
+    for code, name in ((RoleCode.ADMIN, "Administrator"), (RoleCode.FARMER, "Farmer"), (RoleCode.RESEARCHER, "Researcher")):
         if code not in existing:
             existing[code] = Role(code=code, name=name, permissions=[])
             db.add(existing[code])
@@ -80,13 +80,18 @@ async def ensure_roles(db: AsyncSession) -> dict[RoleCode, Role]:
         (PermissionCode.USER_APPROVE, "Approve user accounts"),
         (PermissionCode.USER_MANAGE, "Manage user accounts"),
         (PermissionCode.TENANT_READ, "Read assigned tenant"),
+        (PermissionCode.RESEARCH_REQUEST, "Request and download approved research datasets"),
     ):
         if code not in permissions:
             permissions[code] = Permission(code=code, name=name)
             db.add(permissions[code])
     await db.flush()
-    existing[RoleCode.ADMIN].permissions = list(permissions.values())
+    # Administrators approve research requests, so they do not get the right to make them.
+    existing[RoleCode.ADMIN].permissions = [
+        permission for code, permission in permissions.items() if code != PermissionCode.RESEARCH_REQUEST
+    ]
     existing[RoleCode.FARMER].permissions = [permissions[PermissionCode.TENANT_READ]]
+    existing[RoleCode.RESEARCHER].permissions = [permissions[PermissionCode.RESEARCH_REQUEST]]
     return existing
 
 

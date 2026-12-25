@@ -69,6 +69,21 @@ async def require_admin_mutation(auth: AuthContext = Depends(csrf_protected)) ->
     return auth
 
 
+def ensure_researcher(auth: AuthContext) -> AuthContext:
+    permissions = {permission.code for role in auth.user.roles for permission in role.permissions}
+    if PermissionCode.RESEARCH_REQUEST not in permissions:
+        raise APIError(403, "RESEARCHER_REQUIRED", "Researcher permission is required")
+    return auth
+
+
+async def require_researcher(auth: AuthContext = Depends(current_auth)) -> AuthContext:
+    return ensure_researcher(auth)
+
+
+async def require_researcher_mutation(auth: AuthContext = Depends(csrf_protected)) -> AuthContext:
+    return ensure_researcher(auth)
+
+
 async def tenant_membership(
     tenant_id: UUID,
     auth: AuthContext = Depends(current_auth),

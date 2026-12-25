@@ -21,7 +21,8 @@
 | Phase 2A: Alert Rules & Notifications | เสร็จ | กฎเตือนภัย, hysteresis/debounce, วงจรชีวิตเหตุการณ์ (Open/Ack/Resolve), In-app bell, quiet hours และ preferences |
 | Phase 2B: Device Health & Data Gap | เสร็จ | ตรวจจับสถานีออฟไลน์, รายงานข้อมูลขาดช่วง (Data gap report), data quality, battery/RSSI health |
 | Phase 2C: Export & Summary Reports | เสร็จ | ส่งออกข้อมูล CSV/XLSX แบบหลายชีต, รายงานสรุปภาพรวมรายวัน/สัปดาห์/เดือน, ค่า VPD และประวัติการส่งออก |
-| Phase 3: Research and Automation | ถัดไป | Dataset governance, analytics, forecast/recommendation และ automation ที่ผ่าน risk assessment |
+| Phase 3A: Research Data | เสร็จในระบบ local | ความยินยอมของเจ้าของสวน, คำขอและการอนุมัติ, รหัสแทนชื่อ และที่มาของข้อมูล; ข้อความขอความยินยอมยังเป็นฉบับร่าง |
+| Phase 3B เป็นต้นไป: Analytics, Recommendation and Automation | ถัดไป | Analytics, forecast/recommendation และ automation ที่ผ่าน risk assessment |
 
 ## Phase 1: Foundation and Vertical Slice
 
@@ -142,7 +143,7 @@ Phase 1 จะถือว่าเสร็จเมื่อ vertical slice �
 
 ## ช่องว่างที่ยังเปิดอยู่
 
-รายงานงานล่าสุดและรายการที่รอตัดสินใจ: [Device Readiness Update](./phase-2/04-device-readiness-update.md) (25 ธันวาคม 2026)
+รายงานงานล่าสุด: [Phase 3A ข้อมูลเพื่องานวิจัย](./phase-3/01-phase-3a-research-data.md) (25 ธันวาคม 2026) และรายการที่รอตัดสินใจจากรอบก่อนใน [Device Readiness Update](./phase-2/04-device-readiness-update.md)
 
 ต้องปิดก่อนเชื่อมอุปกรณ์จริงหรือเริ่ม automation ใน Phase 3:
 
@@ -152,11 +153,23 @@ Phase 1 จะถือว่าเสร็จเมื่อ vertical slice �
 - `alembic upgrade head` บนฐานข้อมูลเปล่าล้มเหลวที่ `20260816_03` เพราะ `20260816_01` สร้างตารางจากโมเดลปัจจุบันทั้งหมด; ฐานข้อมูลที่มีอยู่แล้วอัปเกรดได้ปกติ
 - ยังไม่ตรวจว่าสถานีออนไลน์ก่อนส่งคำสั่งรีเลย์ คำสั่งถึงสถานีที่ออฟไลน์จะจบที่ `TIMEOUT`
 - อุปกรณ์ 8 รายการในฐานข้อมูล local ยังใช้รหัสภาษาไทยที่ฟอร์มลงทะเบียนไม่รับ ต้องเปลี่ยนก่อนตั้งค่าบอร์ดจริง
-- ข้อมูลก่อน 25 ธันวาคม 2026 ของอุปกรณ์ที่รหัสซ้ำกันต่าง tenant อาจปนกัน ต้องคัดออกก่อนใช้เป็นชุดข้อมูลวิจัย
+- ข้อมูลก่อน 25 ธันวาคม 2026 ของอุปกรณ์ที่รหัสซ้ำกันต่าง tenant อาจปนกัน; ชุดข้อมูลวิจัยจึงตัดข้อมูลก่อน 26 ธันวาคม 2026 ออกทั้งหมด
+- รายงานและไฟล์ใน `/reports` ไม่นับค่าดินที่ผ่านการสอบเทียบ เพราะตัวรับข้อมูลบันทึกคุณภาพเป็น `calculated` แต่รายงานรับเฉพาะ `valid`, `degraded` และ `calibrated`
+- ข้อความขอความยินยอมใช้ข้อมูลวิจัยยังเป็นฉบับร่าง ต้องผ่านการตรวจด้าน PDPA และจริยธรรมก่อนใช้กับเกษตรกรจริง
 
 ## Phase 3: Research and Automation
 
-- Dataset permission, anonymization และ provenance
+### Phase 3A: Research Data — Complete (local)
+
+- เจ้าของสวนเท่านั้นที่อนุญาตให้ใช้ข้อมูล และหยุดได้ทันที
+- ผู้วิจัย (`RESEARCHER`) ส่งคำขอเป็นรายเรื่อง ผู้ดูแลระบบอนุมัติแบบมีวันหมดอายุ
+- ไฟล์ใช้รหัสแทนชื่อ พร้อมข้อมูลการติดตั้ง การสอบเทียบ รุ่นโปรแกรม และลายนิ้วมือ SHA-256
+- บันทึกการดาวน์โหลดทุกครั้งว่ามีข้อมูลของสวนใดบ้าง
+
+รายละเอียด: [Phase 3A ข้อมูลเพื่องานวิจัย](./phase-3/01-phase-3a-research-data.md)
+
+### ถัดไป
+
 - Derived metrics และ analytics ขั้นสูง
 - Forecast/recommendation พร้อม confidence และเหตุผล
 - Safe automation/scheduling หลังผ่าน risk assessment, interlock, maximum runtime,

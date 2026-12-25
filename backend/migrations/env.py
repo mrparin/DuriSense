@@ -12,6 +12,7 @@ from app.domains.telemetry import models as telemetry_models  # noqa: F401
 from app.domains.operations import models as operations_models  # noqa: F401
 from app.domains.alerts import models as alert_models  # noqa: F401
 from app.domains.reports import models as report_models  # noqa: F401
+from app.domains.research import models as research_models  # noqa: F401
 
 config = context.config
 config.set_main_option("sqlalchemy.url", get_settings().database_url)

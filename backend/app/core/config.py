@@ -1,3 +1,4 @@
+from datetime import date
 from functools import lru_cache
 
 from pydantic import Field, model_validator
@@ -34,6 +35,8 @@ class Settings(BaseSettings):
     email_poll_seconds: int = 10
     login_attempts: int = 5
     lockout_minutes: int = 15
+    # Before this day, readings of devices with the same code in different organisations could be mixed up.
+    research_data_from: date = date(2026, 12, 26)
     admin_email: str | None = None
     admin_password: str | None = None
     admin_mfa_secret: str | None = None

@@ -92,7 +92,7 @@ export function SiteHeader() {
               <>
                 {logoutError && <span className="site-session-error" role="alert">{logoutError}</span>}
                 <Link className="button button--accent" href={workspacePath(session)} onClick={() => setOpen(false)}>
-                  {session.roles.includes("ADMIN") ? "พื้นที่ผู้ดูแล" : "พื้นที่จัดการสวน"}
+                  {session.roles.includes("ADMIN") ? "พื้นที่ผู้ดูแล" : workspacePath(session) === "/research" ? "พื้นที่งานวิจัย" : "พื้นที่จัดการสวน"}
                 </Link>
                 <button className="button button--ghost-light" type="button" onClick={logout} disabled={loggingOut}>
                   {loggingOut ? <LoaderCircle className="is-spinning" aria-hidden="true" /> : <LogOut aria-hidden="true" />}

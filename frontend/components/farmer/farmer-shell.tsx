@@ -6,6 +6,7 @@ import {
   ClipboardList,
   Cpu,
   FileSpreadsheet,
+  FlaskConical,
   LandPlot,
   LineChart,
   LogOut,
@@ -18,6 +19,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import type { SessionUser } from "@/lib/session";
 import { ALERT_SEVERITY_LABELS } from "./alert-labels";
 
 type InboxAlert = {
@@ -46,6 +48,7 @@ export function FarmerShell({ children }: { children: React.ReactNode }) {
 
   const [inbox, setInbox] = useState<InboxAlert[]>([]);
   const [showDropdown, setShowDropdown] = useState(false);
+  const [isResearcher, setIsResearcher] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   // Fetch alerts for bell badge
@@ -65,6 +68,14 @@ export function FarmerShell({ children }: { children: React.ReactNode }) {
       cancelled = true;
       clearInterval(timer);
     };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    apiFetch<SessionUser>("/auth/session")
+      .then((user) => { if (!cancelled) setIsResearcher(user.roles.includes("RESEARCHER")); })
+      .catch(() => {});
+    return () => { cancelled = true; };
   }, []);
 
   // Close dropdown on outside click
@@ -253,6 +264,9 @@ export function FarmerShell({ children }: { children: React.ReactNode }) {
               <span>{label}</span>
             </Link>
           ))}
+          {isResearcher && (
+            <Link href="/research" aria-label="งานวิจัย"><FlaskConical aria-hidden="true" /><span>งานวิจัย</span></Link>
+          )}
         </nav>
         <main className="farmer-main">{children}</main>
       </div>

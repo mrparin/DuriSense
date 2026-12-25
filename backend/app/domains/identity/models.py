@@ -23,12 +23,14 @@ class ActivationMethod(str, enum.Enum):
 class RoleCode(str, enum.Enum):
     ADMIN = "ADMIN"
     FARMER = "FARMER"
+    RESEARCHER = "RESEARCHER"
 
 
 class PermissionCode(str, enum.Enum):
     USER_APPROVE = "USER_APPROVE"
     USER_MANAGE = "USER_MANAGE"
     TENANT_READ = "TENANT_READ"
+    RESEARCH_REQUEST = "RESEARCH_REQUEST"
 
 
 class User(IdMixin, TimestampMixin, Base):

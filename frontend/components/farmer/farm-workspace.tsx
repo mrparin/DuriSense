@@ -18,6 +18,7 @@ import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { ApiError, apiFetch } from "@/lib/api";
 import { FarmMembershipPanel } from "@/components/farmer/farm-membership-panel";
+import { ResearchConsentPanel } from "@/components/farmer/research-consent-panel";
 import { ThaiAddressFields } from "@/components/common/thai-address-fields";
 
 type Farm = {
@@ -440,6 +441,7 @@ export function FarmWorkspace() {
             {selectedFarm && currentUserId && (
               <FarmMembershipPanel key={selectedFarm.id} farmId={selectedFarm.id} actorRole={selectedFarm.membership_role} currentUserId={currentUserId} />
             )}
+            {selectedFarm && <ResearchConsentPanel key={`research-${selectedFarm.id}`} farmId={selectedFarm.id} farmName={selectedFarm.name} />}
           </section>
         </div>
       )}
