@@ -206,7 +206,9 @@ export function RelaySchedules({
           enabled,
         }),
       });
-      onChanged(`${enabled ? "เริ่มใช้" : "หยุดใช้"}เวลา ${schedule.start_time}–${schedule.end_time} น. แล้ว`);
+      onChanged(enabled
+          ? `ปั๊มหรือวาล์วจะทำงานตามเวลา ${schedule.start_time}–${schedule.end_time} น.`
+          : `พักเวลา ${schedule.start_time}–${schedule.end_time} น. ไว้ชั่วคราว`);
     } catch (err) {
       onError(err instanceof ApiError ? err.message : "กรุณาลองใหม่อีกครั้ง");
     } finally {
@@ -235,17 +237,7 @@ export function RelaySchedules({
               <span>{describeDays(schedule.days)}</span>
             </div>
             {canControl && (
-              <div className="relay-schedule__tools">
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={schedule.enabled}
-                    disabled={switchingId === schedule.id}
-                    onChange={() => toggle(schedule)}
-                    aria-label={`ใช้เวลา ${schedule.start_time}–${schedule.end_time} น.`}
-                  />
-                  {schedule.enabled ? "ใช้อยู่" : "หยุดไว้"}
-                </label>
+              <>
                 <button
                   type="button"
                   onClick={() => setEditing(schedule.id)}
@@ -254,8 +246,19 @@ export function RelaySchedules({
                 >
                   <Pencil size={14} />
                 </button>
-              </div>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={schedule.enabled}
+                    disabled={switchingId === schedule.id}
+                    onChange={() => toggle(schedule)}
+                    aria-label={`ทำงานตามเวลา ${schedule.start_time}–${schedule.end_time} น.`}
+                  />
+                  {schedule.enabled ? "ทำงานตามเวลานี้" : "พักไว้ชั่วคราว"}
+                </label>
+              </>
             )}
+            {!canControl && !schedule.enabled && <p>พักไว้ชั่วคราว</p>}
             {schedule.next_run_at && <p>ครั้งต่อไป {formatMoment(schedule.next_run_at, timeZone)}</p>}
             {schedule.last_run_at && schedule.last_run_ok !== null && (
               <p className={schedule.last_run_ok ? undefined : "is-problem"}>
