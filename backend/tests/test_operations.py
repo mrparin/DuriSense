@@ -1,11 +1,18 @@
-from app.domains.operations.models import ActivityType, RelayCommandState
+from datetime import datetime, timedelta, timezone
+from uuid import UUID, uuid4
+
+import pytest
+from sqlalchemy import select
+
+from app.db.session import SessionLocal
+from app.domains.identity.models import AuditLog
+from app.domains.operations.models import ActivityType, RelayCommand, RelayCommandEvent, RelayCommandState
+from app.domains.operations.relay_reports import apply_relay_ack, apply_relay_state
 from app.domains.operations.schemas import DispatchRelayCommandRequest, FarmActivityCreate
+from packages.contracts.relay import RelayCommandMessage
 
 from .test_auth import login, register_and_activate
-
-
-def mutation_headers(csrf: str) -> dict[str, str]:
-    return {"X-CSRF-Token": csrf, "Origin": "http://localhost:3000"}
+from .test_registry import mutation_headers, register_tenant_colleague
 
 
 async def test_operations_schemas_and_enums():
@@ -25,72 +32,245 @@ async def test_operations_schemas_and_enums():
     assert RelayCommandState.ACKNOWLEDGED.value == "ACKNOWLEDGED"
 
 
-async def test_relay_pulse_timer_countdown_metadata(client):
+async def set_up_station(client, code="WS-ZONEA-01"):
+    """Register the default farmer with one plot and station. Returns (farm_id, headers, relay channels)."""
     await register_and_activate(client)
-    auth_res = await login(client)
-    headers = mutation_headers(auth_res.json()["csrf_token"])
-
-    farms_res = await client.get("/api/v1/farms")
-    farm_id = farms_res.json()[0]["id"]
-
-    plot_res = await client.post(
+    headers = mutation_headers((await login(client)).json()["csrf_token"])
+    farm_id = (await client.get("/api/v1/farms")).json()[0]["id"]
+    plot = await client.post(
         f"/api/v1/farms/{farm_id}/plots",
         json={"name": "ZoneA", "area_rai": 5.0, "crop_variety": "หมอนทอง"},
         headers=headers,
     )
-    plot_id = plot_res.json()["id"]
-
-    await client.post(
-        "/api/v1/weather-stations",
-        json={
-            "farm_id": farm_id,
-            "plot_id": plot_id,
-            "device_code": "WS-ZONEA-01",
-            "display_name": "สถานี ZoneA",
-            "model": "DuriSense WS",
-        },
-        headers=headers,
-    )
-
-    channels_res = await client.get(f"/api/v1/farms/{farm_id}/relays")
-    assert channels_res.status_code == 200
-    channels = channels_res.json()
+    station = await client.post("/api/v1/weather-stations", json={
+        "farm_id": farm_id, "plot_id": plot.json()["id"], "device_code": code,
+        "display_name": "สถานี ZoneA", "model": "DuriSense WS",
+    }, headers=headers)
+    assert station.status_code == 201
+    channels = (await client.get(f"/api/v1/farms/{farm_id}/relays")).json()
     assert len(channels) == 4
-    ch1 = channels[0]
-    assert ch1["remaining_seconds"] is None
-    assert ch1["auto_off_at"] is None
+    return farm_id, headers, channels
 
-    # Turn ON Channel 1 with 300s (5 min) Pulse Timer
-    cmd_on = await client.post(
-        f"/api/v1/farms/{farm_id}/relays/{ch1['id']}/command",
-        json={"target_state": "ON", "duration_seconds": 300},
+
+async def send(client, farm_id, channel, headers, state="ON", duration=None):
+    return await client.post(
+        f"/api/v1/farms/{farm_id}/relays/{channel['id']}/command",
+        json={"target_state": state, "duration_seconds": duration},
         headers=headers,
     )
-    assert cmd_on.status_code == 200
-    cmd_body = cmd_on.json()
-    assert cmd_body["duration_seconds"] == 300
-    assert cmd_body["auto_off_at"] is not None
-    assert 295 <= cmd_body["remaining_seconds"] <= 300
 
-    # Verify GET /relays returns active countdown fields across page refreshes
-    refreshed = (await client.get(f"/api/v1/farms/{farm_id}/relays")).json()
-    ch1_after_on = next(c for c in refreshed if c["id"] == ch1["id"])
-    assert ch1_after_on["reported_state"] == "ON"
-    assert ch1_after_on["active_duration_seconds"] == 300
-    assert ch1_after_on["auto_off_at"] is not None
-    assert 290 <= ch1_after_on["remaining_seconds"] <= 300
 
-    # Turn OFF manually -> countdown fields must clear
-    cmd_off = await client.post(
-        f"/api/v1/farms/{farm_id}/relays/{ch1['id']}/command",
-        json={"target_state": "OFF", "duration_seconds": None},
-        headers=headers,
+async def relay(client, farm_id, channel):
+    items = (await client.get(f"/api/v1/farms/{farm_id}/relays")).json()
+    return next(item for item in items if item["id"] == channel["id"])
+
+
+async def device_ack(channel, command_id, *, accepted=True, reported="ON", at=None, **extra):
+    async with SessionLocal() as db:
+        rejection = await apply_relay_ack(
+            db, station_id=UUID(channel["station_id"]), command_id=UUID(command_id),
+            relay_channel=extra.pop("relay_channel", channel["channel_number"]), accepted=accepted,
+            reported_state=reported, error_code=extra.get("error_code"), message=extra.get("message"),
+            received_at=at or datetime.now(timezone.utc),
+        )
+        await db.commit()
+        return rejection
+
+
+async def age_command(command_id, seconds):
+    async with SessionLocal() as db:
+        command = await db.get(RelayCommand, UUID(command_id))
+        command.created_at -= timedelta(seconds=seconds)
+        if command.acknowledged_at:
+            command.acknowledged_at -= timedelta(seconds=seconds)
+        await db.commit()
+
+
+async def event_types(command_id):
+    async with SessionLocal() as db:
+        events = await db.scalars(
+            select(RelayCommandEvent.event_type).where(RelayCommandEvent.command_id == UUID(command_id))
+        )
+        return set(events)
+
+
+async def test_command_stays_pending_until_the_device_acks(client, sent_relay_messages):
+    farm_id, headers, (ch1, *_) = await set_up_station(client)
+
+    issued = await send(client, farm_id, ch1, headers, duration=300)
+    assert issued.status_code == 202
+    command = issued.json()
+    assert command["state"] == "PENDING"
+
+    topic, payload = sent_relay_messages[0]
+    assert topic.endswith("/WS-ZONEA-01/relay/command")
+    message = RelayCommandMessage.model_validate(payload)
+    assert str(message.command_id) == command["id"]
+    assert (message.relay_channel, message.desired_state, message.duration_seconds) == (1, "ON", 300)
+    assert message.expires_at - message.issued_at == timedelta(seconds=15)
+
+    waiting = await relay(client, farm_id, ch1)
+    assert (waiting["reported_state"], waiting["command_state"]) == ("OFF", "PENDING")
+    assert waiting["remaining_seconds"] is None
+
+    repeated = await send(client, farm_id, ch1, headers)
+    assert repeated.status_code == 409
+    assert repeated.json()["code"] == "RELAY_COMMAND_PENDING"
+    assert len(sent_relay_messages) == 1
+
+    assert await device_ack(ch1, command["id"]) is None
+    on = await relay(client, farm_id, ch1)
+    assert (on["reported_state"], on["command_state"], on["state_confirmed"]) == ("ON", "ACKNOWLEDGED", True)
+    assert on["active_duration_seconds"] == 300
+    assert 290 <= on["remaining_seconds"] <= 300
+
+    async with SessionLocal() as db:
+        audited = await db.scalar(select(AuditLog).where(AuditLog.action == "operations.relay_command_issued"))
+        assert audited.resource_id == command["id"]
+
+
+async def test_pulse_end_is_only_shown_once_the_device_reports_it(client):
+    farm_id, headers, (ch1, *_) = await set_up_station(client)
+    command = (await send(client, farm_id, ch1, headers, duration=300)).json()
+    await device_ack(ch1, command["id"])
+    await age_command(command["id"], 400)
+
+    overdue = await relay(client, farm_id, ch1)
+    assert (overdue["reported_state"], overdue["state_confirmed"], overdue["remaining_seconds"]) == ("ON", False, 0)
+
+    async with SessionLocal() as db:
+        await apply_relay_state(
+            db, station_id=UUID(ch1["station_id"]), states={1: "OFF"}, received_at=datetime.now(timezone.utc)
+        )
+        await db.commit()
+    off = await relay(client, farm_id, ch1)
+    assert (off["reported_state"], off["state_confirmed"], off["auto_off_at"]) == ("OFF", True, None)
+    assert "AUTO_SHUTOFF" in await event_types(command["id"])
+
+
+async def test_missing_ack_times_out_and_a_late_ack_restores_the_state(client):
+    farm_id, headers, (ch1, *_) = await set_up_station(client)
+    command = (await send(client, farm_id, ch1, headers)).json()
+    await age_command(command["id"], 60)
+
+    unknown = await relay(client, farm_id, ch1)
+    assert (unknown["command_state"], unknown["state_confirmed"]) == ("TIMEOUT", False)
+    assert unknown["reported_state"] == "OFF"
+
+    await device_ack(ch1, command["id"])
+    late = await relay(client, farm_id, ch1)
+    assert (late["command_state"], late["reported_state"], late["state_confirmed"]) == ("TIMEOUT", "ON", True)
+    assert {"TIMEOUT", "LATE_ACK"} <= await event_types(command["id"])
+
+
+async def test_unreachable_broker_is_reported_as_a_failure(client, monkeypatch):
+    farm_id, headers, (ch1, *_) = await set_up_station(client)
+
+    async def refuse(topic, payload):
+        raise ConnectionRefusedError
+
+    monkeypatch.setattr("app.domains.operations.service.publish_relay_message", refuse)
+    failed = await send(client, farm_id, ch1, headers)
+    assert failed.status_code == 503
+    assert failed.json()["code"] == "RELAY_DISPATCH_FAILED"
+    state = await relay(client, farm_id, ch1)
+    assert (state["command_state"], state["reported_state"]) == ("FAILED", "OFF")
+
+
+async def test_rejected_mismatched_and_foreign_acks(client):
+    farm_id, headers, (ch1, ch2, *_) = await set_up_station(client)
+
+    rejected = (await send(client, farm_id, ch1, headers)).json()
+    await device_ack(ch1, rejected["id"], accepted=False, reported="OFF", error_code="INTERLOCK_ACTIVE", message="ถังน้ำแห้ง")
+    state = await relay(client, farm_id, ch1)
+    assert (state["command_state"], state["failure_reason"], state["reported_state"]) == ("FAILED", "ถังน้ำแห้ง", "OFF")
+
+    mismatched = (await send(client, farm_id, ch1, headers)).json()
+    await device_ack(ch1, mismatched["id"], reported="OFF")
+    assert (await relay(client, farm_id, ch1))["command_state"] == "STATE_MISMATCH"
+
+    pending = (await send(client, farm_id, ch2, headers)).json()
+    assert await device_ack(ch2, pending["id"], relay_channel=3) is not None
+    assert await device_ack({**ch2, "station_id": str(uuid4())}, pending["id"]) is not None
+    assert await device_ack(ch2, str(uuid4())) is not None
+    assert (await relay(client, farm_id, ch2))["command_state"] == "PENDING"
+
+
+async def test_redelivered_ack_does_not_overwrite_a_newer_state(client):
+    farm_id, headers, (ch1, *_) = await set_up_station(client)
+    on = (await send(client, farm_id, ch1, headers)).json()
+    await device_ack(ch1, on["id"])
+    off = (await send(client, farm_id, ch1, headers, state="OFF")).json()
+    await device_ack(ch1, off["id"], reported="OFF")
+    await device_ack(ch1, on["id"])
+    assert (await relay(client, farm_id, ch1))["reported_state"] == "OFF"
+
+
+async def test_only_farm_managers_control_relays_and_revocation_removes_access(client):
+    farm_id, owner_headers, (ch1, *_) = await set_up_station(client)
+    tenant_id = (await client.get(f"/api/v1/farms/{farm_id}")).json()["tenant_id"]
+    client.cookies.clear()
+    worker = await register_tenant_colleague(
+        client, tenant_id, email="worker@example.com", name="Worker", farm_name="Worker Farm"
     )
-    assert cmd_off.status_code == 200
 
-    after_off = (await client.get(f"/api/v1/farms/{farm_id}/relays")).json()
-    ch1_after_off = next(c for c in after_off if c["id"] == ch1["id"])
-    assert ch1_after_off["reported_state"] == "OFF"
-    assert ch1_after_off["active_duration_seconds"] is None
-    assert ch1_after_off["auto_off_at"] is None
-    assert ch1_after_off["remaining_seconds"] is None
+    async def as_owner():
+        client.cookies.clear()
+        return mutation_headers((await login(client)).json()["csrf_token"])
+
+    async def as_worker():
+        client.cookies.clear()
+        return mutation_headers((await login(client, email=worker["email"])).json()["csrf_token"])
+
+    owner_headers = await as_owner()
+    membership = await client.post(
+        f"/api/v1/farms/{farm_id}/memberships",
+        json={"email": worker["email"], "role": "MEMBER"}, headers=owner_headers,
+    )
+    assert membership.status_code == 201
+    membership_id = membership.json()["id"]
+
+    for role, allowed in (("MEMBER", False), ("TECHNICIAN", False), ("MANAGER", True)):
+        owner_headers = await as_owner()
+        await client.patch(
+            f"/api/v1/farms/{farm_id}/memberships/{membership_id}", json={"role": role}, headers=owner_headers
+        )
+        worker_headers = await as_worker()
+        assert (await relay(client, farm_id, ch1))["can_control"] is allowed
+        response = await send(client, farm_id, ch1, worker_headers)
+        assert response.status_code == (202 if allowed else 403), role
+        if not allowed:
+            assert response.json()["code"] == "RELAY_CONTROL_FORBIDDEN"
+
+    owner_headers = await as_owner()
+    revoked = await client.delete(f"/api/v1/farms/{farm_id}/memberships/{membership_id}", headers=owner_headers)
+    assert revoked.status_code == 200
+
+    worker_headers = await as_worker()
+    assert (await send(client, farm_id, ch1, worker_headers, state="OFF")).status_code == 404
+    for path in (
+        "relays", "activities", "alerts/rules", "alerts/events", "alerts/summary",
+        "telemetry/latest", "health/summary", "reports/summary",
+    ):
+        response = await client.get(f"/api/v1/farms/{farm_id}/{path}")
+        assert response.status_code == 404, path
+
+
+@pytest.mark.parametrize("method, path", [
+    ("POST", "/farms/{farm}/relays/{other}/command"),
+    ("POST", "/farms/{farm}/activities"),
+    ("DELETE", "/farms/{farm}/activities/{other}"),
+    ("POST", "/farms/{farm}/alerts/rules"),
+    ("PUT", "/farms/{farm}/alerts/rules/{other}"),
+    ("DELETE", "/farms/{farm}/alerts/rules/{other}"),
+    ("POST", "/farms/{farm}/alerts/events/{other}/acknowledge"),
+    ("POST", "/farms/{farm}/alerts/events/{other}/resolve"),
+    ("PUT", "/notifications/preferences"),
+    ("POST", "/farms/{farm}/health/check-offline"),
+])
+async def test_field_operation_mutations_require_csrf(client, method, path):
+    await register_and_activate(client)
+    await login(client)
+    response = await client.request(method, "/api/v1" + path.format(farm=uuid4(), other=uuid4()), json={})
+    assert response.status_code == 403
+    assert response.json()["code"] == "CSRF_INVALID"

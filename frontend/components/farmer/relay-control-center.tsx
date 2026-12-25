@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  AlertTriangle,
   CheckCircle2,
   Clock,
   LandPlot,
@@ -12,9 +13,19 @@ import {
   Zap,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { apiFetch } from "@/lib/api";
+import { ApiError, apiFetch } from "@/lib/api";
 
 type Farm = { id: string; name: string };
+
+type RelayState = "ON" | "OFF";
+
+type RelayCommandState =
+  | "PENDING"
+  | "ACKNOWLEDGED"
+  | "FAILED"
+  | "TIMEOUT"
+  | "EXPIRED"
+  | "STATE_MISMATCH";
 
 type RelayChannel = {
   id: string;
@@ -34,19 +45,32 @@ type RelayChannel = {
   active_duration_seconds: number | null;
   auto_off_at: string | null;
   remaining_seconds: number | null;
+  command_id: string | null;
+  command_state: RelayCommandState | null;
+  failure_reason: string | null;
+  /** false: reported_state is only the last known value, so show it as unknown. */
+  state_confirmed: boolean;
+  can_control: boolean;
   client_deadline_ms?: number | null;
 };
 
 type RelayCommandResponse = {
   id: string;
-  channel_id: string;
-  target_state: "ON" | "OFF";
-  duration_seconds: number | null;
-  state: string;
+  state: RelayCommandState;
   created_at: string;
-  acknowledged_at: string | null;
-  auto_off_at: string | null;
-  remaining_seconds: number | null;
+  expires_at: string;
+};
+
+type TrackedCommand = {
+  commandId: string;
+  targetState: RelayState;
+  durationSeconds: number | null;
+};
+
+const DISPATCH_ERRORS: Record<string, string> = {
+  RELAY_COMMAND_PENDING: "คำสั่งก่อนหน้ายังรออุปกรณ์ยืนยันอยู่ กรุณารอสักครู่",
+  RELAY_CONTROL_FORBIDDEN: "บัญชีนี้ดูสถานะได้ แต่ไม่มีสิทธิ์สั่งงานรีเลย์ของสวนนี้",
+  RELAY_DISPATCH_FAILED: "ส่งคำสั่งไปยังระบบสื่อสารอุปกรณ์ไม่ได้ รีเลย์ไม่ได้ถูกสั่งงาน",
 };
 
 type ToastNotification = {
@@ -107,6 +131,7 @@ export function RelayControlCenter() {
   const [toasts, setToasts] = useState<ToastNotification[]>([]);
   const [nowMs, setNowMs] = useState<number>(getNowMs);
   const expirySyncGuardRef = useRef<number>(0);
+  const trackedCommandsRef = useRef<Map<string, TrackedCommand>>(new Map());
 
   // Toast Helper
   const addToast = useCallback((type: "success" | "error", title: string, detail: string) => {
@@ -120,6 +145,33 @@ export function RelayControlCenter() {
   const removeToast = (id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   };
+
+  // Show server state, and announce the outcome of commands sent from this screen
+  const receiveChannels = useCallback(
+    (items: RelayChannel[]) => {
+      for (const ch of items) {
+        const tracked = trackedCommandsRef.current.get(ch.id);
+        if (!tracked || ch.command_id !== tracked.commandId || ch.command_state === "PENDING") continue;
+        trackedCommandsRef.current.delete(ch.id);
+        const verb = tracked.targetState === "ON" ? "เปิด" : "ปิด";
+        const label = `${ch.display_name} [${ch.plot_name || "ทุกโซน"}]`;
+        if (ch.command_state === "ACKNOWLEDGED") {
+          const durationText =
+            tracked.targetState === "OFF"
+              ? ""
+              : tracked.durationSeconds
+                ? ` (ปิดอัตโนมัติใน ${formatDurationLabel(tracked.durationSeconds)})`
+                : " (เปิดค้างไว้ต่อเนื่อง)";
+          addToast("success", `อุปกรณ์ยืนยันการ${verb}แล้ว`, `แชนเนล: ${label}${durationText}`);
+        } else {
+          addToast("error", `สั่ง${verb}ไม่สำเร็จ`, `${label}: ${ch.failure_reason || "อุปกรณ์ไม่ยืนยันคำสั่ง"}`);
+        }
+      }
+      setChannels(attachClientDeadlines(items));
+      setNowMs(getNowMs());
+    },
+    [addToast]
+  );
 
   // Load farms
   useEffect(() => {
@@ -150,14 +202,15 @@ export function RelayControlCenter() {
     if (!farmId) return;
     try {
       const items = await apiFetch<RelayChannel[]>(`/farms/${farmId}/relays`);
-      setChannels(attachClientDeadlines(items));
-      setNowMs(getNowMs());
+      receiveChannels(items);
     } catch {
       addToast("error", "เกิดข้อผิดพลาด", "ไม่สามารถดึงข้อมูลแชนเนลรีเลย์ของสวนนี้ได้");
     } finally {
       setLoading(false);
     }
-  }, [farmId, addToast]);
+  }, [farmId, addToast, receiveChannels]);
+
+  const hasPendingCommand = channels.some((ch) => ch.command_state === "PENDING");
 
   useEffect(() => {
     let cancelled = false;
@@ -165,10 +218,7 @@ export function RelayControlCenter() {
 
     apiFetch<RelayChannel[]>(`/farms/${farmId}/relays`)
       .then((items) => {
-        if (!cancelled) {
-          setChannels(attachClientDeadlines(items));
-          setNowMs(getNowMs());
-        }
+        if (!cancelled) receiveChannels(items);
       })
       .catch(() => {
         if (!cancelled) addToast("error", "เกิดข้อผิดพลาด", "ไม่สามารถดึงข้อมูลแชนเนลรีเลย์ของสวนนี้ได้");
@@ -180,23 +230,20 @@ export function RelayControlCenter() {
     const interval = setInterval(() => {
       apiFetch<RelayChannel[]>(`/farms/${farmId}/relays`)
         .then((items) => {
-          if (!cancelled) {
-            setChannels(attachClientDeadlines(items));
-            setNowMs(getNowMs());
-          }
+          if (!cancelled) receiveChannels(items);
         })
         .catch(() => {});
-    }, 8000);
+    }, hasPendingCommand ? 1000 : 8000);
 
     return () => {
       cancelled = true;
       clearInterval(interval);
     };
-  }, [farmId, addToast]);
+  }, [farmId, hasPendingCommand, addToast, receiveChannels]);
 
   // Live 1-second ticker when at least one channel has an active countdown timer
   const hasActiveCountdown = useMemo(
-    () => channels.some((ch) => ch.reported_state === "ON" && ch.client_deadline_ms != null),
+    () => channels.some((ch) => ch.reported_state === "ON" && ch.state_confirmed && ch.client_deadline_ms != null),
     [channels]
   );
 
@@ -209,6 +256,7 @@ export function RelayControlCenter() {
       const anyJustExpired = channels.some(
         (ch) =>
           ch.reported_state === "ON" &&
+          ch.state_confirmed &&
           ch.client_deadline_ms != null &&
           current >= ch.client_deadline_ms
       );
@@ -256,89 +304,30 @@ export function RelayControlCenter() {
     return groups;
   }, [channels]);
 
-  // Handle Command Toggle
-  const handleToggleRelay = async (channel: RelayChannel) => {
-    const targetState = channel.reported_state === "ON" ? "OFF" : "ON";
+  // The relay only counts as switched once the device confirms, so this just marks the command PENDING.
+  const sendRelayCommand = async (channel: RelayChannel, targetState: RelayState) => {
     const durationSeconds = targetState === "ON" ? selectedDuration : null;
-
     setActionLoadingId(channel.id);
-
-    // Optimistic UI state
-    setChannels((prev) =>
-      prev.map((c) =>
-        c.id === channel.id
-          ? {
-              ...c,
-              desired_state: targetState,
-            }
-          : c
-      )
-    );
-
     try {
       const res = await apiFetch<RelayCommandResponse>(
         `/farms/${farmId}/relays/${channel.id}/command`,
         {
           method: "POST",
-          body: JSON.stringify({
-            target_state: targetState,
-            duration_seconds: durationSeconds,
-          }),
+          body: JSON.stringify({ target_state: targetState, duration_seconds: durationSeconds }),
         }
       );
-
-      const now = getNowMs();
-      setNowMs(now);
-      const effectiveRemaining =
-        targetState === "ON" && durationSeconds != null
-          ? res.remaining_seconds ?? durationSeconds
-          : null;
-
-      // Successfully dispatched and confirmed
+      trackedCommandsRef.current.set(channel.id, { commandId: res.id, targetState, durationSeconds });
       setChannels((prev) =>
         prev.map((c) =>
           c.id === channel.id
-            ? {
-                ...c,
-                desired_state: targetState,
-                reported_state: targetState,
-                last_command_at: res.created_at,
-                last_ack_at: res.acknowledged_at,
-                active_duration_seconds: targetState === "ON" ? durationSeconds : null,
-                auto_off_at: targetState === "ON" ? res.auto_off_at : null,
-                remaining_seconds: effectiveRemaining,
-                client_deadline_ms:
-                  effectiveRemaining != null ? now + effectiveRemaining * 1000 : null,
-              }
+            ? { ...c, desired_state: targetState, command_id: res.id, command_state: res.state, failure_reason: null }
             : c
         )
       );
-
-      const durationText =
-        targetState === "ON"
-          ? durationSeconds
-            ? ` (ตั้งเวลาปิดอัตโนมัติ ${formatDurationLabel(durationSeconds)})`
-            : " (เปิดค้างไว้ต่อเนื่อง)"
-          : "";
-
-      addToast(
-        "success",
-        `ส่งคำสั่ง ${targetState === "ON" ? "เปิด" : "ปิด"} สำเร็จ`,
-        `แชนเนล: ${channel.display_name} [${channel.plot_name || "ทุกโซน"}]${durationText}`
-      );
-    } catch {
-      // Revert optimistic on error
-      setChannels((prev) =>
-        prev.map((c) =>
-          c.id === channel.id
-            ? {
-                ...c,
-                desired_state: channel.reported_state,
-              }
-            : c
-        )
-      );
-      addToast("error", "สั่งงานไม่สำเร็จ", "ไม่สามารถส่งคำสั่งไปยังกล่องควบคุมได้ กรุณาลองใหม่อีกครั้ง");
+    } catch (error) {
+      const code = error instanceof ApiError ? error.body.code : "";
+      addToast("error", "สั่งงานไม่สำเร็จ", DISPATCH_ERRORS[code] ?? "ไม่สามารถส่งคำสั่งได้ กรุณาลองใหม่อีกครั้ง");
+      loadRelayChannels();
     } finally {
       setActionLoadingId(null);
     }
@@ -483,7 +472,8 @@ export function RelayControlCenter() {
         <div style={{ display: "flex", flexDirection: "column", gap: "1.75rem" }}>
           {/* Grouped by Plot / Zone / Station */}
           {groupedChannels.map((grp) => {
-            const activeCount = grp.channels.filter((c) => c.reported_state === "ON").length;
+            const activeCount = grp.channels.filter((c) => c.state_confirmed && c.reported_state === "ON").length;
+            const unknownCount = grp.channels.filter((c) => !c.state_confirmed).length;
 
             return (
               <div
@@ -549,7 +539,25 @@ export function RelayControlCenter() {
                   </div>
 
                   {/* Active status pill */}
-                  <div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
+                    {unknownCount > 0 && (
+                      <span
+                        style={{
+                          fontSize: "0.85rem",
+                          fontWeight: 700,
+                          padding: "0.35rem 0.85rem",
+                          borderRadius: "20px",
+                          background: "#fffbeb",
+                          color: "#b45309",
+                          border: "1px solid #fde68a",
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "6px",
+                        }}
+                      >
+                        <AlertTriangle size={14} /> ไม่ทราบสถานะ {unknownCount} ช่อง
+                      </span>
+                    )}
                     <span
                       style={{
                         fontSize: "0.85rem",
@@ -581,7 +589,9 @@ export function RelayControlCenter() {
                       ) : (
                         <>
                           <span style={{ width: "8px", height: "8px", borderRadius: "50%", background: "#9ca3af", display: "inline-block" }} />
-                          ปิดอยู่ทั้งหมด (0/{grp.channels.length})
+                          {unknownCount > 0
+                            ? "ไม่มีช่องที่ยืนยันว่าเปิดอยู่"
+                            : `ปิดอยู่ทั้งหมด (0/${grp.channels.length})`}
                         </>
                       )}
                     </span>
@@ -597,9 +607,15 @@ export function RelayControlCenter() {
                   }}
                 >
                   {grp.channels.map((ch) => {
-                    const isOn = ch.reported_state === "ON";
-                    const isPending = ch.desired_state !== ch.reported_state;
-                    const isLoadingThis = actionLoadingId === ch.id;
+                    const isUnknown = !ch.state_confirmed;
+                    const isOn = !isUnknown && ch.reported_state === "ON";
+                    const isPending = ch.command_state === "PENDING";
+                    const isBusy = isPending || actionLoadingId === ch.id;
+                    // With an unknown state the only safe command is OFF.
+                    const nextState: RelayState = isOn || isUnknown ? "OFF" : "ON";
+                    const isDisabled = isBusy || !ch.can_control;
+                    const lastCommandFailed =
+                      ch.command_state != null && ch.command_state !== "PENDING" && ch.command_state !== "ACKNOWLEDGED";
 
                     const hasPulseTimer =
                       isOn && ch.active_duration_seconds != null && ch.client_deadline_ms != null;
@@ -652,7 +668,11 @@ export function RelayControlCenter() {
                             <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                               {isPending ? (
                                 <span style={{ display: "flex", alignItems: "center", gap: "4px", color: "#d97706", fontSize: 12, fontWeight: 700 }}>
-                                  <LoaderCircle className="is-spinning" style={{ width: 14 }} /> กำลังปรับ...
+                                  <LoaderCircle className="is-spinning" style={{ width: 14 }} /> รออุปกรณ์ยืนยัน...
+                                </span>
+                              ) : isUnknown ? (
+                                <span style={{ display: "flex", alignItems: "center", gap: "4px", color: "#b45309", fontSize: 12, fontWeight: 700 }}>
+                                  <AlertTriangle style={{ width: 14 }} /> ไม่ทราบสถานะ
                                 </span>
                               ) : isOn ? (
                                 <span style={{ display: "flex", alignItems: "center", gap: "4px", color: "#10b981", fontSize: 12, fontWeight: 700 }}>
@@ -673,6 +693,33 @@ export function RelayControlCenter() {
                           <p style={{ fontSize: "0.85rem", color: "var(--ink-600)", margin: "0 0 0.85rem", minHeight: 36 }}>
                             {ch.description || `ควบคุมระบบสำหรับแปลง ${ch.plot_name || "ส่วนกลาง"}`}
                           </p>
+
+                          {/* Unknown state or failed command */}
+                          {(isUnknown || lastCommandFailed) && !isPending && (
+                            <div
+                              role="status"
+                              style={{
+                                marginBottom: "0.85rem",
+                                padding: "0.5rem 0.75rem",
+                                borderRadius: "8px",
+                                background: "#fffbeb",
+                                border: "1px solid #fde68a",
+                                fontSize: "0.78rem",
+                                fontWeight: 600,
+                                color: "#92400e",
+                              }}
+                            >
+                              {lastCommandFailed && (
+                                <div>คำสั่งล่าสุดไม่สำเร็จ: {ch.failure_reason || "อุปกรณ์ไม่ยืนยันคำสั่ง"}</div>
+                              )}
+                              {isUnknown && (
+                                <div>
+                                  {ch.auto_off_at && "ครบเวลาปิดแล้วแต่อุปกรณ์ยังไม่ยืนยัน "}
+                                  สถานะล่าสุดที่ทราบ: {ch.reported_state} กรุณาตรวจสอบที่หน้างาน
+                                </div>
+                              )}
+                            </div>
+                          )}
 
                           {/* Live Auto-Off Countdown Banner when ON */}
                           {isOn && hasPulseTimer && liveRemainingSec != null && (
@@ -790,37 +837,46 @@ export function RelayControlCenter() {
                         <div>
                           <button
                             type="button"
-                            disabled={isLoadingThis}
-                            onClick={() => handleToggleRelay(ch)}
+                            disabled={isDisabled}
+                            onClick={() => sendRelayCommand(ch, nextState)}
                             style={{
                               width: "100%",
                               padding: "11px 14px",
                               borderRadius: "var(--radius-sm)",
                               border: 0,
-                              background: isOn ? "#ef4444" : "var(--brand-700)",
+                              background: nextState === "OFF" ? "#ef4444" : "var(--brand-700)",
                               color: "#fff",
                               fontWeight: 700,
                               fontSize: 14,
-                              cursor: isLoadingThis ? "not-allowed" : "pointer",
+                              cursor: isDisabled ? "not-allowed" : "pointer",
+                              opacity: isDisabled ? 0.6 : 1,
                               display: "flex",
                               alignItems: "center",
                               justifyContent: "center",
                               gap: "var(--space-2)",
-                              boxShadow: isOn ? "0 4px 14px rgba(239, 68, 68, 0.25)" : "0 4px 14px rgba(37, 99, 235, 0.2)",
+                              boxShadow: nextState === "OFF" ? "0 4px 14px rgba(239, 68, 68, 0.25)" : "0 4px 14px rgba(37, 99, 235, 0.2)",
                               transition: "transform 0.1s, background 0.15s",
                             }}
                           >
-                            {isLoadingThis ? (
+                            {isBusy ? (
                               <LoaderCircle className="is-spinning" style={{ width: 17 }} />
                             ) : (
                               <Power style={{ width: 17 }} />
                             )}
-                            {isOn ? "กดเพื่อปิดการทำงาน (TURN OFF)" : "กดเพื่อเปิดการทำงาน (TURN ON)"}
+                            {!ch.can_control
+                              ? "ดูสถานะได้อย่างเดียว"
+                              : isBusy
+                                ? "รออุปกรณ์ยืนยัน..."
+                                : isUnknown
+                                  ? "สั่งปิดเพื่อความปลอดภัย (TURN OFF)"
+                                  : isOn
+                                    ? "กดเพื่อปิดการทำงาน (TURN OFF)"
+                                    : "กดเพื่อเปิดการทำงาน (TURN ON)"}
                           </button>
 
                           <div style={{ marginTop: "0.6rem", paddingTop: "0.4rem", borderTop: "1px solid var(--line)", fontSize: 11, color: "var(--ink-500)", display: "flex", justifyContent: "space-between" }}>
                             <span>แชนเนล {ch.channel_number}</span>
-                            <span>{ch.last_ack_at ? `ยืนยัน: ${new Date(ch.last_ack_at).toLocaleTimeString("th-TH")}` : "ยังไม่มีประวัติ"}</span>
+                            <span>{ch.last_ack_at ? `อุปกรณ์รายงาน: ${new Date(ch.last_ack_at).toLocaleTimeString("th-TH")}` : "ยังไม่มีประวัติ"}</span>
                           </div>
                         </div>
                       </div>

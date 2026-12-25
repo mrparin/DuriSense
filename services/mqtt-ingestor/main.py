@@ -7,6 +7,7 @@ import sys
 from uuid import UUID
 
 from paho.mqtt import client as mqtt_client
+from pydantic import ValidationError
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -14,6 +15,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from app.domains.identity import models as identity_models  # noqa: F401
 from app.domains.registry import models as registry_models  # noqa: F401
 from app.domains.telemetry import models as telemetry_models  # noqa: F401
+from app.domains.alerts.service import UNTRUSTED_QUALITIES, evaluate_readings
+from app.domains.operations.relay_reports import apply_relay_ack, apply_relay_state, expire_pending_commands
+from app.domains.telemetry.service import check_farm_offline_devices, farms_with_offline_rules
+from packages.contracts.relay import RelayAckPayload, RelayStatePayload
 
 # Setup logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -25,8 +30,15 @@ MQTT_HOST = os.environ.get("DURISENSE_MQTT_HOST", "mosquitto")
 MQTT_PORT = int(os.environ.get("DURISENSE_MQTT_PORT", "1883"))
 MQTT_TOPIC_ROOT = os.environ.get("DURISENSE_MQTT_TOPIC", "durian/#")
 
+MAINTENANCE_INTERVAL_SECONDS = 30
+
 engine = create_async_engine(DATABASE_URL, echo=False)
 SessionLocal = async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
+
+# Messages are handled concurrently. Relay reports must be applied in arrival order (asyncio.Lock is FIFO),
+# and two evaluations of one breach must not both open an alert.
+relay_lock = asyncio.Lock()
+alert_lock = asyncio.Lock()
 
 # Metric limits
 METRIC_RANGE_LIMITS = {
@@ -60,11 +72,101 @@ def parse_datetime(dt_str: str | None) -> datetime:
         return now_utc()
 
 
+def parse_uuid(value: str | None) -> UUID | None:
+    try:
+        return UUID(str(value))
+    except ValueError:
+        return None
+
+
+async def find_device(db: AsyncSession, tenant_id: UUID | None, code: str, kind):
+    """Look a device up by code or id. Codes are only unique within a tenant."""
+    from app.domains.registry.models import Device
+
+    if tenant_id is None or not code:
+        return None
+    device_id = parse_uuid(code)
+    matches = Device.device_code == code
+    if device_id is not None:
+        matches = matches | (Device.id == device_id)
+    return await db.scalar(select(Device).where(Device.tenant_id == tenant_id, matches, Device.kind == kind))
+
+
+async def process_relay_report(topic: str, payload: dict, received_at: datetime):
+    """Apply `relay/command_ack` and `relay/state` messages from a station."""
+    from app.domains.registry.models import DeviceKind
+    from app.domains.telemetry.models import RawMqttMessage
+
+    _, tenant_part, farm_part, _, station_code, _, report_type = topic.strip("/").split("/")
+    async with relay_lock, SessionLocal() as db:
+        station = await find_device(db, parse_uuid(tenant_part), station_code, DeviceKind.WEATHER_STATION)
+        if station is not None and station.farm_id != parse_uuid(farm_part):
+            station = None
+        rejection = None
+        if station is None:
+            rejection = f"Weather Station '{station_code}' not found in registry"
+        else:
+            try:
+                if report_type == "command_ack":
+                    ack = RelayAckPayload.model_validate(payload)
+                    rejection = await apply_relay_ack(
+                        db,
+                        station_id=station.id,
+                        command_id=ack.command_id,
+                        relay_channel=ack.relay_channel,
+                        accepted=ack.accepted,
+                        reported_state=ack.reported_state,
+                        error_code=ack.error_code,
+                        message=ack.message,
+                        received_at=received_at,
+                    )
+                else:
+                    snapshot = RelayStatePayload.model_validate(payload)
+                    if snapshot.station_id != station.device_code:
+                        rejection = f"station_id '{snapshot.station_id}' does not match the topic"
+                    else:
+                        await apply_relay_state(
+                            db,
+                            station_id=station.id,
+                            states={item.relay_channel: item.reported_state for item in snapshot.channels},
+                            received_at=received_at,
+                        )
+            except ValidationError as exc:
+                rejection = f"Invalid relay payload: {exc.errors(include_url=False, include_input=False)}"
+        if rejection:
+            logger.warning(f"Quarantined relay report on {topic}: {rejection}")
+        db.add(RawMqttMessage(
+            tenant_id=station.tenant_id if station else None,
+            station_id=station.id if station else None,
+            topic=topic,
+            message_id=None,
+            payload=payload,
+            validation_status="QUARANTINED" if rejection else "VALID",
+            quarantine_reason=rejection,
+            received_at=received_at,
+        ))
+        await db.commit()
+
+
+async def evaluate_alerts(db: AsyncSession, **reading_context):
+    """Run alert rules after telemetry is committed, so a failure here never loses readings."""
+    try:
+        async with alert_lock:
+            events = await evaluate_readings(db, **reading_context)
+        for event in events:
+            logger.info(f"Alert {event.state.value}: {event.title} (value={event.triggered_value})")
+    except Exception:
+        await db.rollback()
+        logger.exception("Alert evaluation failed")
+
+
 async def process_mqtt_message(topic: str, payload_raw: bytes):
     received_at = now_utc()
     try:
         payload_str = payload_raw.decode("utf-8")
         payload = json.loads(payload_str)
+        if not isinstance(payload, dict):
+            raise ValueError("payload must be a JSON object")
     except Exception as exc:
         logger.warning(f"Failed to parse JSON payload on {topic}: {exc}")
         async with SessionLocal() as db:
@@ -86,11 +188,15 @@ async def process_mqtt_message(topic: str, payload_raw: bytes):
         return
 
     msg_type = parts[5] if len(parts) >= 6 else parts[-1]
+    if msg_type == "relay":
+        if len(parts) == 7 and parts[6] in ("command_ack", "state"):
+            await process_relay_report(topic, payload, received_at)
+        return  # relay/command is our own outgoing message
     message_id = payload.get("message_id")
     station_code = payload.get("station_id") or parts[4]
 
     async with SessionLocal() as db:
-        from app.domains.registry.models import CalibrationRecord, Device, DeviceKind, DeviceStatus, Farm, Plot, SensorAssignment
+        from app.domains.registry.models import CalibrationRecord, DeviceKind, SensorAssignment
         from app.domains.telemetry.models import DeviceHealthHistory, RawMqttMessage, SensorReading
 
         # Check deduplication
@@ -103,12 +209,7 @@ async def process_mqtt_message(topic: str, payload_raw: bytes):
                 return
 
         # Find Weather Station
-        station = await db.scalar(
-            select(Device).where(
-                (Device.device_code == station_code) | (Device.id == station_code if len(station_code) == 36 else False),
-                Device.kind == DeviceKind.WEATHER_STATION,
-            )
-        )
+        station = await find_device(db, parse_uuid(parts[1]), station_code, DeviceKind.WEATHER_STATION)
         if not station:
             quarantine_reason = f"Weather Station '{station_code}' not found in registry"
             logger.warning(quarantine_reason)
@@ -165,6 +266,7 @@ async def process_mqtt_message(topic: str, payload_raw: bytes):
         # Process Weather Readings
         if msg_type == "weather":
             readings_dict = payload.get("readings", {})
+            alert_values: dict[str, float] = {}
             for key, item in readings_dict.items():
                 if isinstance(item, dict):
                     raw_val = item.get("value")
@@ -182,6 +284,9 @@ async def process_mqtt_message(topic: str, payload_raw: bytes):
                         quality_val = "out_of_bounds"
                     if not unit_val:
                         unit_val = default_u
+
+                if raw_val is not None and quality_val not in UNTRUSTED_QUALITIES:
+                    alert_values[key] = raw_val
 
                 db.add(SensorReading(
                     tenant_id=tenant_id,
@@ -213,19 +318,15 @@ async def process_mqtt_message(topic: str, payload_raw: bytes):
             ))
             await db.commit()
             logger.info(f"Ingested {len(readings_dict)} weather metrics for {station.display_name}")
+            await evaluate_alerts(
+                db, station=station, source=station, plot_id=plot_id, readings=alert_values, observed_at=observed_at
+            )
             return
 
         # Process Soil Sensor Readings
         if msg_type == "soil" or len(parts) >= 7 and parts[5] == "soil":
             sensor_code = payload.get("sensor_id") or (parts[6] if len(parts) >= 7 else None)
-            sensor = None
-            if sensor_code:
-                sensor = await db.scalar(
-                    select(Device).where(
-                        (Device.device_code == sensor_code) | (Device.id == sensor_code if len(sensor_code) == 36 else False),
-                        Device.kind == DeviceKind.SOIL_SENSOR,
-                    )
-                )
+            sensor = await find_device(db, tenant_id, sensor_code, DeviceKind.SOIL_SENSOR)
 
             if not sensor:
                 quarantine_reason = f"Soil Sensor '{sensor_code}' not found in registry"
@@ -266,6 +367,7 @@ async def process_mqtt_message(topic: str, payload_raw: bytes):
             offset_b = cal_record.offset_value if cal_record and cal_record.offset_value is not None else 0.0
 
             readings_dict = payload.get("readings", {})
+            alert_values: dict[str, float] = {}
             for key, item in readings_dict.items():
                 if isinstance(item, dict):
                     raw_val = item.get("value")
@@ -293,6 +395,9 @@ async def process_mqtt_message(topic: str, payload_raw: bytes):
                             quality_val = "out_of_bounds"
                         if not unit_val:
                             unit_val = default_u
+
+                if norm_val is not None and quality_val not in UNTRUSTED_QUALITIES:
+                    alert_values[key] = norm_val
 
                 db.add(SensorReading(
                     tenant_id=tenant_id,
@@ -324,6 +429,42 @@ async def process_mqtt_message(topic: str, payload_raw: bytes):
             ))
             await db.commit()
             logger.info(f"Ingested {len(readings_dict)} soil metrics for {sensor.display_name} (Calibrated scale={scale_a}, offset={offset_b})")
+            await evaluate_alerts(
+                db, station=station, source=sensor, plot_id=sensor_plot_id, readings=alert_values, observed_at=observed_at
+            )
+
+
+async def handle_message(topic: str, payload: bytes):
+    try:
+        await process_mqtt_message(topic, payload)
+    except Exception:
+        # run_coroutine_threadsafe would otherwise swallow this.
+        logger.exception(f"Failed to process message on {topic}")
+
+
+async def run_maintenance_once(monitoring_since: datetime):
+    """Detect what no incoming message can report: missing ACKs and silent stations."""
+    async with relay_lock, SessionLocal() as db:
+        expired = await expire_pending_commands(db, now_utc())
+        await db.commit()
+    if expired:
+        logger.warning(f"{expired} relay command(s) timed out without an ACK")
+
+    async with alert_lock, SessionLocal() as db:
+        for farm_id in await farms_with_offline_rules(db):
+            result = await check_farm_offline_devices(db, farm_id, monitoring_since=monitoring_since)
+            if result.alerts_triggered:
+                logger.warning(f"Farm {farm_id}: {result.alerts_triggered} station(s) went offline")
+
+
+async def run_maintenance():
+    monitoring_since = now_utc()
+    while True:
+        await asyncio.sleep(MAINTENANCE_INTERVAL_SECONDS)
+        try:
+            await run_maintenance_once(monitoring_since)
+        except Exception:
+            logger.exception("Maintenance run failed")
 
 
 class MqttIngestorWorker:
@@ -348,7 +489,7 @@ class MqttIngestorWorker:
     def on_message(self, client, userdata, message):
         topic = message.topic
         payload = message.payload
-        asyncio.run_coroutine_threadsafe(process_mqtt_message(topic, payload), self.loop)
+        asyncio.run_coroutine_threadsafe(handle_message(topic, payload), self.loop)
 
     def start(self):
         while True:
@@ -368,8 +509,7 @@ async def main():
     worker = MqttIngestorWorker(loop)
     worker.start()
     logger.info("MQTT Ingestion Service is running...")
-    while True:
-        await asyncio.sleep(3600)
+    await run_maintenance()
 
 
 if __name__ == "__main__":

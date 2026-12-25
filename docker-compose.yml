@@ -49,6 +49,8 @@ services:
       DURISENSE_ADMIN_PASSWORD: ${DURISENSE_ADMIN_PASSWORD:-}
       DURISENSE_ADMIN_MFA_SECRET: ${DURISENSE_ADMIN_MFA_SECRET:-}
       DURISENSE_PUBLIC_APP_URL: ${DURISENSE_PUBLIC_APP_URL:-http://127.0.0.1:4173}
+      DURISENSE_MQTT_HOST: mosquitto
+      DURISENSE_MQTT_PORT: 1883
       DURISENSE_SMTP_HOST: ${DURISENSE_SMTP_HOST:-mailpit}
       DURISENSE_SMTP_PORT: ${DURISENSE_SMTP_PORT:-1025}
       DURISENSE_SMTP_USERNAME: ${DURISENSE_SMTP_USERNAME:-}
@@ -102,6 +104,7 @@ services:
       DURISENSE_MQTT_HOST: mosquitto
       DURISENSE_MQTT_PORT: 1883
       DURISENSE_SIMULATOR_INTERVAL: 10
+      DURISENSE_SIMULATOR_RELAY_SCENARIO: ${DURISENSE_SIMULATOR_RELAY_SCENARIO:-ack}
     volumes:
       - ./backend/app:/app/app
       - ./packages:/app/packages
@@ -129,9 +132,11 @@ services:
       DURISENSE_COOKIE_SECURE: "false"
       DURISENSE_EXPOSE_DEV_TOKENS: "true"
       PYTHONPATH: "/app:/app/packages"
+      DURISENSE_SERVICES_DIR: /services
     volumes:
       - ./backend:/app
       - ./packages:/app/packages
+      - ./services:/services:ro
     networks: [app_net]
 
 networks:

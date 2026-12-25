@@ -1,17 +1,10 @@
-import os
-import sys
-from uuid import uuid4
-
-sys.path.insert(0, os.path.abspath("."))
-
-try:
-    import pytest
-except ImportError:
-    pytest = None
+import pytest
+from pydantic import ValidationError
 
 from app.domains.alerts.models import (
     AlertMetricType,
     AlertOperator,
+    AlertRule,
     AlertSeverity,
     AlertState,
 )
@@ -22,7 +15,7 @@ from app.domains.alerts.schemas import (
     NotificationPreferenceUpdate,
     ResolveAlertRequest,
 )
-from app.domains.alerts import service
+from app.domains.alerts.service import is_breach, is_recovered
 
 
 async def test_alert_enums_and_schemas():
@@ -60,42 +53,39 @@ async def test_alert_enums_and_schemas():
     assert pref_req.quiet_hours_start == "23:00"
 
 
-def test_threshold_and_hysteresis_logic():
-    # 1. Less Than rule with hysteresis
-    threshold_min = 30.0
-    hysteresis = 2.0
-
-    # Reading 28.5% is below 30.0 -> Violated
-    val1 = 28.5
-    assert val1 < threshold_min, "Should trigger violation"
-
-    # Reading 30.5% is above threshold_min (30.0), but within hysteresis (30 + 2 = 32.0) -> Not fully recovered
-    val2 = 30.5
-    assert not (val2 >= threshold_min + hysteresis), "Should still be in hysteresis band"
-
-    # Reading 32.5% is >= 32.0 -> Fully recovered and safe to auto-resolve
-    val3 = 32.5
-    assert val3 >= (threshold_min + hysteresis), "Should auto-resolve"
-
-    # 2. Greater Than rule with hysteresis
-    threshold_max = 40.0
-    hysteresis_temp = 1.5
-
-    # Reading 42.0 is above 40.0 -> Violated
-    temp1 = 42.0
-    assert temp1 > threshold_max
-
-    # Reading 39.5 is below 40.0, but still > 38.5 (40 - 1.5) -> In hysteresis band
-    temp2 = 39.5
-    assert not (temp2 <= threshold_max - hysteresis_temp)
-
-    # Reading 38.0 is <= 38.5 -> Fully recovered
-    temp3 = 38.0
-    assert temp3 <= (threshold_max - hysteresis_temp)
+def make_rule(operator, low=None, high=None, hysteresis=0.0):
+    return AlertRule(operator=operator, threshold_min=low, threshold_max=high, hysteresis=hysteresis)
 
 
-if __name__ == "__main__":
-    import asyncio
-    asyncio.run(test_alert_enums_and_schemas())
-    test_threshold_and_hysteresis_logic()
-    print("ALL ALERT TESTS PASSED OK")
+def test_breach_and_hysteresis_recovery():
+    dry = make_rule("LESS_THAN", low=30.0, hysteresis=2.0)
+    assert is_breach(dry, 28.5)
+    assert not is_breach(dry, 30.5) and not is_recovered(dry, 30.5)  # inside the hysteresis band
+    assert is_recovered(dry, 32.0)
+
+    hot = make_rule("GREATER_THAN", high=40.0, hysteresis=1.5)
+    assert is_breach(hot, 42.0)
+    assert not is_recovered(hot, 39.5)
+    assert is_recovered(hot, 38.5)
+
+    ph = make_rule("OUT_OF_RANGE", low=5.5, high=7.0, hysteresis=0.2)
+    assert is_breach(ph, 5.0) and is_breach(ph, 7.5)
+    assert not is_recovered(ph, 6.9)
+    assert is_recovered(ph, 6.0)
+
+    narrow = make_rule("OUT_OF_RANGE", low=6.0, high=6.2, hysteresis=1.0)
+    assert is_recovered(narrow, 6.1)
+
+
+@pytest.mark.parametrize("operator, threshold", [
+    ("LESS_THAN", {"threshold_max": 40.0}),
+    ("GREATER_THAN", {"threshold_min": 35.0}),
+    ("OUT_OF_RANGE", {}),
+])
+def test_rule_that_could_never_fire_is_rejected(operator, threshold):
+    with pytest.raises(ValidationError):
+        AlertRuleCreate(name="rule", metric_type="AIR_TEMP", operator=operator, **threshold)
+
+
+def test_offline_rule_needs_no_threshold():
+    AlertRuleCreate(name="offline", metric_type="OFFLINE_TIMEOUT", operator="OFFLINE_TIMEOUT", duration_seconds=300)

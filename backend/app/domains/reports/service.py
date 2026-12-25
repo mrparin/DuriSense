@@ -12,10 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import APIError
 from app.domains.alerts.models import AlertEvent, AlertSeverity, AlertState
-from app.domains.identity.models import RoleCode, User
+from app.domains.identity.models import User
 from app.domains.identity.service import audit
 from app.domains.operations.models import ActivityType, FarmActivity, RelayCommand, RelayCommandState
-from app.domains.registry.models import Device, DeviceKind, DeviceStatus, Farm, FarmMembership, Plot
+from app.domains.registry.access import check_farm_access
+from app.domains.registry.models import Device, DeviceKind, DeviceStatus, Farm, Plot
 from app.domains.reports.exporters import WorksheetSpec, build_csv_bytes, build_xlsx_bytes
 from app.domains.reports.models import (
     ExportDatasetType,
@@ -150,23 +151,6 @@ def resolve_period_bounds(
         return "monthly", actual_start, actual_end
     actual_start = ensure_utc(start_date) if start_date else (actual_end - timedelta(hours=24))
     return "daily", actual_start, actual_end
-
-
-async def check_farm_access(db: AsyncSession, farm_id: UUID, user: User) -> Farm | None:
-    is_admin = any(role.code == RoleCode.ADMIN for role in user.roles)
-    if is_admin:
-        return await db.scalar(select(Farm).where(Farm.id == farm_id))
-
-    membership = await db.scalar(
-        select(FarmMembership).where(
-            FarmMembership.farm_id == farm_id,
-            FarmMembership.user_id == user.id,
-            FarmMembership.active.is_(True),
-        )
-    )
-    if not membership:
-        return None
-    return await db.scalar(select(Farm).where(Farm.id == farm_id))
 
 
 async def _validate_plot_and_device(

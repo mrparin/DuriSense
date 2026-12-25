@@ -1,3 +1,4 @@
+from packages.contracts.relay import RelayAckPayload, RelayChannelState, RelayCommandMessage, RelayStatePayload
 from packages.contracts.telemetry import (
     DeviceStatusPayload,
     METRIC_RANGE_LIMITS,
@@ -12,6 +13,10 @@ __all__ = [
     "METRIC_RANGE_LIMITS",
     "QualityFlag",
     "ReadingItem",
+    "RelayAckPayload",
+    "RelayChannelState",
+    "RelayCommandMessage",
+    "RelayStatePayload",
     "SoilPayloadV2",
     "WeatherPayloadV2",
 ]

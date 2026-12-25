@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.domains.alerts.models import AlertSeverity, AlertState
 
@@ -19,6 +19,19 @@ class AlertRuleCreate(BaseModel):
     notify_channels: list[str] = Field(default=["IN_APP"])
     plot_id: UUID | None = None
     station_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def threshold_matches_operator(self):
+        """Reject rules that could never fire."""
+        if "OFFLINE_TIMEOUT" in (self.metric_type, self.operator):
+            return self
+        if self.operator == "LESS_THAN" and self.threshold_min is None:
+            raise ValueError("LESS_THAN requires threshold_min")
+        if self.operator == "GREATER_THAN" and self.threshold_max is None:
+            raise ValueError("GREATER_THAN requires threshold_max")
+        if self.operator == "OUT_OF_RANGE" and self.threshold_min is None and self.threshold_max is None:
+            raise ValueError("OUT_OF_RANGE requires threshold_min or threshold_max")
+        return self
 
 
 class AlertRuleUpdate(BaseModel):

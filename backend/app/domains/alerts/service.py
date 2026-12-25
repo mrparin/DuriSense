@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import logging
 from uuid import UUID
 
@@ -27,30 +27,15 @@ from app.domains.alerts.schemas import (
     ResolveAlertRequest,
 )
 from app.domains.identity.models import RoleCode, User
-from app.domains.registry.models import Device, Farm, FarmMembership, Plot
+from app.domains.registry.access import check_farm_access
+from app.domains.registry.models import Device, DeviceKind, Farm, FarmMembership
+from app.domains.telemetry.models import SensorReading
 
 logger = logging.getLogger("durisense-alerts")
 
 
 def now_utc() -> datetime:
     return datetime.now(timezone.utc)
-
-
-async def check_farm_access(db: AsyncSession, farm_id: UUID, user: User) -> Farm | None:
-    is_admin = any(role.code == RoleCode.ADMIN for role in user.roles)
-    if is_admin:
-        return await db.scalar(select(Farm).where(Farm.id == farm_id))
-
-    membership = await db.scalar(
-        select(FarmMembership).where(
-            FarmMembership.farm_id == farm_id,
-            FarmMembership.user_id == user.id,
-        )
-    )
-    if not membership:
-        return None
-
-    return await db.scalar(select(Farm).where(Farm.id == farm_id))
 
 
 # ==================== Alert Rules ====================
@@ -415,7 +400,10 @@ async def get_user_notification_inbox(
         farm_ids = (await db.scalars(select(Farm.id))).all()
     else:
         farm_ids = (await db.scalars(
-            select(FarmMembership.farm_id).where(FarmMembership.user_id == user.id)
+            select(FarmMembership.farm_id).where(
+                FarmMembership.user_id == user.id,
+                FarmMembership.active.is_(True),
+            )
         )).all()
 
     if not farm_ids:
@@ -524,92 +512,160 @@ async def update_notification_preferences(
 
 # ==================== Evaluation Engine ====================
 
-async def evaluate_sensor_value(
+# Ingested metric_key -> AlertRule.metric_type
+METRIC_KEY_TO_RULE_TYPE = {
+    "soil_moisture": AlertMetricType.SOIL_MOISTURE.value,
+    "soil_ec": AlertMetricType.SOIL_EC.value,
+    "soil_ph": AlertMetricType.SOIL_PH.value,
+    "soil_temperature": AlertMetricType.SOIL_TEMP.value,
+    "air_temperature": AlertMetricType.AIR_TEMP.value,
+    "air_relative_humidity": AlertMetricType.AIR_HUMIDITY.value,
+}
+
+# A faulty sensor must neither raise nor resolve an agronomic alert.
+UNTRUSTED_QUALITIES = ("out_of_bounds", "error", "missing", "suspect")
+
+
+def is_breach(rule: AlertRule, value: float) -> bool:
+    low = rule.threshold_min is not None and value < rule.threshold_min
+    high = rule.threshold_max is not None and value > rule.threshold_max
+    if rule.operator == AlertOperator.LESS_THAN:
+        return low
+    if rule.operator == AlertOperator.GREATER_THAN:
+        return high
+    return rule.operator == AlertOperator.OUT_OF_RANGE and (low or high)
+
+
+def is_recovered(rule: AlertRule, value: float) -> bool:
+    """True once the value is back in range by at least the hysteresis margin."""
+    margin = rule.hysteresis or 0.0
+    above_min = rule.threshold_min is None or value >= rule.threshold_min + margin
+    below_max = rule.threshold_max is None or value <= rule.threshold_max - margin
+    if rule.operator == AlertOperator.LESS_THAN:
+        return above_min
+    if rule.operator == AlertOperator.GREATER_THAN:
+        return below_max
+    if (
+        rule.threshold_min is not None
+        and rule.threshold_max is not None
+        and rule.threshold_max - rule.threshold_min < 2 * margin
+    ):
+        return not is_breach(rule, value)  # The margins overlap, so no value could satisfy both.
+    return above_min and below_max
+
+
+def _trusted_readings(source: Device, metric_key: str):
+    source_filter = (
+        SensorReading.sensor_id == source.id
+        if source.kind == DeviceKind.SOIL_SENSOR
+        else and_(SensorReading.station_id == source.id, SensorReading.sensor_id.is_(None))
+    )
+    return select(SensorReading).where(
+        SensorReading.tenant_id == source.tenant_id,
+        SensorReading.farm_id == source.farm_id,
+        source_filter,
+        SensorReading.metric_key == metric_key,
+        SensorReading.normalized_value.is_not(None),
+        SensorReading.quality.not_in(UNTRUSTED_QUALITIES),
+    )
+
+
+async def _breach_lasted(
+    db: AsyncSession, rule: AlertRule, source: Device, metric_key: str, observed_at: datetime
+) -> bool:
+    """Whether the value stayed in breach for rule.duration_seconds, so a single spike does not alert."""
+    if rule.duration_seconds <= 0:
+        return True
+    window_start = observed_at - timedelta(seconds=rule.duration_seconds)
+    readings = _trusted_readings(source, metric_key)
+    before_window = await db.scalar(
+        readings.where(SensorReading.observed_at <= window_start)
+        .order_by(desc(SensorReading.observed_at)).limit(1)
+    )
+    if before_window is None or not is_breach(rule, before_window.normalized_value):
+        return False
+    in_window = (await db.scalars(readings.with_only_columns(SensorReading.normalized_value).where(
+        SensorReading.observed_at > window_start,
+        SensorReading.observed_at <= observed_at,
+    ))).all()
+    return all(is_breach(rule, value) for value in in_window)
+
+
+async def evaluate_readings(
     db: AsyncSession,
-    farm_id: UUID,
-    metric_type: str,
-    value: float,
-    plot_id: UUID | None = None,
-    station_id: UUID | None = None,
+    *,
+    station: Device,
+    source: Device,
+    plot_id: UUID | None,
+    readings: dict[str, float],
+    observed_at: datetime,
 ) -> list[AlertEvent]:
-    """Evaluates incoming reading against active rules and triggers or resolves events."""
+    """Evaluate one stored telemetry message against the farm's active rules.
+
+    `source` is the device that measured the values: the station itself or a soil sensor. Events are
+    tracked per rule and source, so a wet plot cannot resolve the alert of a dry one.
+    Callers must not run this concurrently, or the same breach could open two events.
+    """
+    metric_keys = {METRIC_KEY_TO_RULE_TYPE[key]: key for key in readings if key in METRIC_KEY_TO_RULE_TYPE}
+    if not metric_keys:
+        return []
     rules = (await db.scalars(
         select(AlertRule).where(
-            AlertRule.farm_id == farm_id,
+            AlertRule.farm_id == source.farm_id,
             AlertRule.is_active.is_(True),
-            AlertRule.metric_type == metric_type,
+            AlertRule.metric_type.in_(list(metric_keys)),
+            AlertRule.operator != AlertOperator.OFFLINE_TIMEOUT.value,
         )
     )).all()
 
-    created_or_updated: list[AlertEvent] = []
+    changed: list[AlertEvent] = []
     now = now_utc()
-
     for rule in rules:
-        # Check plot/station match if specified
-        if rule.plot_id and plot_id and rule.plot_id != plot_id:
+        if rule.plot_id and rule.plot_id != plot_id:
             continue
-        if rule.station_id and station_id and rule.station_id != station_id:
+        if rule.station_id and rule.station_id != station.id:
             continue
+        metric_key = metric_keys[rule.metric_type]
+        value = readings[metric_key]
+        newer = await db.scalar(
+            _trusted_readings(source, metric_key).with_only_columns(SensorReading.id)
+            .where(SensorReading.observed_at > observed_at).limit(1)
+        )
+        if newer:
+            continue  # Delayed message: it no longer describes the current condition.
 
-        violated = False
-        if rule.operator == "LESS_THAN" and rule.threshold_min is not None:
-            if value < rule.threshold_min:
-                violated = True
-        elif rule.operator == "GREATER_THAN" and rule.threshold_max is not None:
-            if value > rule.threshold_max:
-                violated = True
-        elif rule.operator == "OUT_OF_RANGE":
-            if (rule.threshold_min is not None and value < rule.threshold_min) or \
-               (rule.threshold_max is not None and value > rule.threshold_max):
-                violated = True
-
-        existing_open = await db.scalar(
+        open_event = await db.scalar(
             select(AlertEvent).where(
                 AlertEvent.rule_id == rule.id,
+                AlertEvent.source_device_id == source.id,
                 AlertEvent.state.in_([AlertState.OPEN, AlertState.ACKNOWLEDGED]),
-            )
+            ).limit(1)
         )
-
-        if violated:
-            if not existing_open:
-                new_event = AlertEvent(
+        if open_event is None:
+            if is_breach(rule, value) and await _breach_lasted(db, rule, source, metric_key, observed_at):
+                event = AlertEvent(
                     tenant_id=rule.tenant_id,
                     farm_id=rule.farm_id,
                     rule_id=rule.id,
-                    station_id=station_id or rule.station_id,
-                    plot_id=plot_id or rule.plot_id,
+                    station_id=station.id,
+                    source_device_id=source.id,
+                    plot_id=plot_id,
                     severity=rule.severity,
                     state=AlertState.OPEN,
                     triggered_value=value,
                     title=f"แจ้งเตือน: {rule.name}",
-                    message=f"ตรวจพบค่า {metric_type} = {value:.1f} เกินขีดจำกัดที่กำหนดไว้ ({rule.operator})",
+                    message=f"{source.display_name} ตรวจพบค่า {rule.metric_type} = {value:.1f} เกินขีดจำกัดที่กำหนดไว้ ({rule.operator})",
                     created_at=now,
                 )
-                db.add(new_event)
-                created_or_updated.append(new_event)
-        else:
-            # Check hysteresis before auto-resolving
-            if existing_open:
-                within_hysteresis = False
-                if rule.operator == "LESS_THAN" and rule.threshold_min is not None:
-                    # Must be above threshold_min + hysteresis to resolve
-                    if value >= (rule.threshold_min + rule.hysteresis):
-                        within_hysteresis = True
-                elif rule.operator == "GREATER_THAN" and rule.threshold_max is not None:
-                    # Must be below threshold_max - hysteresis to resolve
-                    if value <= (rule.threshold_max - rule.hysteresis):
-                        within_hysteresis = True
-                else:
-                    within_hysteresis = True
+                db.add(event)
+                changed.append(event)
+        elif not is_breach(rule, value) and is_recovered(rule, value):
+            open_event.state = AlertState.RESOLVED
+            open_event.resolved_at = now
+            open_event.resolve_reason = f"ค่าเซนเซอร์กลับสู่ภาวะปกติ ({value:.1f})"
+            open_event.updated_at = now
+            changed.append(open_event)
 
-                if within_hysteresis:
-                    existing_open.state = AlertState.RESOLVED
-                    existing_open.resolved_at = now
-                    existing_open.resolve_reason = f"ค่าเซนเซอร์กลับสู่ภาวะปกติ ({value:.1f})"
-                    existing_open.updated_at = now
-                    created_or_updated.append(existing_open)
-
-    if created_or_updated:
+    if changed:
         await db.commit()
-
-    return created_or_updated
+    return changed

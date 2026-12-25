@@ -252,6 +252,20 @@ export function AlertsManager() {
       addToast("error", "กรอกข้อมูลไม่ครบ", "กรุณาระบุชื่อกฎแจ้งเตือน");
       return;
     }
+    if (ruleMetric !== "OFFLINE_TIMEOUT" && ruleOperator !== "OFFLINE_TIMEOUT") {
+      const missing =
+        ruleOperator === "LESS_THAN" && !thresholdMin
+          ? "ค่าต่ำสุด"
+          : ruleOperator === "GREATER_THAN" && !thresholdMax
+            ? "ค่าสูงสุด"
+            : ruleOperator === "OUT_OF_RANGE" && !thresholdMin && !thresholdMax
+              ? "ค่าต่ำสุดหรือค่าสูงสุด"
+              : null;
+      if (missing) {
+        addToast("error", "กรอกข้อมูลไม่ครบ", `กรุณาระบุ${missing} ไม่เช่นนั้นกฎนี้จะไม่แจ้งเตือน`);
+        return;
+      }
+    }
     setIsSubmitting(true);
     try {
       const channels = ["IN_APP"];

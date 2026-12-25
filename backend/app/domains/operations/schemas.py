@@ -26,6 +26,13 @@ class RelayChannelResponse(BaseModel):
     active_duration_seconds: int | None = None
     auto_off_at: datetime | None = None
     remaining_seconds: int | None = None
+    # Latest command, so the UI can follow PENDING to its outcome.
+    command_id: UUID | None = None
+    command_state: RelayCommandState | None = None
+    failure_reason: str | None = None
+    # False: reported_state is only the last known value and must be shown as unknown.
+    state_confirmed: bool = True
+    can_control: bool = False
 
 
 class DispatchRelayCommandRequest(BaseModel):
@@ -44,9 +51,8 @@ class RelayCommandResponse(BaseModel):
     state: RelayCommandState
     failure_reason: str | None
     created_at: datetime
+    expires_at: datetime
     acknowledged_at: datetime | None
-    auto_off_at: datetime | None = None
-    remaining_seconds: int | None = None
 
 
 class FarmActivityCreate(BaseModel):

@@ -1,0 +1,245 @@
+"""Messages go through the real ingestor entry point, so a missing hook-up fails here."""
+
+from copy import deepcopy
+from datetime import datetime, timedelta, timezone
+import importlib.util
+import json
+import os
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import pytest
+from sqlalchemy import select
+
+from app.db.session import SessionLocal
+from app.domains.alerts.models import AlertEvent
+from app.domains.registry.models import Device
+from app.domains.telemetry.models import RawMqttMessage, SensorReading
+
+from .test_auth import REGISTRATION, login, register_and_activate
+from .test_operations import relay, send, set_up_station
+from .test_registry import mutation_headers
+
+SERVICES_DIR = Path(os.environ.get("DURISENSE_SERVICES_DIR", Path(__file__).parents[2] / "services"))
+
+
+@pytest.fixture(scope="module")
+def ingestor():
+    spec = importlib.util.spec_from_file_location("mqtt_ingestor", SERVICES_DIR / "mqtt-ingestor" / "main.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+async def add_station(client, headers, farm, plot_name, code):
+    plot = (await client.post(
+        f"/api/v1/farms/{farm['id']}/plots", json={"name": plot_name, "area_rai": 5.0}, headers=headers
+    )).json()
+    common = {"farm_id": farm["id"], "plot_id": plot["id"]}
+    station = await client.post("/api/v1/weather-stations", json={
+        **common, "device_code": f"WS-{code}", "display_name": f"Station {code}", "model": "WS",
+    }, headers=headers)
+    sensor = await client.post("/api/v1/soil-sensors", json={
+        **common, "device_code": f"SOIL-{code}", "display_name": f"Sensor {code}",
+        "sensor_type": "SOIL_7_IN_1", "modbus_address": 1,
+    }, headers=headers)
+    assert (station.status_code, sensor.status_code) == (201, 201)
+    return {
+        "station": station.json(), "sensor": sensor.json(), "plot": plot,
+        "topic": f"durian/{farm['tenant_id']}/{farm['id']}/{plot['id']}/WS-{code}",
+    }
+
+
+async def set_up_farm(client, registration=None):
+    await register_and_activate(client, registration)
+    email = (registration or REGISTRATION)["email"]
+    headers = mutation_headers((await login(client, email=email)).json()["csrf_token"])
+    return (await client.get("/api/v1/farms")).json()[0], headers
+
+
+async def create_rule(client, headers, farm, **overrides):
+    rule = {
+        "name": "ดินแห้ง", "metric_type": "SOIL_MOISTURE", "operator": "LESS_THAN",
+        "threshold_min": 30.0, "hysteresis": 2.0, **overrides,
+    }
+    response = await client.post(f"/api/v1/farms/{farm['id']}/alerts/rules", json=rule, headers=headers)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+async def publish(ingestor, topic, payload):
+    await ingestor.process_mqtt_message(topic, json.dumps(payload).encode())
+
+
+async def report_moisture(ingestor, site, value, at=None, **item):
+    await publish(ingestor, f"{site['topic']}/soil/{site['sensor']['device_code']}", {
+        "schema_version": "2.0", "message_id": uuid4().hex, "station_id": site["station"]["device_code"],
+        "sensor_id": site["sensor"]["device_code"],
+        "observed_at": (at or datetime.now(timezone.utc)).isoformat(),
+        "readings": {"soil_moisture": {"value": value, "unit": "%", **item}},
+    })
+
+
+async def alert_states(client, farm):
+    events = (await client.get(f"/api/v1/farms/{farm['id']}/alerts/events")).json()
+    return sorted((event["plot_id"], event["state"]) for event in events)
+
+
+async def test_dry_plot_alerts_and_is_not_resolved_by_a_wet_plot(client, ingestor):
+    farm, headers = await set_up_farm(client)
+    dry = await add_station(client, headers, farm, "Dry", "A")
+    wet = await add_station(client, headers, farm, "Wet", "B")
+    await create_rule(client, headers, farm)
+    plot_id = dry["plot"]["id"]
+
+    await report_moisture(ingestor, dry, 25.0)
+    await report_moisture(ingestor, dry, 24.0)
+    await report_moisture(ingestor, wet, 55.0)
+    assert await alert_states(client, farm) == [(plot_id, "OPEN")]
+    assert len((await client.get("/api/v1/notifications/inbox")).json()) == 1
+
+    await report_moisture(ingestor, dry, 31.0)  # above the threshold, inside the hysteresis band
+    assert await alert_states(client, farm) == [(plot_id, "OPEN")]
+    await report_moisture(ingestor, dry, 33.0)
+    assert await alert_states(client, farm) == [(plot_id, "RESOLVED")]
+
+
+async def test_series_can_be_limited_to_one_device(client, ingestor):
+    farm, headers = await set_up_farm(client)
+    dry = await add_station(client, headers, farm, "Dry", "A")
+    wet = await add_station(client, headers, farm, "Wet", "B")
+    await report_moisture(ingestor, dry, 20.0)
+    await report_moisture(ingestor, wet, 60.0)
+
+    async def series(**params):
+        response = await client.get(
+            f"/api/v1/farms/{farm['id']}/telemetry/series",
+            params={"metric_key": "soil_moisture", "interval": "1d", **params},
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        return body["device_id"], [point["value"] for point in body["points"]]
+
+    assert await series(device_id=dry["sensor"]["id"]) == (dry["sensor"]["id"], [20.0])
+    assert await series(device_id=wet["sensor"]["id"]) == (wet["sensor"]["id"], [60.0])
+    assert await series() == (None, [40.0])
+
+
+async def test_alert_waits_for_the_configured_duration(client, ingestor):
+    farm, headers = await set_up_farm(client)
+    site = await add_station(client, headers, farm, "Dry", "A")
+    await create_rule(client, headers, farm, duration_seconds=300)
+    start = datetime.now(timezone.utc) - timedelta(minutes=30)
+
+    async def at(second, value):
+        await report_moisture(ingestor, site, value, start + timedelta(seconds=second))
+        return [state for _, state in await alert_states(client, farm)]
+
+    assert await at(0, 25.0) == []
+    assert await at(200, 40.0) == []  # recovery restarts the clock
+    assert await at(240, 25.0) == []
+    assert await at(400, 25.0) == []
+    assert await at(560, 25.0) == ["OPEN"]
+
+
+async def test_faulty_and_delayed_readings_do_not_change_alerts(client, ingestor):
+    farm, headers = await set_up_farm(client)
+    site = await add_station(client, headers, farm, "Dry", "A")
+    await create_rule(client, headers, farm)
+
+    await report_moisture(ingestor, site, -5.0)  # out of physical range
+    await report_moisture(ingestor, site, 10.0, quality="error")
+    assert await alert_states(client, farm) == []
+    await report_moisture(ingestor, site, 50.0)
+    await report_moisture(ingestor, site, 10.0, datetime.now(timezone.utc) - timedelta(hours=1))
+    assert await alert_states(client, farm) == []
+
+
+async def test_weather_reading_triggers_only_the_rules_plot(client, ingestor):
+    farm, headers = await set_up_farm(client)
+    hot = await add_station(client, headers, farm, "Hot", "A")
+    other = await add_station(client, headers, farm, "Other", "B")
+    await create_rule(
+        client, headers, farm, metric_type="AIR_TEMP", operator="GREATER_THAN",
+        threshold_min=None, threshold_max=38.0, plot_id=hot["plot"]["id"],
+    )
+    for site in (other, hot):
+        await publish(ingestor, f"{site['topic']}/weather", {
+            "message_id": uuid4().hex, "station_id": site["station"]["device_code"],
+            "observed_at": datetime.now(timezone.utc).isoformat(),
+            "readings": {"air_temperature": {"value": 41.0, "unit": "degC"}},
+        })
+    assert await alert_states(client, farm) == [(hot["plot"]["id"], "OPEN")]
+
+
+async def test_same_device_code_in_two_tenants_is_routed_by_topic(client, ingestor):
+    farm_a, headers = await set_up_farm(client)
+    await add_station(client, headers, farm_a, "Plot", "A")
+    client.cookies.clear()
+    second = deepcopy(REGISTRATION)
+    second.update({"email": "farmer2@example.com", "farm_name": "Orchard Two"})
+    farm_b, headers = await set_up_farm(client, second)
+    site_b = await add_station(client, headers, farm_b, "Plot", "A")
+
+    await report_moisture(ingestor, site_b, 40.0)
+    async with SessionLocal() as db:
+        readings = (await db.scalars(select(SensorReading))).all()
+        assert [str(reading.farm_id) for reading in readings] == [farm_b["id"]]
+
+
+async def test_maintenance_raises_and_resolves_offline_alerts(client, ingestor):
+    farm, headers = await set_up_farm(client)
+    site = await add_station(client, headers, farm, "Plot", "A")
+    await create_rule(
+        client, headers, farm, name="offline", metric_type="OFFLINE_TIMEOUT",
+        operator="OFFLINE_TIMEOUT", threshold_min=None, duration_seconds=300,
+    )
+    now = datetime.now(timezone.utc)
+    async with SessionLocal() as db:
+        (await db.get(Device, UUID(site["station"]["id"]))).created_at = now - timedelta(days=1)
+        await db.commit()
+    await report_moisture(ingestor, site, 40.0, now - timedelta(minutes=10))
+
+    await ingestor.run_maintenance_once(now)  # just started: the silence may be our own outage
+    assert await alert_states(client, farm) == []
+    long_running = now - timedelta(hours=1)
+    await ingestor.run_maintenance_once(long_running)
+    await ingestor.run_maintenance_once(long_running)
+    assert [state for _, state in await alert_states(client, farm)] == ["OPEN"]
+
+    await ingestor.run_maintenance_once(now)  # a restart must not hide a real outage
+    assert [state for _, state in await alert_states(client, farm)] == ["OPEN"]
+    await report_moisture(ingestor, site, 40.0)
+    await ingestor.run_maintenance_once(long_running)
+    assert [state for _, state in await alert_states(client, farm)] == ["RESOLVED"]
+
+
+async def test_relay_ack_and_state_topics_update_the_channel(client, ingestor, sent_relay_messages):
+    farm_id, headers, (ch1, *_) = await set_up_station(client)
+    command = (await send(client, farm_id, ch1, headers)).json()
+    base = sent_relay_messages[0][0].removesuffix("/command")
+    ack = {
+        "command_id": command["id"], "accepted": True, "relay_channel": 1,
+        "reported_state": "ON", "executed_at": datetime.now(timezone.utc).isoformat(), "error_code": None,
+    }
+
+    foreign = base.replace(base.split("/")[1], str(uuid4()))
+    await publish(ingestor, f"{foreign}/command_ack", ack)
+    await publish(ingestor, f"{base}/command_ack", {**ack, "reported_state": None})
+    await publish(ingestor, f"{base}/command", sent_relay_messages[0][1])
+    assert (await relay(client, farm_id, ch1))["command_state"] == "PENDING"
+
+    await publish(ingestor, f"{base}/command_ack", ack)
+    on = await relay(client, farm_id, ch1)
+    assert (on["command_state"], on["reported_state"]) == ("ACKNOWLEDGED", "ON")
+
+    await publish(ingestor, f"{base}/state", {
+        "station_id": "WS-ZONEA-01", "observed_at": datetime.now(timezone.utc).isoformat(),
+        "channels": [{"relay_channel": 1, "reported_state": "OFF"}],
+    })
+    assert (await relay(client, farm_id, ch1))["reported_state"] == "OFF"
+
+    async with SessionLocal() as db:
+        statuses = (await db.scalars(select(RawMqttMessage.validation_status))).all()
+        assert sorted(statuses) == ["QUARANTINED", "QUARANTINED", "VALID", "VALID"]
+        assert await db.scalar(select(AlertEvent)) is None

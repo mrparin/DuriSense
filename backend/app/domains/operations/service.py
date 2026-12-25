@@ -1,17 +1,25 @@
-from datetime import datetime, timedelta, timezone
+import asyncio
+from dataclasses import dataclass
+from datetime import datetime, timezone
 import json
 import logging
 from uuid import UUID
 
-try:
-    from paho.mqtt import publish as mqtt_publish
-except ImportError:
-    mqtt_publish = None
+from paho.mqtt import publish as mqtt_publish
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domains.identity.models import RoleCode, User
-from app.domains.operations.models import ActivityType, FarmActivity, RelayChannel, RelayCommand, RelayCommandEvent, RelayCommandState
+from app.api.errors import APIError
+from app.core.config import get_settings
+from app.domains.identity.models import User
+from app.domains.operations.models import FarmActivity, RelayChannel, RelayCommand, RelayCommandEvent, RelayCommandState
+from app.domains.operations.relay_reports import (
+    ensure_utc,
+    expire_pending_commands,
+    is_state_confirmed,
+    latest_commands,
+    pulse_deadline,
+)
 from app.domains.operations.schemas import (
     DispatchRelayCommandRequest,
     FarmActivityCreate,
@@ -19,34 +27,16 @@ from app.domains.operations.schemas import (
     RelayChannelResponse,
     RelayCommandResponse,
 )
-from app.domains.registry.models import Device, DeviceKind, DeviceStatus, Farm, FarmMembership, Plot
+from app.domains.registry.access import can_control_relays, check_farm_access
+from app.domains.registry.models import Device, DeviceKind, DeviceStatus, Farm, Plot
+
+MQTT_PUBLISH_TIMEOUT_SECONDS = 5
 
 logger = logging.getLogger("durisense-operations")
 
 
 def now_utc() -> datetime:
     return datetime.now(timezone.utc)
-
-
-def ensure_utc(dt: datetime) -> datetime:
-    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
-
-
-async def check_farm_access(db: AsyncSession, farm_id: UUID, user: User) -> Farm | None:
-    is_admin = any(role.code == RoleCode.ADMIN for role in user.roles)
-    if is_admin:
-        return await db.scalar(select(Farm).where(Farm.id == farm_id))
-
-    membership = await db.scalar(
-        select(FarmMembership).where(
-            FarmMembership.farm_id == farm_id,
-            FarmMembership.user_id == user.id,
-        )
-    )
-    if not membership:
-        return None
-
-    return await db.scalar(select(Farm).where(Farm.id == farm_id))
 
 
 async def ensure_default_relay_channels(db: AsyncSession, farm_id: UUID) -> list[RelayChannel]:
@@ -108,39 +98,15 @@ async def get_farm_relay_channels(db: AsyncSession, farm_id: UUID, user: User) -
     if not farm:
         return None
 
-    channels = await ensure_default_relay_channels(db, farm_id)
     now = now_utc()
-    updated = False
-    active_timer_info: dict[UUID, tuple[int, datetime, int]] = {}
-
-    for ch in channels:
-        if ch.reported_state == "ON" and ch.last_command_at:
-            cmd_at = ensure_utc(ch.last_command_at)
-            last_cmd = await db.scalar(
-                select(RelayCommand)
-                .where(RelayCommand.channel_id == ch.id)
-                .order_by(desc(RelayCommand.created_at))
-                .limit(1)
-            )
-            if last_cmd and last_cmd.duration_seconds and last_cmd.target_state == "ON":
-                elapsed = (now - cmd_at).total_seconds()
-                if elapsed >= last_cmd.duration_seconds:
-                    ch.reported_state = "OFF"
-                    ch.desired_state = "OFF"
-                    db.add(RelayCommandEvent(
-                        command_id=last_cmd.id,
-                        event_type="AUTO_SHUTOFF",
-                        details=f"Pulse timer ({last_cmd.duration_seconds}s) expired. Relay automatically turned OFF.",
-                        created_at=now,
-                    ))
-                    updated = True
-                else:
-                    auto_off = cmd_at + timedelta(seconds=last_cmd.duration_seconds)
-                    rem_sec = max(1, int(round(last_cmd.duration_seconds - elapsed)))
-                    active_timer_info[ch.id] = (last_cmd.duration_seconds, auto_off, rem_sec)
-
-    if updated:
+    if await expire_pending_commands(db, now, farm_id=farm_id):
         await db.commit()
+
+    channels = await ensure_default_relay_channels(db, farm_id)
+    channel_ids = [ch.id for ch in channels]
+    latest = await latest_commands(db, channel_ids)
+    executed = await latest_commands(db, channel_ids, executed_only=True)
+    can_control = await can_control_relays(db, farm_id, user)
 
     plots = {p.id: p.name for p in (await db.scalars(select(Plot).where(Plot.farm_id == farm_id))).all()}
     stations = {d.id: d for d in (await db.scalars(select(Device).where(Device.farm_id == farm_id))).all()}
@@ -148,7 +114,8 @@ async def get_farm_relay_channels(db: AsyncSession, farm_id: UUID, user: User) -
     res: list[RelayChannelResponse] = []
     for ch in channels:
         st = stations.get(ch.station_id)
-        timer_tuple = active_timer_info.get(ch.id)
+        command = latest.get(ch.id)
+        deadline = pulse_deadline(executed.get(ch.id)) if ch.reported_state == "ON" else None
         res.append(RelayChannelResponse(
             id=ch.id,
             farm_id=ch.farm_id,
@@ -164,122 +131,145 @@ async def get_farm_relay_channels(db: AsyncSession, farm_id: UUID, user: User) -
             reported_state=ch.reported_state,
             last_command_at=ensure_utc(ch.last_command_at) if ch.last_command_at else None,
             last_ack_at=ensure_utc(ch.last_ack_at) if ch.last_ack_at else None,
-            active_duration_seconds=timer_tuple[0] if timer_tuple else None,
-            auto_off_at=timer_tuple[1] if timer_tuple else None,
-            remaining_seconds=timer_tuple[2] if timer_tuple else None,
+            active_duration_seconds=executed[ch.id].duration_seconds if deadline else None,
+            auto_off_at=deadline,
+            remaining_seconds=max(0, round((deadline - now).total_seconds())) if deadline else None,
+            command_id=command.id if command else None,
+            command_state=command.state if command else None,
+            failure_reason=command.failure_reason if command else None,
+            state_confirmed=is_state_confirmed(ch, command, deadline, now),
+            can_control=can_control,
         ))
 
     return res
 
 
-async def dispatch_relay_command(
+@dataclass
+class IssuedRelayCommand:
+    command: RelayCommand
+    topic: str
+    payload: dict
+
+
+async def issue_relay_command(
     db: AsyncSession,
     farm_id: UUID,
     channel_id: UUID,
     req: DispatchRelayCommandRequest,
     user: User,
-) -> RelayCommandResponse | None:
+) -> IssuedRelayCommand | None:
+    """Create a PENDING command. The caller commits before sending it, so a fast ACK finds the row."""
     farm = await check_farm_access(db, farm_id, user)
     if not farm:
         return None
+    if not await can_control_relays(db, farm_id, user):
+        raise APIError(403, "RELAY_CONTROL_FORBIDDEN", "Relay control permission is required")
 
+    # The row lock makes concurrent requests for one channel queue up behind the pending check.
     channel = await db.scalar(
         select(RelayChannel).where(
             RelayChannel.id == channel_id,
             RelayChannel.farm_id == farm_id,
-        )
+        ).with_for_update()
     )
     if not channel:
         return None
 
-    station = await db.scalar(select(Device).where(Device.id == channel.station_id))
-    station_code = station.device_code if station else "STATION-01"
-    plot_id_str = str(channel.plot_id) if channel.plot_id else "unassigned"
-
-    # Create command record
     now = now_utc()
+    await expire_pending_commands(db, now, farm_id=farm_id)
+    await db.flush()
+    pending = await db.scalar(select(RelayCommand.id).where(
+        RelayCommand.channel_id == channel.id,
+        RelayCommand.state == RelayCommandState.PENDING,
+    ).limit(1))
+    if pending:
+        raise APIError(409, "RELAY_COMMAND_PENDING", "The previous command is still waiting for the device")
+
+    station = await db.scalar(select(Device).where(Device.id == channel.station_id))
     command = RelayCommand(
         tenant_id=farm.tenant_id,
         farm_id=farm.id,
         channel_id=channel.id,
         issued_by_id=user.id,
         target_state=req.target_state,
-        duration_seconds=req.duration_seconds,
+        duration_seconds=req.duration_seconds if req.target_state == "ON" else None,
         state=RelayCommandState.PENDING,
         created_at=now,
     )
     db.add(command)
     await db.flush()
-
-    # Create Event
-    event = RelayCommandEvent(
+    db.add(RelayCommandEvent(
         command_id=command.id,
         event_type="ISSUED",
         details=f"Command issued by {user.email}: Set Ch {channel.channel_number} ({channel.display_name}) to {req.target_state}",
         created_at=now,
-    )
-    db.add(event)
-
-    # Update channel desired state
+    ))
     channel.desired_state = req.target_state
     channel.last_command_at = now
 
-    await db.commit()
-    await db.refresh(command)
+    plot_segment = str(channel.plot_id) if channel.plot_id else "unassigned"
+    return IssuedRelayCommand(
+        command=command,
+        topic=f"durian/{farm.tenant_id}/{farm.id}/{plot_segment}/{station.device_code}/relay/command",
+        payload={
+            "schema_version": "1.0",
+            "command_id": str(command.id),
+            "type": "SET_RELAY",
+            "relay_channel": channel.channel_number,
+            "desired_state": command.target_state,
+            "duration_seconds": command.duration_seconds,
+            "issued_at": now.isoformat(),
+            "expires_at": command.expires_at.isoformat(),
+        },
+    )
 
-    # Publish MQTT Relay Command to Broker
-    mqtt_payload = {
-        "command_id": str(command.id),
-        "station_id": station_code,
-        "channel_number": channel.channel_number,
-        "target_state": req.target_state,
-        "duration_seconds": req.duration_seconds,
-        "issued_at": now.isoformat(),
-    }
-    topic = f"durian/{farm.tenant_id}/{farm.id}/{plot_id_str}/{station_code}/relay/command"
+
+async def publish_relay_message(topic: str, payload: dict) -> None:
+    settings = get_settings()
+    await asyncio.wait_for(
+        asyncio.to_thread(
+            mqtt_publish.single,
+            topic,
+            payload=json.dumps(payload),
+            hostname=settings.mqtt_host,
+            port=settings.mqtt_port,
+            qos=1,
+        ),
+        timeout=MQTT_PUBLISH_TIMEOUT_SECONDS,
+    )
+
+
+async def send_relay_command(db: AsyncSession, issued: IssuedRelayCommand) -> RelayCommandResponse:
+    """Hand the command to the broker. Success only means PENDING; the device ACK arrives via the ingestor."""
+    sent_at = now_utc()
     try:
-        if mqtt_publish is not None:
-            mqtt_publish.single(
-                topic,
-                payload=json.dumps(mqtt_payload),
-                hostname="mosquitto",
-                port=1883,
-                qos=1,
-            )
-            logger.info(f"Published relay command {command.id} to topic {topic}")
-
-        # Simulate immediate hardware ACK in backend loop for instant responsiveness
-        channel.reported_state = req.target_state
-        channel.last_ack_at = now_utc()
-        command.state = RelayCommandState.ACKNOWLEDGED
-        command.acknowledged_at = now_utc()
-        db.add(RelayCommandEvent(
-            command_id=command.id,
-            event_type="ACKNOWLEDGED",
-            details="Received hardware ACK confirmation via MQTT Broker",
-            created_at=now_utc(),
-        ))
+        await publish_relay_message(issued.topic, issued.payload)
+    except Exception as exc:
+        logger.exception("Could not publish relay command %s", issued.command.id)
+        command = await db.scalar(
+            select(RelayCommand).where(RelayCommand.id == issued.command.id)
+            .with_for_update().execution_options(populate_existing=True)
+        )
+        if command.state == RelayCommandState.PENDING:
+            command.state = RelayCommandState.FAILED
+            command.failure_reason = "ส่งคำสั่งไปยัง MQTT Broker ไม่สำเร็จ"
+            db.add(RelayCommandEvent(
+                command_id=command.id,
+                event_type="FAILED",
+                details=f"MQTT publish failed: {type(exc).__name__}",
+                created_at=now_utc(),
+            ))
         await db.commit()
-        await db.refresh(command)
-    except Exception as e:
-        logger.warning(f"Could not publish MQTT message to broker (using fallback ACK state): {e}")
-        channel.reported_state = req.target_state
-        channel.last_ack_at = now_utc()
-        command.state = RelayCommandState.ACKNOWLEDGED
-        command.acknowledged_at = now_utc()
-        await db.commit()
-        await db.refresh(command)
+        raise APIError(503, "RELAY_DISPATCH_FAILED", "The command could not be sent to the device") from exc
 
-    auto_off_at = None
-    remaining_seconds = None
-    if req.target_state == "ON" and req.duration_seconds:
-        auto_off_at = ensure_utc(command.created_at) + timedelta(seconds=req.duration_seconds)
-        remaining_seconds = max(0, int(round((auto_off_at - now_utc()).total_seconds())))
-
-    resp = RelayCommandResponse.model_validate(command)
-    resp.auto_off_at = auto_off_at
-    resp.remaining_seconds = remaining_seconds
-    return resp
+    db.add(RelayCommandEvent(
+        command_id=issued.command.id,
+        event_type="DISPATCHED",
+        details=f"Published to {issued.topic}",
+        created_at=sent_at,
+    ))
+    await db.commit()
+    return RelayCommandResponse.model_validate(issued.command)
 
 
 async def get_farm_activities(db: AsyncSession, farm_id: UUID, user: User) -> list[FarmActivityResponse] | None:

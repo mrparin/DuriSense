@@ -6,7 +6,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domains.alerts.models import AlertEvent, AlertRule, AlertSeverity, AlertState
 from app.domains.identity.models import RoleCode, User
-from app.domains.registry.models import Device, DeviceKind, DeviceStatus, Farm, FarmMembership, Plot, SensorAssignment
+from app.domains.registry.access import check_farm_access
+from app.domains.registry.models import Device, DeviceKind, DeviceStatus, Farm, Plot, SensorAssignment
 from app.domains.telemetry.models import DeviceHealthHistory, RawMqttMessage, SensorReading
 from app.domains.telemetry.schemas import (
     AdminTelemetryOverview,
@@ -32,6 +33,10 @@ from app.domains.telemetry.schemas import (
 
 def now_utc() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def as_utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 
 
 def get_battery_status(battery_pct: float | None) -> str:
@@ -88,22 +93,6 @@ def determine_device_health_status(
     if (battery_pct is not None and battery_pct < 20.0) or (rssi_dbm is not None and rssi_dbm < -85) or (diff_sec > 900):
         return "DEGRADED"
     return "ONLINE"
-
-
-async def check_farm_access(db: AsyncSession, farm_id: UUID, user: User) -> Farm | None:
-    is_admin = any(role.code == RoleCode.ADMIN for role in user.roles)
-    if is_admin:
-        return await db.scalar(select(Farm).where(Farm.id == farm_id))
-
-    membership = await db.scalar(
-        select(FarmMembership).where(
-            FarmMembership.farm_id == farm_id,
-            FarmMembership.user_id == user.id,
-        )
-    )
-    if not membership:
-        return None
-    return await db.scalar(select(Farm).where(Farm.id == farm_id))
 
 
 async def get_latest_telemetry(db: AsyncSession, farm_id: UUID, user: User) -> LatestTelemetryResponse | None:
@@ -780,20 +769,48 @@ async def get_farm_data_gaps(
     )
 
 
+def is_offline_rule():
+    return (AlertRule.metric_type == "OFFLINE_TIMEOUT") | (AlertRule.operator == "OFFLINE_TIMEOUT")
+
+
+async def farms_with_offline_rules(db: AsyncSession) -> list[UUID]:
+    return list(await db.scalars(
+        select(AlertRule.farm_id).where(AlertRule.is_active.is_(True), is_offline_rule()).distinct()
+    ))
+
+
+async def _station_last_seen(db: AsyncSession, station_id: UUID) -> datetime | None:
+    last_reading = await db.scalar(
+        select(SensorReading.observed_at).where(SensorReading.station_id == station_id)
+        .order_by(desc(SensorReading.observed_at)).limit(1)
+    )
+    last_health = await db.scalar(
+        select(DeviceHealthHistory.recorded_at).where(DeviceHealthHistory.station_id == station_id)
+        .order_by(desc(DeviceHealthHistory.recorded_at)).limit(1)
+    )
+    seen = [as_utc(value) for value in (last_reading, last_health) if value is not None]
+    return max(seen, default=None)
+
+
 async def check_farm_offline_devices(
     db: AsyncSession,
     farm_id: UUID,
     timeout_seconds: int = 3600,
     user: User | None = None,
+    monitoring_since: datetime | None = None,
 ) -> OfflineCheckResult:
-    if user:
-        farm = await check_farm_access(db, farm_id, user)
-        if not farm:
-            return OfflineCheckResult(checked_at=now_utc())
-    else:
-        farm = await db.scalar(select(Farm).where(Farm.id == farm_id))
-        if not farm:
-            return OfflineCheckResult(checked_at=now_utc())
+    """Count offline stations and open or resolve OFFLINE_TIMEOUT alerts.
+
+    Each rule uses its own duration_seconds; `timeout_seconds` covers the count and rules without one.
+    `monitoring_since` is when the ingestor started: silence before that is our outage, not the device's.
+    """
+    now = now_utc()
+    farm = (
+        await check_farm_access(db, farm_id, user) if user
+        else await db.scalar(select(Farm).where(Farm.id == farm_id))
+    )
+    if not farm:
+        return OfflineCheckResult(checked_at=now)
 
     stations = (await db.scalars(
         select(Device).where(
@@ -802,80 +819,60 @@ async def check_farm_offline_devices(
             Device.status == DeviceStatus.ACTIVE,
         )
     )).all()
+    rules = (await db.scalars(
+        select(AlertRule).where(AlertRule.farm_id == farm_id, is_offline_rule())
+    )).all()
+    open_events = {
+        (event.rule_id, event.station_id): event
+        for event in (await db.scalars(
+            select(AlertEvent).where(
+                AlertEvent.rule_id.in_([rule.id for rule in rules]),
+                AlertEvent.state.in_([AlertState.OPEN, AlertState.ACKNOWLEDGED]),
+            )
+        )).all()
+    }
 
-    now = now_utc()
     offline_codes: list[str] = []
     alerts_triggered = 0
-
-    offline_rules = (await db.scalars(
-        select(AlertRule).where(
-            AlertRule.farm_id == farm_id,
-            AlertRule.is_active.is_(True),
-            (AlertRule.metric_type == "OFFLINE_TIMEOUT") | (AlertRule.operator == "OFFLINE_TIMEOUT"),
-        )
-    )).all()
-
     for st in stations:
-        last_reading = await db.scalar(
-            select(SensorReading.observed_at).where(
-                (SensorReading.station_id == st.id) | (SensorReading.sensor_id == st.id)
-            ).order_by(desc(SensorReading.observed_at)).limit(1)
-        )
-        health = await db.scalar(
-            select(DeviceHealthHistory).where(
-                DeviceHealthHistory.station_id == st.id,
-            ).order_by(desc(DeviceHealthHistory.recorded_at)).limit(1)
-        )
-        last_seen = last_reading or (health.recorded_at if health else None)
-        diff_sec = (now - last_seen).total_seconds() if last_seen else 999999.0
-
-        is_offline = not last_seen or diff_sec > timeout_seconds
-
-        if is_offline:
+        last_seen = await _station_last_seen(db, st.id)
+        if last_seen is None or (now - last_seen).total_seconds() > timeout_seconds:
             offline_codes.append(st.device_code)
-            for rule in offline_rules:
-                if rule.plot_id and st.plot_id and rule.plot_id != st.plot_id:
-                    continue
-                if rule.station_id and rule.station_id != st.id:
-                    continue
 
-                existing_open = await db.scalar(
-                    select(AlertEvent).where(
-                        AlertEvent.rule_id == rule.id,
-                        AlertEvent.station_id == st.id,
-                        AlertEvent.state.in_([AlertState.OPEN, AlertState.ACKNOWLEDGED]),
-                    )
-                )
-                if not existing_open:
-                    event = AlertEvent(
-                        tenant_id=farm.tenant_id,
-                        farm_id=farm_id,
-                        rule_id=rule.id,
-                        station_id=st.id,
-                        plot_id=st.plot_id,
-                        severity=rule.severity or AlertSeverity.CRITICAL,
-                        state=AlertState.OPEN,
-                        triggered_value=round(diff_sec / 60.0, 1),
-                        title=f"สถานี {st.device_code} ขาดการติดต่อ (Offline)",
-                        message=f"สถานี {st.display_name} ไม่ส่งข้อมูลมานานกว่า {int(diff_sec // 60)} นาที (เกณฑ์กำหนด {timeout_seconds // 60} นาที)",
-                        created_at=now,
-                    )
-                    db.add(event)
-                    alerts_triggered += 1
-        else:
-            open_alerts = (await db.scalars(
-                select(AlertEvent).where(
-                    AlertEvent.farm_id == farm_id,
-                    AlertEvent.station_id == st.id,
-                    AlertEvent.state.in_([AlertState.OPEN, AlertState.ACKNOWLEDGED]),
-                )
-            )).all()
-            for oa in open_alerts:
-                if "Offline" in (oa.title or "") or "OFFLINE" in (oa.title or ""):
-                    oa.state = AlertState.RESOLVED
-                    oa.resolved_at = now
-                    oa.resolve_reason = f"สถานีกลับมาออนไลน์ตามปกติแล้วเมื่อ {last_seen.strftime('%H:%M:%S') if last_seen else ''}"
-                    oa.updated_at = now
+        silent_since = max(
+            last_seen or as_utc(st.created_at),
+            monitoring_since or datetime.min.replace(tzinfo=timezone.utc),
+        )
+        silent_seconds = (now - silent_since).total_seconds()
+        for rule in rules:
+            limit_seconds = max(60, rule.duration_seconds) if rule.duration_seconds else timeout_seconds
+            event = open_events.get((rule.id, st.id))
+            if event is not None:
+                if last_seen is not None and (now - last_seen).total_seconds() <= limit_seconds:
+                    event.state = AlertState.RESOLVED
+                    event.resolved_at = now
+                    event.resolve_reason = f"สถานีกลับมาออนไลน์ตามปกติแล้วเมื่อ {last_seen.strftime('%H:%M:%S')} UTC"
+                    event.updated_at = now
+                continue
+            if not rule.is_active or silent_seconds <= limit_seconds:
+                continue
+            if (rule.plot_id and rule.plot_id != st.plot_id) or (rule.station_id and rule.station_id != st.id):
+                continue
+            db.add(AlertEvent(
+                tenant_id=farm.tenant_id,
+                farm_id=farm_id,
+                rule_id=rule.id,
+                station_id=st.id,
+                source_device_id=st.id,
+                plot_id=st.plot_id,
+                severity=rule.severity or AlertSeverity.CRITICAL,
+                state=AlertState.OPEN,
+                triggered_value=round(silent_seconds / 60.0, 1),
+                title=f"สถานี {st.device_code} ขาดการติดต่อ (Offline)",
+                message=f"สถานี {st.display_name} ไม่ส่งข้อมูลมานานกว่า {int(silent_seconds // 60)} นาที (เกณฑ์กำหนด {limit_seconds} วินาที)",
+                created_at=now,
+            ))
+            alerts_triggered += 1
 
     await db.commit()
 

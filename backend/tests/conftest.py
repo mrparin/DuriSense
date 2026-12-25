@@ -26,3 +26,15 @@ async def clean_database():
 async def client():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as value:
         yield value
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def sent_relay_messages(monkeypatch):
+    """Record relay commands instead of publishing them, so tests never reach a real broker."""
+    sent: list[tuple[str, dict]] = []
+
+    async def record(topic: str, payload: dict) -> None:
+        sent.append((topic, payload))
+
+    monkeypatch.setattr("app.domains.operations.service.publish_relay_message", record)
+    return sent

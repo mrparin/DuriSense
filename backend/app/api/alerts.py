@@ -3,7 +3,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Path, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.dependencies import AuthContext, current_auth
+from app.api.dependencies import AuthContext, csrf_protected, current_auth
 from app.api.errors import APIError
 from app.db.session import get_db
 from app.domains.alerts import service
@@ -42,7 +42,7 @@ async def create_alert_rule(
     farm_id: UUID = Path(...),
     req: AlertRuleCreate = ...,
     db: AsyncSession = Depends(get_db),
-    auth: AuthContext = Depends(current_auth),
+    auth: AuthContext = Depends(csrf_protected),
 ):
     rule = await service.create_farm_alert_rule(db, farm_id, req, auth.user)
     if rule is None:
@@ -56,7 +56,7 @@ async def update_alert_rule(
     rule_id: UUID = Path(...),
     req: AlertRuleUpdate = ...,
     db: AsyncSession = Depends(get_db),
-    auth: AuthContext = Depends(current_auth),
+    auth: AuthContext = Depends(csrf_protected),
 ):
     rule = await service.update_farm_alert_rule(db, farm_id, rule_id, req, auth.user)
     if rule is None:
@@ -69,7 +69,7 @@ async def delete_alert_rule(
     farm_id: UUID = Path(...),
     rule_id: UUID = Path(...),
     db: AsyncSession = Depends(get_db),
-    auth: AuthContext = Depends(current_auth),
+    auth: AuthContext = Depends(csrf_protected),
 ):
     success = await service.delete_farm_alert_rule(db, farm_id, rule_id, auth.user)
     if not success:
@@ -99,7 +99,7 @@ async def acknowledge_event(
     event_id: UUID = Path(...),
     req: AcknowledgeAlertRequest = ...,
     db: AsyncSession = Depends(get_db),
-    auth: AuthContext = Depends(current_auth),
+    auth: AuthContext = Depends(csrf_protected),
 ):
     event = await service.acknowledge_alert_event(db, farm_id, event_id, req, auth.user)
     if event is None:
@@ -113,7 +113,7 @@ async def resolve_event(
     event_id: UUID = Path(...),
     req: ResolveAlertRequest = ...,
     db: AsyncSession = Depends(get_db),
-    auth: AuthContext = Depends(current_auth),
+    auth: AuthContext = Depends(csrf_protected),
 ):
     event = await service.resolve_alert_event(db, farm_id, event_id, req, auth.user)
     if event is None:
@@ -156,6 +156,6 @@ async def get_my_preferences(
 async def update_my_preferences(
     req: NotificationPreferenceUpdate = ...,
     db: AsyncSession = Depends(get_db),
-    auth: AuthContext = Depends(current_auth),
+    auth: AuthContext = Depends(csrf_protected),
 ):
     return await service.update_notification_preferences(db, auth.user, req)

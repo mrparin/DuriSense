@@ -9,6 +9,7 @@ import time
 from uuid import uuid4
 
 from paho.mqtt import client as mqtt_client
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -16,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from app.domains.identity import models as identity_models  # noqa: F401
 from app.domains.registry.models import CalibrationRecord, Device, DeviceKind, DeviceStatus, Farm, Plot, SensorAssignment, SoilSensor, SoilSensorType, WeatherStation
 from app.domains.telemetry import models as telemetry_models  # noqa: F401
+from packages.contracts.relay import RelayCommandMessage
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("durisense-simulator")
@@ -24,6 +26,13 @@ DATABASE_URL = os.environ.get("DURISENSE_DATABASE_URL", "postgresql+asyncpg://du
 MQTT_HOST = os.environ.get("DURISENSE_MQTT_HOST", "mosquitto")
 MQTT_PORT = int(os.environ.get("DURISENSE_MQTT_PORT", "1883"))
 PUBLISH_INTERVAL_SECONDS = int(os.environ.get("DURISENSE_SIMULATOR_INTERVAL", "10"))
+RELAY_COMMAND_TOPIC = "durian/+/+/+/+/relay/command"
+RELAY_HEARTBEAT_ITERATIONS = 6
+# ack: normal device, reject: refuses commands, no_ack: never answers, mismatch: relay does not move
+RELAY_SCENARIOS = ("ack", "reject", "no_ack", "mismatch")
+RELAY_SCENARIO = os.environ.get("DURISENSE_SIMULATOR_RELAY_SCENARIO", "ack")
+if RELAY_SCENARIO not in RELAY_SCENARIOS:
+    raise ValueError(f"DURISENSE_SIMULATOR_RELAY_SCENARIO must be one of {RELAY_SCENARIOS}")
 
 engine = create_async_engine(DATABASE_URL, echo=False)
 SessionLocal = async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
@@ -163,7 +172,92 @@ async def ensure_demo_devices(db: AsyncSession):
     await db.commit()
 
 
-async def simulate_iteration(client: mqtt_client.Client, sequence: int):
+class RelaySimulator:
+    """Four-channel relay board for every simulated station. All relays start OFF, as on a real boot.
+
+    Methods run on the asyncio loop; `on_message` only hands the message over from the MQTT thread.
+    """
+
+    def __init__(self, client: mqtt_client.Client, loop: asyncio.AbstractEventLoop, scenario: str):
+        self.client = client
+        self.loop = loop
+        self.scenario = scenario
+        self.states: dict[str, dict[int, str]] = {}  # station topic prefix -> channel -> ON/OFF
+        self.pulse_timers: dict[tuple[str, int], asyncio.TimerHandle] = {}
+
+    def on_message(self, client, userdata, message):
+        self.loop.call_soon_threadsafe(self.handle_command, message.topic, message.payload)
+
+    def handle_command(self, topic: str, raw: bytes):
+        prefix = topic.removesuffix("/relay/command")
+        try:
+            command = RelayCommandMessage.model_validate_json(raw)
+        except ValidationError as exc:
+            logger.warning(f"Ignored invalid relay command on {topic}: {exc}")
+            return
+        if self.scenario == "no_ack":
+            logger.info(f"Scenario no_ack: ignored relay command {command.command_id}")
+            return
+        if command.expires_at <= now_utc():
+            self.send_ack(prefix, command, accepted=False, error_code="COMMAND_EXPIRED", message="คำสั่งหมดอายุก่อนถึงอุปกรณ์")
+            return
+        if self.scenario == "reject":
+            self.send_ack(prefix, command, accepted=False, error_code="INTERLOCK_ACTIVE", message="อุปกรณ์ปฏิเสธคำสั่ง (จำลอง)")
+            return
+        if self.scenario == "ack":
+            self.set_relay(prefix, command.relay_channel, command.desired_state, command.duration_seconds)
+        self.send_ack(prefix, command, accepted=True)
+        self.send_state(prefix)
+
+    def set_relay(self, prefix: str, channel: int, state: str, duration_seconds: int | None = None):
+        timer = self.pulse_timers.pop((prefix, channel), None)
+        if timer:
+            timer.cancel()
+        self.channels(prefix)[channel] = state
+        if state == "ON" and duration_seconds:
+            self.pulse_timers[(prefix, channel)] = self.loop.call_later(
+                duration_seconds, self.end_pulse, prefix, channel
+            )
+
+    def end_pulse(self, prefix: str, channel: int):
+        self.set_relay(prefix, channel, "OFF")
+        logger.info(f"Pulse finished: {prefix} channel {channel} is OFF")
+        self.send_state(prefix)
+
+    def channels(self, prefix: str) -> dict[int, str]:
+        return self.states.setdefault(prefix, {channel: "OFF" for channel in range(1, 5)})
+
+    def send_ack(self, prefix: str, command: RelayCommandMessage, *, accepted: bool, error_code: str | None = None, message: str | None = None):
+        self.client.publish(f"{prefix}/relay/command_ack", json.dumps({
+            "schema_version": "1.0",
+            "command_id": str(command.command_id),
+            "accepted": accepted,
+            "relay_channel": command.relay_channel,
+            "reported_state": self.channels(prefix)[command.relay_channel],
+            "executed_at": now_utc().isoformat(),
+            "error_code": error_code,
+            "message": message,
+        }), qos=1)
+        logger.info(f"Relay command {command.command_id}: accepted={accepted} channel={command.relay_channel} state={self.channels(prefix)[command.relay_channel]}")
+
+    def send_state(self, prefix: str):
+        self.client.publish(f"{prefix}/relay/state", json.dumps({
+            "schema_version": "1.0",
+            "station_id": prefix.rsplit("/", 1)[-1],
+            "observed_at": now_utc().isoformat(),
+            "channels": [
+                {"relay_channel": channel, "reported_state": state}
+                for channel, state in sorted(self.channels(prefix).items())
+            ],
+        }), qos=1)
+
+    def heartbeat(self, prefix: str, sequence: int):
+        """Snapshot on first sight (boot) and periodically. A silent device sends none."""
+        if self.scenario != "no_ack" and (prefix not in self.states or sequence % RELAY_HEARTBEAT_ITERATIONS == 0):
+            self.send_state(prefix)
+
+
+async def simulate_iteration(client: mqtt_client.Client, relays: RelaySimulator, sequence: int):
     now = now_utc()
     hour = now.hour + (now.minute / 60.0)
 
@@ -193,6 +287,7 @@ async def simulate_iteration(client: mqtt_client.Client, sequence: int):
                 "observed_at": now.isoformat(),
                 "readings": generate_weather_readings(hour),
             }
+            relays.heartbeat(f"durian/{tenant_id}/{farm_id}/{plot_id}/{station_code}", sequence)
             weather_topic = f"durian/{tenant_id}/{farm_id}/{plot_id}/{station_code}/weather"
             client.publish(weather_topic, json.dumps(weather_payload), qos=1)
 
@@ -245,6 +340,9 @@ async def simulate_iteration(client: mqtt_client.Client, sequence: int):
 
 async def main():
     client = mqtt_client.Client(mqtt_client.CallbackAPIVersion.VERSION2, client_id="durisense_device_simulator")
+    relays = RelaySimulator(client, asyncio.get_running_loop(), RELAY_SCENARIO)
+    client.on_connect = lambda c, *_: c.subscribe(RELAY_COMMAND_TOPIC, qos=1)
+    client.on_message = relays.on_message
     while True:
         try:
             logger.info(f"Simulator connecting to MQTT broker at {MQTT_HOST}:{MQTT_PORT}...")
@@ -258,7 +356,7 @@ async def main():
     sequence = 1
     while True:
         try:
-            await simulate_iteration(client, sequence)
+            await simulate_iteration(client, relays, sequence)
             sequence += 1
         except Exception as err:
             logger.error(f"Simulator iteration error: {err}")

@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import enum
 from uuid import UUID, uuid4
 
@@ -6,6 +6,9 @@ from sqlalchemy import DateTime, Enum, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
+
+# A device must reject a command it receives after this, so a stale ON never runs late.
+RELAY_COMMAND_TTL = timedelta(seconds=15)
 
 
 def now_utc() -> datetime:
@@ -75,13 +78,18 @@ class RelayCommand(Base):
     channel: Mapped["RelayChannel"] = relationship("RelayChannel", back_populates="commands")
     events: Mapped[list["RelayCommandEvent"]] = relationship("RelayCommandEvent", back_populates="command", cascade="all, delete-orphan")
 
+    @property
+    def expires_at(self) -> datetime:
+        issued_at = self.created_at if self.created_at.tzinfo else self.created_at.replace(tzinfo=timezone.utc)
+        return issued_at + RELAY_COMMAND_TTL
+
 
 class RelayCommandEvent(Base):
     __tablename__ = "relay_command_events"
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     command_id: Mapped[UUID] = mapped_column(ForeignKey("relay_commands.id", ondelete="CASCADE"), nullable=False, index=True)
-    event_type: Mapped[str] = mapped_column(String(50), nullable=False)  # ISSUED, DISPATCHED, ACKNOWLEDGED, TIMEOUT, FAILED
+    event_type: Mapped[str] = mapped_column(String(50), nullable=False)  # ISSUED, DISPATCHED, a final command state, LATE_ACK, AUTO_SHUTOFF, STATE_REPORTED
     details: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, nullable=False)
 

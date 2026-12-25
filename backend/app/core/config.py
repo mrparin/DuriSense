@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     session_minutes: int = 480
     verification_minutes: int = 1440
     reset_minutes: int = 30
+    mqtt_host: str = "mosquitto"
+    mqtt_port: int = 1883
     public_app_url: str = "http://127.0.0.1:4173"
     smtp_host: str | None = None
     smtp_port: int = 587

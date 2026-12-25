@@ -4,7 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.dependencies import AuthContext, current_auth, require_admin
+from app.api.dependencies import AuthContext, csrf_protected, current_auth, require_admin
 from app.api.errors import APIError
 from app.db.session import get_db
 from app.domains.telemetry import service
@@ -120,7 +120,7 @@ async def check_farm_offline(
     farm_id: UUID,
     timeout_seconds: int = Query(default=3600, ge=60, le=86400, description="Offline timeout threshold in seconds"),
     db: AsyncSession = Depends(get_db),
-    auth: AuthContext = Depends(current_auth),
+    auth: AuthContext = Depends(csrf_protected),
 ):
     return await service.check_farm_offline_devices(
         db=db,
