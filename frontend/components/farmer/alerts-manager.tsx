@@ -93,6 +93,22 @@ type ToastNotification = {
   detail: string;
 };
 
+const tabStyle = (active: boolean): React.CSSProperties => ({
+  padding: "0.75rem 1.25rem",
+  fontSize: "1rem",
+  fontWeight: 700,
+  whiteSpace: "nowrap",
+  color: active ? "#059669" : "#6b7280",
+  borderStyle: "solid",
+  borderWidth: "0 0 3px",
+  borderColor: active ? "#059669" : "transparent",
+  background: "none",
+  cursor: "pointer",
+  display: "flex",
+  alignItems: "center",
+  gap: "0.5rem",
+});
+
 const METRIC_LABELS: Record<string, string> = {
   SOIL_MOISTURE: "ความชื้นดิน (%)",
   AIR_TEMP: "อุณหภูมิอากาศ (°C)",
@@ -502,27 +518,16 @@ export function AlertsManager() {
       <div
         style={{
           display: "flex",
+          flexWrap: "wrap",
           borderBottom: "2px solid #e5e7eb",
           marginBottom: "1.5rem",
-          gap: "1rem",
+          columnGap: "1rem",
         }}
       >
         <button
           type="button"
           onClick={() => setActiveTab("events")}
-          style={{
-            padding: "0.75rem 1.25rem",
-            fontSize: "1rem",
-            fontWeight: 700,
-            color: activeTab === "events" ? "#059669" : "#6b7280",
-            borderBottom: activeTab === "events" ? "3px solid #059669" : "3px solid transparent",
-            background: "none",
-            border: "none",
-            cursor: "pointer",
-            display: "flex",
-            alignItems: "center",
-            gap: "0.5rem",
-          }}
+          style={tabStyle(activeTab === "events")}
         >
           <Bell size={18} />
           รายการแจ้งเตือน ({events.length})
@@ -531,19 +536,7 @@ export function AlertsManager() {
         <button
           type="button"
           onClick={() => setActiveTab("rules")}
-          style={{
-            padding: "0.75rem 1.25rem",
-            fontSize: "1rem",
-            fontWeight: 700,
-            color: activeTab === "rules" ? "#059669" : "#6b7280",
-            borderBottom: activeTab === "rules" ? "3px solid #059669" : "3px solid transparent",
-            background: "none",
-            border: "none",
-            cursor: "pointer",
-            display: "flex",
-            alignItems: "center",
-            gap: "0.5rem",
-          }}
+          style={tabStyle(activeTab === "rules")}
         >
           <Settings size={18} />
           เงื่อนไขแจ้งเตือน ({rules.length})
@@ -552,19 +545,7 @@ export function AlertsManager() {
         <button
           type="button"
           onClick={() => setActiveTab("settings")}
-          style={{
-            padding: "0.75rem 1.25rem",
-            fontSize: "1rem",
-            fontWeight: 700,
-            color: activeTab === "settings" ? "#059669" : "#6b7280",
-            borderBottom: activeTab === "settings" ? "3px solid #059669" : "3px solid transparent",
-            background: "none",
-            border: "none",
-            cursor: "pointer",
-            display: "flex",
-            alignItems: "center",
-            gap: "0.5rem",
-          }}
+          style={tabStyle(activeTab === "settings")}
         >
           <Filter size={18} />
           ตั้งค่าการแจ้งเตือน
