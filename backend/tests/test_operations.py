@@ -2,13 +2,15 @@ from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.db.session import SessionLocal
 from app.domains.identity.models import AuditLog
-from app.domains.operations.models import ActivityType, RelayCommand, RelayCommandEvent, RelayCommandState
+from app.domains.operations.models import ActivityType, RelayChannel, RelayCommand, RelayCommandEvent, RelayCommandState
 from app.domains.operations.relay_reports import apply_relay_ack, apply_relay_state
 from app.domains.operations.schemas import DispatchRelayCommandRequest, FarmActivityCreate
+from app.domains.registry.models import Device
+from app.domains.telemetry.models import DeviceHealthHistory
 from packages.contracts.relay import RelayCommandMessage
 
 from .test_auth import login, register_and_activate
@@ -49,7 +51,18 @@ async def set_up_station(client, code="WS-ZONEA-01"):
     assert station.status_code == 201
     channels = (await client.get(f"/api/v1/farms/{farm_id}/relays")).json()
     assert len(channels) == 4
+    await station_reports(channels[0]["station_id"], at=datetime.now(timezone.utc) - timedelta(minutes=10))
     return farm_id, headers, channels
+
+
+async def station_reports(station_id, state="OFF", at=None):
+    """The snapshot a station sends when it starts."""
+    async with SessionLocal() as db:
+        await apply_relay_state(
+            db, station_id=UUID(station_id), states=dict.fromkeys(range(1, 5), state),
+            received_at=at or datetime.now(timezone.utc),
+        )
+        await db.commit()
 
 
 async def send(client, farm_id, channel, headers, state="ON", duration=None):
@@ -321,3 +334,34 @@ async def test_field_operation_mutations_require_csrf(client, method, path):
     response = await client.request(method, "/api/v1" + path.format(farm=uuid4(), other=uuid4()), json={})
     assert response.status_code == 403
     assert response.json()["code"] == "CSRF_INVALID"
+
+
+async def test_a_silent_station_is_not_switched_on_but_may_be_switched_off(client, sent_relay_messages):
+    farm_id, headers, channels = await set_up_station(client)
+    ch1, station_id = channels[0], channels[0]["station_id"]
+
+    async def heard(ago):
+        async with SessionLocal() as db:
+            await db.execute(update(RelayChannel).values(last_ack_at=ago and datetime.now(timezone.utc) - ago))
+            await db.commit()
+        shown = await relay(client, farm_id, ch1)
+        return shown["station_online"], shown["station_last_heard_at"] is not None
+
+    assert await heard(timedelta(minutes=59)) == (True, True)
+    assert await heard(timedelta(minutes=61)) == (False, True)
+    assert await heard(None) == (False, False)  # never heard from
+    refused = await send(client, farm_id, ch1, headers)
+    assert (refused.status_code, refused.json()["code"]) == (409, "STATION_OFFLINE")
+    assert sent_relay_messages == []
+    assert (await relay(client, farm_id, ch1))["command_id"] is None
+
+    off = await send(client, farm_id, ch1, headers, state="OFF")
+    assert off.status_code == 202 and len(sent_relay_messages) == 1
+
+    async with SessionLocal() as db:  # a battery report alone shows that the station is there
+        station = await db.get(Device, UUID(station_id))
+        db.add(DeviceHealthHistory(
+            tenant_id=station.tenant_id, station_id=station.id, status="ONLINE", recorded_at=datetime.now(timezone.utc),
+        ))
+        await db.commit()
+    assert (await send(client, farm_id, channels[1], headers)).status_code == 202

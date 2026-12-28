@@ -65,6 +65,9 @@ class RelayChannelResponse(BaseModel):
     failure_reason: str | None = None
     # False: reported_state is only the last known value and must be shown as unknown.
     state_confirmed: bool = True
+    # False: the station has been silent too long, so ON commands are refused.
+    station_online: bool = True
+    station_last_heard_at: datetime | None = None
     can_control: bool = False
     schedules: list[RelayScheduleResponse] = []
 

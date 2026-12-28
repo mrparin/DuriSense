@@ -1,3 +1,4 @@
+from collections.abc import Iterable
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
@@ -29,6 +30,8 @@ from app.domains.operations.schemas import (
 )
 from app.domains.registry.access import can_control_relays, check_farm_access
 from app.domains.registry.models import Device, DeviceKind, DeviceStatus, Farm, Plot
+from app.domains.telemetry.queries import last_reading_times, latest_health
+from app.domains.telemetry.service import determine_device_health_status
 
 
 def now_utc() -> datetime:
@@ -89,6 +92,23 @@ async def ensure_default_relay_channels(db: AsyncSession, farm_id: UUID) -> list
     )).all()
 
 
+async def stations_last_heard(db: AsyncSession, channels: Iterable[RelayChannel]) -> dict[UUID, datetime]:
+    """When each station last sent anything: a reading, a battery report or a relay report."""
+    channels = list(channels)
+    station_ids = {channel.station_id for channel in channels}
+    heard = await last_reading_times(db, station_ids)
+    reports = [(station_id, health.recorded_at) for station_id, health in (await latest_health(db, station_ids)).items()]
+    reports += [(channel.station_id, channel.last_ack_at) for channel in channels if channel.last_ack_at]
+    for station_id, at in reports:
+        heard[station_id] = max(ensure_utc(at), heard.get(station_id, ensure_utc(at)))
+    return heard
+
+
+def is_connected(last_heard: datetime | None) -> bool:
+    """The same limit as "ขาดการติดต่อ" on the devices page."""
+    return determine_device_health_status(last_heard) != "OFFLINE"
+
+
 async def get_farm_relay_channels(db: AsyncSession, farm_id: UUID, user: User) -> list[RelayChannelResponse] | None:
     farm = await check_farm_access(db, farm_id, user)
     if not farm:
@@ -102,6 +122,7 @@ async def get_farm_relay_channels(db: AsyncSession, farm_id: UUID, user: User) -
     channel_ids = [ch.id for ch in channels]
     latest = await latest_commands(db, channel_ids)
     executed = await latest_commands(db, channel_ids, executed_only=True)
+    heard = await stations_last_heard(db, channels)
     can_control = await can_control_relays(db, farm_id, user)
 
     plots = {p.id: p.name for p in (await db.scalars(select(Plot).where(Plot.farm_id == farm_id))).all()}
@@ -142,6 +163,8 @@ async def get_farm_relay_channels(db: AsyncSession, farm_id: UUID, user: User) -
             command_state=command.state if command else None,
             failure_reason=command.failure_reason if command else None,
             state_confirmed=is_state_confirmed(ch, command, deadline, now),
+            station_online=is_connected(heard.get(ch.station_id)),
+            station_last_heard_at=heard.get(ch.station_id),
             can_control=can_control,
             schedules=by_channel.get(ch.id, []),
         ))
@@ -195,6 +218,11 @@ async def issue_relay_command(
     )
     if not channel:
         return None
+    # Switching off is always tried: the station may only seem to be away, and trying cannot do harm.
+    if req.target_state == "ON":
+        of_station = await db.scalars(select(RelayChannel).where(RelayChannel.station_id == channel.station_id))
+        if not is_connected((await stations_last_heard(db, of_station)).get(channel.station_id)):
+            raise APIError(409, "STATION_OFFLINE", "The station has not reported for too long to be switched on")
 
     issued = await create_relay_command(
         db, channel,

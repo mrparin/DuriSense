@@ -52,6 +52,9 @@ type RelayChannel = {
   failure_reason: string | null;
   /** false: reported_state is only the last known value, so show it as unknown. */
   state_confirmed: boolean;
+  /** false: the station has been silent too long, so it cannot be switched on. */
+  station_online: boolean;
+  station_last_heard_at: string | null;
   can_control: boolean;
   schedules: RelaySchedule[];
   client_deadline_ms?: number | null;
@@ -610,6 +613,7 @@ export function RelayControlCenter() {
           {groupedChannels.map((grp) => {
             const activeCount = grp.channels.filter((c) => c.state_confirmed && c.reported_state === "ON").length;
             const unknownCount = grp.channels.filter((c) => !c.state_confirmed).length;
+            const offlineChannel = grp.channels.find((c) => !c.station_online);
 
             return (
               <div
@@ -734,6 +738,17 @@ export function RelayControlCenter() {
                   </div>
                 </div>
 
+                {offlineChannel && (
+                  <p role="status" style={{ display: "flex", alignItems: "flex-start", gap: "0.5rem", margin: "0 0 1rem", padding: "0.7rem 0.9rem", borderRadius: "8px", background: "#fef2f2", color: "#991b1b", fontSize: "0.9rem" }}>
+                    <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: 3 }} />
+                    <span>
+                      สถานี {offlineChannel.station_code} ขาดการติดต่อ{offlineChannel.station_last_heard_at
+                        ? ` ได้รับข้อมูลล่าสุดเมื่อ ${new Date(offlineChannel.station_last_heard_at).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} น.`
+                        : " และยังไม่เคยส่งข้อมูล"} จึงยังสั่งเปิดไม่ได้ สถานะที่แสดงด้านล่างเป็นค่าล่าสุดที่ได้รับ
+                    </span>
+                  </p>
+                )}
+
                 {/* 4 Channels Grid for this Plot */}
                 <div
                   style={{
@@ -750,7 +765,8 @@ export function RelayControlCenter() {
                     // With an unknown state the only safe command is OFF.
                     const nextState: RelayState = isOn || isUnknown ? "OFF" : "ON";
                     const needsValidTimer = nextState === "ON" && isTimerInvalid;
-                    const isDisabled = isBusy || !ch.can_control || needsValidTimer;
+                    const isOutOfReach = nextState === "ON" && !ch.station_online;
+                    const isDisabled = isBusy || !ch.can_control || needsValidTimer || isOutOfReach;
                     const lastCommandFailed =
                       ch.command_state != null && ch.command_state !== "PENDING" && ch.command_state !== "ACKNOWLEDGED";
 
@@ -1066,6 +1082,8 @@ export function RelayControlCenter() {
                                   ? "สั่งปิดเพื่อความปลอดภัย"
                                   : isOn
                                     ? "ปิด"
+                                    : isOutOfReach
+                                      ? "สถานีขาดการติดต่อ"
                                     : needsValidTimer
                                       ? "ใส่เวลาให้ถูกต้องก่อน"
                                       : "เปิด"}
