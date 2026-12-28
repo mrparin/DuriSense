@@ -112,7 +112,7 @@ export function TelemetryDashboard() {
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
   const [timeRange, setTimeRange] = useState<"24h" | "7d" | "30d">("24h");
   const [seriesInterval, setSeriesInterval] = useState<"auto" | "raw" | "5m" | "15m" | "1h" | "1d">("auto");
-  const [seriesData, setSeriesData] = useState<TimeSeriesData | null>(null);
+  const [seriesData, setSeriesData] = useState<(TimeSeriesData & { from: number; to: number }) | null>(null);
   const [seriesError, setSeriesError] = useState("");
   const [error, setError] = useState("");
   const chartRef = useRef<HTMLElement>(null);
@@ -248,7 +248,7 @@ export function TelemetryDashboard() {
     apiFetch<TimeSeriesData>(`/farms/${farmId}/telemetry/series?${qs.toString()}`)
       .then((res) => {
         if (!active) return;
-        setSeriesData(res);
+        setSeriesData({ ...res, from: fromTime.getTime(), to: now.getTime() });
         setSeriesError("");
       })
       .catch((err) => {
@@ -641,6 +641,9 @@ export function TelemetryDashboard() {
               <div>
                 <SimpleSvgChart
                   points={seriesData.points}
+                  interval={seriesData.interval}
+                  from={seriesData.from}
+                  to={seriesData.to}
                   unit={METRIC_LABELS[selectedMetric]?.unit || seriesData.unit}
                   color={METRIC_LABELS[selectedMetric]?.color || "#2563eb"}
                 />
@@ -781,36 +784,67 @@ function MetricCard({
   );
 }
 
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+const INTERVAL_MS: Record<string, number> = { "5m": HOUR / 12, "15m": HOUR / 4, "1h": HOUR, "1d": DAY };
+// Same limit as the data gap count in the reports. A device that sends every ten minutes stays below it.
+const SILENCE_MS = HOUR / 2;
+
+const formatDay = (time: number) => new Date(time).toLocaleDateString("th-TH", { day: "numeric", month: "short" });
+
+function formatMoment(time: number, interval: string): string {
+  if (interval === "1d") return formatDay(time);
+  return new Date(time).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+// At most eight round times, counted from midnight.
+function timeTicks(start: number, end: number): Array<{ time: number; label: string }> {
+  const steps = [HOUR / 12, HOUR / 4, HOUR / 2, HOUR, 2 * HOUR, 4 * HOUR, 12 * HOUR, DAY, 2 * DAY, 5 * DAY];
+  const step = steps.find((candidate) => (end - start) / candidate <= 7) ?? 10 * DAY;
+  const midnight = new Date(start).setHours(0, 0, 0, 0);
+  const ticks = [];
+  for (let time = midnight + Math.ceil((start - midnight) / step) * step; time <= end; time += step) {
+    const isMidnight = new Date(time).getHours() === 0 && new Date(time).getMinutes() === 0;
+    ticks.push({
+      time,
+      label: isMidnight
+        ? formatDay(time)
+        : new Date(time).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" }),
+    });
+  }
+  return ticks;
+}
+
 function SimpleSvgChart({
   points,
+  interval,
+  from,
+  to,
   unit,
   color,
 }: {
   points: TimeSeriesPoint[];
+  interval: string;
+  from: number;
+  to: number;
   unit: string;
   color: string;
 }) {
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
+  const slotMs = INTERVAL_MS[interval] ?? 0; // 0: single readings
+  const longestStep = Math.max(slotMs, SILENCE_MS);
 
-  const rawValidPoints = useMemo(() => points.filter((p) => p.value != null), [points]);
-
-  // Apply Moving Average smoothing if points are dense (> 40 points)
   const validPoints = useMemo(() => {
-    if (rawValidPoints.length <= 40) return rawValidPoints;
-    
-    // Apply 3-point rolling moving average for smooth agronomic trend
-    return rawValidPoints.map((p, idx) => {
-      if (idx === 0 || idx === rawValidPoints.length - 1) return p;
-      const prev = rawValidPoints[idx - 1].value as number;
-      const curr = p.value as number;
-      const next = rawValidPoints[idx + 1].value as number;
-      const smoothedVal = (prev + curr * 2 + next) / 4;
-      return {
-        ...p,
-        value: roundTo(smoothedVal, 2),
-      };
+    const measured = points.flatMap((p) => (p.value == null ? [] : [{ ...p, value: p.value, time: Date.parse(p.timestamp) }]));
+    if (measured.length <= 40) return measured;
+    // Rolling average over three neighbours for a calmer line, but never across a period without data
+    return measured.map((p, idx) => {
+      const prev = measured[idx - 1];
+      const next = measured[idx + 1];
+      if (!prev || !next || p.time - prev.time > longestStep || next.time - p.time > longestStep) return p;
+      return { ...p, value: roundTo((prev.value + p.value * 2 + next.value) / 4, 2) };
     });
-  }, [rawValidPoints]);
+  }, [points, longestStep]);
 
   if (validPoints.length < 2) {
     return (
@@ -822,7 +856,7 @@ function SimpleSvgChart({
     );
   }
 
-  const values = validPoints.map((p) => p.value as number);
+  const values = validPoints.map((p) => p.value);
   const minVal = Math.min(...values);
   const maxVal = Math.max(...values);
   const paddingVal = (maxVal - minVal) * 0.12 || 1.0;
@@ -841,12 +875,43 @@ function SimpleSvgChart({
   const chartH = height - padTop - padBottom;
   const yBottom = height - padBottom;
 
-  // Calculate coordinates for each point
-  const coords = validPoints.map((p, idx) => {
-    const x = padLeft + (idx / (validPoints.length - 1)) * chartW;
-    const y = padTop + chartH - (((p.value as number) - chartMin) / valRange) * chartH;
-    return { x, y, point: p };
+  // The axis covers the whole chosen period, also where nothing was measured. An averaged point stands at the
+  // beginning of its hour or day; one of which hardly any time has passed yet counts only when it has data.
+  const firstTime = validPoints[0].time;
+  const lastTime = validPoints[validPoints.length - 1].time;
+  const slotStart = (time: number) => (slotMs ? firstTime + Math.floor((time - firstTime) / slotMs) * slotMs : time);
+  const axisStart = Math.min(firstTime, slotStart(slotMs ? from + SILENCE_MS : from));
+  const axisEnd = Math.max(lastTime, slotStart(slotMs ? to - SILENCE_MS : to));
+  const xFor = (time: number) => padLeft + ((time - axisStart) / (axisEnd - axisStart)) * chartW;
+
+  const coords = validPoints.map((p) => ({
+    x: xFor(p.time),
+    y: padTop + chartH - ((p.value - chartMin) / valRange) * chartH,
+    point: p,
+  }));
+
+  // The line stops where data is missing, so it never suggests values that nobody measured.
+  const segments: Array<typeof coords> = [];
+  const gaps: Array<{ x: number; width: number; label: string }> = [];
+  const addGap = (before: number, after: number) => {
+    const x = Math.max(padLeft, xFor(before + slotMs / 2));
+    const right = Math.min(padLeft + chartW, xFor(after - slotMs / 2));
+    const start = formatMoment(before + slotMs, interval);
+    const end = formatMoment(interval === "1d" ? after - DAY : Math.min(after, to), interval);
+    gaps.push({ x, width: right - x, label: start === end ? start : `${start} ถึง ${end}` });
+  };
+  if (firstTime - axisStart + slotMs > longestStep) addGap(axisStart - slotMs, firstTime);
+  coords.forEach((c, idx) => {
+    const before = coords[idx - 1];
+    if (before && c.point.time - before.point.time <= longestStep) {
+      segments[segments.length - 1].push(c);
+      return;
+    }
+    if (before) addGap(before.point.time, c.point.time);
+    segments.push([c]);
   });
+  if (axisEnd - lastTime + slotMs > longestStep) addGap(lastTime, axisEnd + slotMs);
+  const loneTimes = new Set(segments.filter((s) => s.length === 1).map((s) => s[0].point.time));
 
   // Generate Smooth Catmull-Rom / Bézier Curve Path
   const makeSmoothPath = (pts: typeof coords) => {
@@ -868,14 +933,21 @@ function SimpleSvgChart({
     return d;
   };
 
-  const linePath = makeSmoothPath(coords);
-  const areaPath = `${linePath} L ${coords[coords.length - 1].x.toFixed(1)} ${yBottom} L ${coords[0].x.toFixed(1)} ${yBottom} Z`;
+  const lines = segments.filter((s) => s.length > 1);
+  const linePath = lines.map(makeSmoothPath).join(" ");
+  const areaPath = lines
+    .map((s) => `${makeSmoothPath(s)} L ${s[s.length - 1].x.toFixed(1)} ${yBottom} L ${s[0].x.toFixed(1)} ${yBottom} Z`)
+    .join(" ");
   const gradientId = `chart-gradient-${color.replace(/[^a-zA-Z0-9]/g, "")}`;
 
   // Handle Mouse Move over SVG
   const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const svgX = ((e.clientX - rect.left) / rect.width) * width;
+    if (gaps.some((gap) => svgX > gap.x && svgX < gap.x + gap.width)) {
+      setHoverIndex(null);
+      return;
+    }
 
     // Find closest point by X coordinate
     let closestIdx = 0;
@@ -893,164 +965,171 @@ function SimpleSvgChart({
   const activeCoord = hoverIndex != null ? coords[hoverIndex] : null;
 
   return (
-    <div style={{ width: "100%", position: "relative", overflowX: "auto" }}>
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        style={{ width: "100%", height: "auto", minWidth: 480, cursor: "crosshair" }}
-        onMouseMove={handleMouseMove}
-        onMouseLeave={() => setHoverIndex(null)}
-      >
-        <defs>
-          <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={color} stopOpacity="0.32" />
-            <stop offset="70%" stopColor={color} stopOpacity="0.08" />
-            <stop offset="100%" stopColor={color} stopOpacity="0.00" />
-          </linearGradient>
-          <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
-            <feDropShadow dx="0" dy="2" stdDeviation="3" floodColor={color} floodOpacity="0.3" />
-          </filter>
-        </defs>
+    <>
+      <div style={{ width: "100%", position: "relative", overflowX: "auto" }}>
+        <svg
+          viewBox={`0 0 ${width} ${height}`}
+          style={{ width: "100%", height: "auto", minWidth: 480, cursor: "crosshair" }}
+          onMouseMove={handleMouseMove}
+          onMouseLeave={() => setHoverIndex(null)}
+        >
+          <defs>
+            <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={color} stopOpacity="0.32" />
+              <stop offset="70%" stopColor={color} stopOpacity="0.08" />
+              <stop offset="100%" stopColor={color} stopOpacity="0.00" />
+            </linearGradient>
+            <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
+              <feDropShadow dx="0" dy="2" stdDeviation="3" floodColor={color} floodOpacity="0.3" />
+            </filter>
+          </defs>
 
-        {/* Horizontal Grid lines */}
-        <line x1={padLeft} y1={padTop} x2={width - padRight} y2={padTop} stroke="#e5e7eb" strokeDasharray="4 4" />
-        <line x1={padLeft} y1={padTop + chartH * 0.33} x2={width - padRight} y2={padTop + chartH * 0.33} stroke="#f3f4f6" strokeDasharray="4 4" />
-        <line x1={padLeft} y1={padTop + chartH * 0.66} x2={width - padRight} y2={padTop + chartH * 0.66} stroke="#f3f4f6" strokeDasharray="4 4" />
-        <line x1={padLeft} y1={yBottom} x2={width - padRight} y2={yBottom} stroke="#d1d5db" strokeWidth="1.2" />
+          {/* Periods without data */}
+          {gaps.map((gap) => (
+            <g key={gap.x}>
+              <rect x={gap.x} y={padTop} width={gap.width} height={chartH} fill="#e9eeeb">
+                <title>{`ไม่มีข้อมูล: ${gap.label}`}</title>
+              </rect>
+              {gap.width >= 72 && (
+                <text x={gap.x + gap.width / 2} y={padTop + 18} textAnchor="middle" fontSize="12" fill="#405149" pointerEvents="none">
+                  ไม่มีข้อมูล
+                </text>
+              )}
+            </g>
+          ))}
 
-        {/* Y-Axis Value Labels */}
-        <text x={padLeft - 8} y={padTop + 4} textAnchor="end" fontSize="11" fill="#4b5563" fontWeight="500">
-          {maxVal.toFixed(1)}
-        </text>
-        <text x={padLeft - 8} y={padTop + chartH / 2 + 4} textAnchor="end" fontSize="11" fill="#6b7280">
-          {((maxVal + minVal) / 2).toFixed(1)}
-        </text>
-        <text x={padLeft - 8} y={yBottom + 3} textAnchor="end" fontSize="11" fill="#4b5563" fontWeight="500">
-          {minVal.toFixed(1)}
-        </text>
+          {/* Horizontal Grid lines */}
+          <line x1={padLeft} y1={padTop} x2={width - padRight} y2={padTop} stroke="#e5e7eb" strokeDasharray="4 4" />
+          <line x1={padLeft} y1={padTop + chartH * 0.33} x2={width - padRight} y2={padTop + chartH * 0.33} stroke="#f3f4f6" strokeDasharray="4 4" />
+          <line x1={padLeft} y1={padTop + chartH * 0.66} x2={width - padRight} y2={padTop + chartH * 0.66} stroke="#f3f4f6" strokeDasharray="4 4" />
+          <line x1={padLeft} y1={yBottom} x2={width - padRight} y2={yBottom} stroke="#d1d5db" strokeWidth="1.2" />
 
-        {/* X-Axis Time Labels (First, Quarter, Middle, 3/4, Last) */}
-        {validPoints.length > 0 && (
-          <>
-            <text x={coords[0].x} y={height - 12} textAnchor="start" fontSize="11" fill="#6b7280">
-              {formatTime(validPoints[0].timestamp)}
+          {/* Y-Axis Value Labels */}
+          <text x={padLeft - 8} y={padTop + 4} textAnchor="end" fontSize="11" fill="#4b5563" fontWeight="500">
+            {maxVal.toFixed(1)}
+          </text>
+          <text x={padLeft - 8} y={padTop + chartH / 2 + 4} textAnchor="end" fontSize="11" fill="#6b7280">
+            {((maxVal + minVal) / 2).toFixed(1)}
+          </text>
+          <text x={padLeft - 8} y={yBottom + 3} textAnchor="end" fontSize="11" fill="#4b5563" fontWeight="500">
+            {minVal.toFixed(1)}
+          </text>
+
+          {/* X-Axis Time Labels */}
+          {timeTicks(axisStart, axisEnd).map((tick) => (
+            <text key={tick.time} x={xFor(tick.time)} y={height - 12} textAnchor="middle" fontSize="11" fill="#6b7280">
+              {tick.label}
             </text>
-            <text x={coords[Math.floor(coords.length * 0.33)].x} y={height - 12} textAnchor="middle" fontSize="11" fill="#6b7280">
-              {formatTime(validPoints[Math.floor(validPoints.length * 0.33)].timestamp)}
-            </text>
-            <text x={coords[Math.floor(coords.length * 0.66)].x} y={height - 12} textAnchor="middle" fontSize="11" fill="#6b7280">
-              {formatTime(validPoints[Math.floor(validPoints.length * 0.66)].timestamp)}
-            </text>
-            <text x={coords[coords.length - 1].x} y={height - 12} textAnchor="end" fontSize="11" fill="#6b7280">
-              {formatTime(validPoints[validPoints.length - 1].timestamp)}
-            </text>
-          </>
-        )}
+          ))}
 
-        {/* Shaded Area Beneath Smooth Curve */}
-        <path d={areaPath} fill={`url(#${gradientId})`} />
+          {/* Shaded Area Beneath Smooth Curve */}
+          <path d={areaPath} fill={`url(#${gradientId})`} />
 
-        {/* Smooth Curved Spline Line */}
-        <path
-          d={linePath}
-          fill="none"
-          stroke={color}
-          strokeWidth="2.8"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          filter="url(#glow)"
-        />
+          {/* Smooth Curved Spline Line */}
+          <path
+            d={linePath}
+            fill="none"
+            stroke={color}
+            strokeWidth="2.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            filter="url(#glow)"
+          />
 
-        {/* Sample Point Dots (spaced out if dense) */}
-        {coords.map((c, idx) => {
-          const sampleInterval = Math.max(1, Math.floor(coords.length / 12));
-          const isSample = idx === 0 || idx === coords.length - 1 || idx % sampleInterval === 0;
-          if (!isSample && hoverIndex !== idx) return null;
-          const isHovered = hoverIndex === idx;
-          return (
-            <g key={idx}>
-              <circle
-                cx={c.x}
-                cy={c.y}
-                r={isHovered ? "6" : "3.5"}
-                fill={isHovered ? color : "#ffffff"}
-                stroke={color}
-                strokeWidth={isHovered ? "3" : "2"}
-                style={{ transition: "all 0.15s ease-out" }}
-              />
-              {isHovered && (
+          {/* Sample Point Dots (spaced out if dense) */}
+          {coords.map((c, idx) => {
+            const sampleInterval = Math.max(1, Math.floor(coords.length / 12));
+            const isSample =
+              idx === 0 || idx === coords.length - 1 || idx % sampleInterval === 0 || loneTimes.has(c.point.time);
+            if (!isSample && hoverIndex !== idx) return null;
+            const isHovered = hoverIndex === idx;
+            return (
+              <g key={idx}>
                 <circle
                   cx={c.x}
                   cy={c.y}
-                  r="10"
-                  fill="none"
+                  r={isHovered ? "6" : "3.5"}
+                  fill={isHovered ? color : "#ffffff"}
                   stroke={color}
-                  strokeWidth="1.5"
-                  strokeOpacity="0.4"
+                  strokeWidth={isHovered ? "3" : "2"}
+                  style={{ transition: "all 0.15s ease-out" }}
                 />
-              )}
-            </g>
-          );
-        })}
+                {isHovered && (
+                  <circle
+                    cx={c.x}
+                    cy={c.y}
+                    r="10"
+                    fill="none"
+                    stroke={color}
+                    strokeWidth="1.5"
+                    strokeOpacity="0.4"
+                  />
+                )}
+              </g>
+            );
+          })}
 
-        {/* Active Hover Crosshair Line */}
-        {activeCoord && (
-          <line
-            x1={activeCoord.x}
-            y1={padTop}
-            x2={activeCoord.x}
-            y2={yBottom}
-            stroke={color}
-            strokeWidth="1.2"
-            strokeDasharray="3 3"
-            strokeOpacity="0.7"
-          />
-        )}
-      </svg>
-
-      {/* Floating Hover Tooltip Box */}
-      {activeCoord && (
-        <div
-          style={{
-            position: "absolute",
-            left: `${(activeCoord.x / width) * 100}%`,
-            top: `${(activeCoord.y / height) * 100}%`,
-            transform: activeCoord.x > width * 0.65 ? "translate(-105%, -115%)" : "translate(10%, -115%)",
-            background: "rgba(17, 24, 39, 0.94)",
-            color: "#ffffff",
-            padding: "8px 12px",
-            borderRadius: "6px",
-            fontSize: "12px",
-            pointerEvents: "none",
-            zIndex: 20,
-            whiteSpace: "nowrap",
-            boxShadow: "0 6px 18px rgba(0,0,0,0.22)",
-            backdropFilter: "blur(4px)",
-            border: "1px solid rgba(255,255,255,0.12)",
-          }}
-        >
-          <div style={{ color: "#9ca3af", fontSize: "11px", marginBottom: "2px" }}>
-            🕒 {new Date(activeCoord.point.timestamp).toLocaleString("th-TH", {
-              day: "numeric",
-              month: "short",
-              hour: "2-digit",
-              minute: "2-digit",
-              second: "2-digit",
-            })}
-          </div>
-          <div style={{ display: "flex", alignItems: "baseline", gap: "6px" }}>
-            <span style={{ fontSize: "15px", fontWeight: 700, color: "#ffffff", fontFamily: "monospace" }}>
-              {activeCoord.point.value?.toFixed(1)}
-            </span>
-            <span style={{ color: "#d1d5db" }}>{unit}</span>
-          </div>
-          {activeCoord.point.quality && activeCoord.point.quality !== "valid" && (
-            <div style={{ marginTop: "4px", fontSize: "10px", color: activeCoord.point.quality === "calculated" ? "#60a5fa" : "#f87171" }}>
-              {QUALITY_LABELS[activeCoord.point.quality] ?? "ควรตรวจสอบ"}
-            </div>
+          {/* Active Hover Crosshair Line */}
+          {activeCoord && (
+            <line
+              x1={activeCoord.x}
+              y1={padTop}
+              x2={activeCoord.x}
+              y2={yBottom}
+              stroke={color}
+              strokeWidth="1.2"
+              strokeDasharray="3 3"
+              strokeOpacity="0.7"
+            />
           )}
-        </div>
+        </svg>
+
+        {/* Floating Hover Tooltip Box */}
+        {activeCoord && (
+          <div
+            style={{
+              position: "absolute",
+              left: `${(activeCoord.x / width) * 100}%`,
+              top: `${(activeCoord.y / height) * 100}%`,
+              transform: activeCoord.x > width * 0.65 ? "translate(-105%, -115%)" : "translate(10%, -115%)",
+              background: "rgba(17, 24, 39, 0.94)",
+              color: "#ffffff",
+              padding: "8px 12px",
+              borderRadius: "6px",
+              fontSize: "12px",
+              pointerEvents: "none",
+              zIndex: 20,
+              whiteSpace: "nowrap",
+              boxShadow: "0 6px 18px rgba(0,0,0,0.22)",
+              backdropFilter: "blur(4px)",
+              border: "1px solid rgba(255,255,255,0.12)",
+            }}
+          >
+            <div style={{ color: "#9ca3af", fontSize: "11px", marginBottom: "2px" }}>
+              🕒 {new Date(activeCoord.point.timestamp).toLocaleString("th-TH", {
+                day: "numeric",
+                month: "short",
+                ...(interval === "1d" ? {} : { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
+              })}
+            </div>
+            <div style={{ display: "flex", alignItems: "baseline", gap: "6px" }}>
+              <span style={{ fontSize: "15px", fontWeight: 700, color: "#ffffff", fontFamily: "monospace" }}>
+                {activeCoord.point.value.toFixed(1)}
+              </span>
+              <span style={{ color: "#d1d5db" }}>{unit}</span>
+            </div>
+            {activeCoord.point.quality && activeCoord.point.quality !== "valid" && (
+              <div style={{ marginTop: "4px", fontSize: "10px", color: activeCoord.point.quality === "calculated" ? "#60a5fa" : "#f87171" }}>
+                {QUALITY_LABELS[activeCoord.point.quality] ?? "ควรตรวจสอบ"}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+      {gaps.length > 0 && (
+        <p style={{ margin: "var(--space-2) 0 0", fontSize: 13, color: "var(--ink-600)" }}>แถบสีเทาคือช่วงที่ไม่มีข้อมูล</p>
       )}
-    </div>
+    </>
   );
 }
 
@@ -1083,13 +1162,4 @@ function LastMeasured({ at, loadedAt }: { at: string | null; loadedAt?: string }
         : measured.toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
     </span>
   );
-}
-
-function formatTime(isoStr: string): string {
-  try {
-    const d = new Date(isoStr);
-    return d.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" });
-  } catch {
-    return isoStr;
-  }
 }
