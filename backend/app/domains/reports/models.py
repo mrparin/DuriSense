@@ -46,12 +46,12 @@ class ExportJob(IdMixin, TimestampMixin, Base):
     requested_by_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
 
     dataset_type: Mapped[ExportDatasetType] = mapped_column(
-        Enum(ExportDatasetType, native_enum=False),
+        Enum(ExportDatasetType, native_enum=False, length=32),
         default=ExportDatasetType.TELEMETRY,
         index=True,
     )
     file_format: Mapped[ExportFileFormat] = mapped_column(
-        Enum(ExportFileFormat, native_enum=False),
+        Enum(ExportFileFormat, native_enum=False, length=16),
         default=ExportFileFormat.XLSX,
     )
     period_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
@@ -63,7 +63,7 @@ class ExportJob(IdMixin, TimestampMixin, Base):
     timezone: Mapped[str] = mapped_column(String(64), default="Asia/Bangkok")
 
     status: Mapped[ExportJobStatus] = mapped_column(
-        Enum(ExportJobStatus, native_enum=False),
+        Enum(ExportJobStatus, native_enum=False, length=20),
         default=ExportJobStatus.QUEUED,
         index=True,
     )
