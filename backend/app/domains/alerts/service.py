@@ -38,6 +38,11 @@ def now_utc() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def severities_from(minimum: AlertSeverity) -> list[AlertSeverity]:
+    order = [AlertSeverity.INFO, AlertSeverity.WARNING, AlertSeverity.CRITICAL]
+    return order[order.index(minimum):]
+
+
 # ==================== Alert Rules ====================
 
 async def get_farm_alert_rules(db: AsyncSession, farm_id: UUID, user: User) -> list[AlertRuleResponse] | None:
@@ -395,6 +400,9 @@ async def get_user_notification_inbox(
     user: User,
     limit: int = 20,
 ) -> list[AlertEventResponse]:
+    preference = await get_notification_preferences(db, user)
+    if not preference.in_app_enabled:
+        return []
     is_admin = any(role.code == RoleCode.ADMIN for role in user.roles)
     if is_admin:
         farm_ids = (await db.scalars(select(Farm.id))).all()
@@ -414,6 +422,7 @@ async def get_user_notification_inbox(
         .where(
             AlertEvent.farm_id.in_(farm_ids),
             AlertEvent.state.in_([AlertState.OPEN, AlertState.ACKNOWLEDGED]),
+            AlertEvent.severity.in_(severities_from(preference.min_severity)),
         )
         .order_by(desc(AlertEvent.created_at))
         .limit(limit)

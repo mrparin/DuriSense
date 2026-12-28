@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 import enum
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, DateTime, Enum, Float, ForeignKey, Integer, JSON, String, Text
+from sqlalchemy import Boolean, DateTime, Enum, Float, ForeignKey, Index, Integer, JSON, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -75,6 +75,11 @@ class AlertRule(Base):
 
 class AlertEvent(Base):
     __tablename__ = "alert_events"
+    __table_args__ = (
+        Index(
+            "ix_alert_events_without_recipients", "created_at", postgresql_where=text("recipients_assigned_at IS NULL")
+        ),
+    )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -115,7 +120,23 @@ class AlertEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc, nullable=False)
 
+    # Set once it is decided who gets this alert by e-mail (see alerts/emails.py).
+    recipients_assigned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
     rule: Mapped["AlertRule | None"] = relationship("AlertRule", back_populates="events")
+
+
+class AlertEmail(Base):
+    """An alert that a person has to get by e-mail, and when that e-mail was handed to the mail worker."""
+
+    __tablename__ = "alert_emails"
+    __table_args__ = (
+        Index("ix_alert_emails_waiting", "event_id", postgresql_where=text("queued_at IS NULL")),
+    )
+
+    event_id: Mapped[UUID] = mapped_column(ForeignKey("alert_events.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True)
+    queued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class NotificationPreference(Base):

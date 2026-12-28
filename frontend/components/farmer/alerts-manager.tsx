@@ -388,6 +388,10 @@ export function AlertsManager() {
   const handleSavePreferences = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!preference) return;
+    if (!preference.quiet_hours_start !== !preference.quiet_hours_end) {
+      addToast("error", "กรอกช่วงเวลาไม่ครบ", "กรอกทั้งเวลาเริ่มและเวลาสิ้นสุด หรือเว้นว่างทั้งสองช่อง");
+      return;
+    }
     setIsSubmitting(true);
     try {
       const updated = await apiFetch<NotificationPreference>("/notifications/preferences", {
@@ -901,8 +905,8 @@ export function AlertsManager() {
           <h2 style={{ fontSize: "1.2rem", fontWeight: 700, color: "#111827", marginBottom: "1rem" }}>
             ตั้งค่าการรับแจ้งเตือน
           </h2>
-          <p style={{ margin: "0 0 1rem", padding: "0.75rem 1rem", borderRadius: "8px", background: "#fffbeb", color: "#92400e", fontSize: "0.9rem" }}>
-            ตอนนี้ระบบแจ้งเตือนผ่านกระดิ่งบนเว็บเท่านั้น ค่าในหน้านี้บันทึกเก็บไว้ได้ แต่ยังไม่มีผล และยังไม่มีการส่งอีเมล
+          <p style={{ margin: "0 0 1rem", color: "#4b5563", fontSize: "0.9rem" }}>
+            มีผลเฉพาะกับบัญชีของคุณ หน้าการแจ้งเตือนยังแสดงครบทุกเรื่องเสมอ
           </p>
 
           {!preference && (
@@ -938,7 +942,7 @@ export function AlertsManager() {
                     onChange={(e) => setPreference({ ...preference, email_enabled: e.target.checked })}
                     style={{ width: "18px", height: "18px" }}
                   />
-                  <span><strong>แจ้งทางอีเมล</strong> ส่งไปยังอีเมลที่ใช้เข้าสู่ระบบ</span>
+                  <span><strong>แจ้งทางอีเมล</strong> ส่งไปยังอีเมลที่ใช้เข้าสู่ระบบ เฉพาะเงื่อนไขที่เลือกให้แจ้งทางอีเมล และเมื่อปั๊มหรือวาล์วไม่เปิดตามเวลา</span>
                 </label>
               </div>
 
@@ -968,7 +972,7 @@ export function AlertsManager() {
                   ช่วงเวลาที่ไม่ต้องการให้รบกวน
                 </h3>
                 <p style={{ fontSize: "0.85rem", color: "#6b7280", margin: "0 0 0.75rem 0" }}>
-                  เช่น ช่วงกลางคืนที่พักผ่อน
+                  ระบบจะเก็บอีเมลไว้ส่งรวมเป็นฉบับเดียวเมื่อพ้นช่วงนี้ ส่วนกระดิ่งบนเว็บยังแสดงตามปกติ ถ้าไม่ต้องการใช้ให้เว้นว่างทั้งสองช่อง
                 </p>
                 <div style={{ display: "flex", gap: "1rem" }}>
                   <div style={{ flex: 1 }}>
@@ -1193,7 +1197,7 @@ export function AlertsManager() {
                       onChange={(e) => setEmailNotify(e.target.checked)}
                       style={{ width: "16px", height: "16px" }}
                     />
-                    <span>แจ้งทางอีเมลด้วย (ยังไม่เปิดให้ใช้)</span>
+                    <span>แจ้งทางอีเมลด้วย</span>
                   </label>
                 </div>
               </div>

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import smtplib
 from datetime import timedelta
 from email.message import EmailMessage
@@ -10,28 +11,39 @@ from sqlalchemy import or_, select
 from app.core.config import Settings
 from app.core.security import decrypt_secret
 from app.db.session import SessionLocal
+from app.domains.alerts.emails import notify_by_email
 from app.domains.identity.models import EmailOutbox
 from app.domains.identity.service import now_utc
+
+logger = logging.getLogger("durisense-email")
+
+# After this long an e-mail is not sent any more: "your password was changed" months later only causes alarm.
+GIVE_UP_AFTER = timedelta(days=3)
 
 
 def render_email(item: EmailOutbox, settings: Settings) -> tuple[str, str]:
     payload = json.loads(decrypt_secret(item.payload["encrypted"], settings.secret_key))
     app_url = settings.public_app_url.rstrip("/")
-    templates = {
-        "verify_email": (
-            "ยืนยันอีเมล DuriSense",
-            f"ยืนยันอีเมลเพื่อเปิดใช้งานบัญชี: {app_url}/verify-email?token={quote(payload['token'])}",
-        ),
-        "reset_password": (
-            "ตั้งรหัสผ่าน DuriSense ใหม่",
-            f"ตั้งรหัสผ่านใหม่ภายในเวลาที่กำหนด: {app_url}/reset-password?token={quote(payload['token'])}",
-        ),
-        "account_activated": ("บัญชี DuriSense พร้อมใช้งาน", "บัญชีของคุณได้รับการเปิดใช้งานแล้ว สามารถเข้าสู่ระบบได้"),
-        "account_rejected": ("ผลการตรวจสอบบัญชี DuriSense", f"บัญชียังไม่ได้รับการอนุมัติ เหตุผล: {payload.get('reason') or 'กรุณาติดต่อผู้ดูแลระบบ'}"),
-        "registration_status": ("สถานะการสมัคร DuriSense", f"สถานะบัญชีปัจจุบัน: {payload.get('status', 'ไม่ทราบสถานะ')}"),
-        "password_changed": ("รหัสผ่าน DuriSense ถูกเปลี่ยน", "รหัสผ่านบัญชีของคุณถูกเปลี่ยนแล้ว หากไม่ได้ดำเนินการ กรุณาติดต่อผู้ดูแลระบบ"),
-    }
-    return templates.get(item.template, ("ข้อความจาก DuriSense", "มีการอัปเดตข้อมูลบัญชี DuriSense ของคุณ"))
+    match item.template:
+        case "verify_email":
+            return "ยืนยันอีเมล DuriSense", f"ยืนยันอีเมลเพื่อเปิดใช้งานบัญชี: {app_url}/verify-email?token={quote(payload['token'])}"
+        case "reset_password":
+            return "ตั้งรหัสผ่าน DuriSense ใหม่", f"ตั้งรหัสผ่านใหม่ภายในเวลาที่กำหนด: {app_url}/reset-password?token={quote(payload['token'])}"
+        case "account_activated":
+            return "บัญชี DuriSense พร้อมใช้งาน", "บัญชีของคุณได้รับการเปิดใช้งานแล้ว สามารถเข้าสู่ระบบได้"
+        case "account_rejected":
+            return "ผลการตรวจสอบบัญชี DuriSense", f"บัญชียังไม่ได้รับการอนุมัติ เหตุผล: {payload.get('reason') or 'กรุณาติดต่อผู้ดูแลระบบ'}"
+        case "registration_status":
+            return "สถานะการสมัคร DuriSense", f"สถานะบัญชีปัจจุบัน: {payload.get('status', 'ไม่ทราบสถานะ')}"
+        case "password_changed":
+            return "รหัสผ่าน DuriSense ถูกเปลี่ยน", "รหัสผ่านบัญชีของคุณถูกเปลี่ยนแล้ว หากไม่ได้ดำเนินการ กรุณาติดต่อผู้ดูแลระบบ"
+        case "alerts":
+            return payload["subject"], (
+                f"{payload['body']}\n\n"
+                f"ดูรายละเอียดและรับเรื่อง: {app_url}/alerts\n"
+                "ถ้าไม่ต้องการรับอีเมลนี้ เปิดหน้าการแจ้งเตือน แล้วเลือกตั้งค่าการแจ้งเตือน"
+            )
+    return "ข้อความจาก DuriSense", "มีการอัปเดตข้อมูลบัญชี DuriSense ของคุณ"
 
 
 def send_smtp(recipient: str, subject: str, body: str, settings: Settings) -> None:
@@ -55,6 +67,7 @@ async def deliver_pending_emails(settings: Settings, sender=send_smtp, batch_siz
     async with SessionLocal() as db:
         due = (await db.scalars(select(EmailOutbox).where(
             EmailOutbox.sent_at.is_(None),
+            EmailOutbox.created_at > now_utc() - GIVE_UP_AFTER,
             or_(EmailOutbox.next_attempt_at.is_(None), EmailOutbox.next_attempt_at <= now_utc()),
         ).order_by(EmailOutbox.created_at).limit(batch_size))).all()
         for item in due:
@@ -80,5 +93,11 @@ async def deliver_pending_emails(settings: Settings, sender=send_smtp, batch_siz
 
 async def email_worker(settings: Settings) -> None:
     while True:
-        await deliver_pending_emails(settings)
+        try:
+            async with SessionLocal() as db:
+                await notify_by_email(db, settings)
+            await deliver_pending_emails(settings)
+        except Exception:
+            # One failed round, such as a database restart, must not end all e-mail until the next deployment.
+            logger.exception("E-mail round failed")
         await asyncio.sleep(settings.email_poll_seconds)
