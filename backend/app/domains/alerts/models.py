@@ -123,7 +123,7 @@ class NotificationPreference(Base):
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, unique=True, index=True)
-    tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    tenant_id: Mapped[UUID | None] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
 
     email_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     in_app_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)

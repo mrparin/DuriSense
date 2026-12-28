@@ -5,6 +5,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.domains.alerts.models import AlertSeverity, AlertState
 
+TIME_OF_DAY = r"^([01][0-9]|2[0-3]):[0-5][0-9]$"
+
 
 class AlertRuleCreate(BaseModel):
     name: str = Field(..., max_length=120)
@@ -114,18 +116,18 @@ class AlertMetricsSummary(BaseModel):
 class NotificationPreferenceResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    id: UUID
+    id: UUID | None = None  # None until the user saves something
     user_id: UUID
-    email_enabled: bool
-    in_app_enabled: bool
-    quiet_hours_start: str | None
-    quiet_hours_end: str | None
-    min_severity: AlertSeverity
+    email_enabled: bool = True
+    in_app_enabled: bool = True
+    quiet_hours_start: str | None = None
+    quiet_hours_end: str | None = None
+    min_severity: AlertSeverity = AlertSeverity.INFO
 
 
 class NotificationPreferenceUpdate(BaseModel):
     email_enabled: bool | None = None
     in_app_enabled: bool | None = None
-    quiet_hours_start: str | None = None
-    quiet_hours_end: str | None = None
+    quiet_hours_start: str | None = Field(default=None, pattern=TIME_OF_DAY)
+    quiet_hours_end: str | None = Field(default=None, pattern=TIME_OF_DAY)
     min_severity: AlertSeverity | None = None

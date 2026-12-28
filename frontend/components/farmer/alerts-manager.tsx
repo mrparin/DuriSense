@@ -77,7 +77,7 @@ type AlertMetricsSummary = {
 };
 
 type NotificationPreference = {
-  id: string;
+  id: string | null;
   user_id: string;
   email_enabled: boolean;
   in_app_enabled: boolean;
@@ -923,6 +923,19 @@ export function AlertsManager() {
           <p style={{ margin: "0 0 1rem", padding: "0.75rem 1rem", borderRadius: "8px", background: "#fffbeb", color: "#92400e", fontSize: "0.9rem" }}>
             ตอนนี้ระบบแจ้งเตือนผ่านกระดิ่งบนเว็บเท่านั้น ค่าในหน้านี้บันทึกเก็บไว้ได้ แต่ยังไม่มีผล และยังไม่มีการส่งอีเมล
           </p>
+
+          {!preference && (
+            <div role="alert" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "0.75rem", color: "#991b1b" }}>
+              <span>โหลดการตั้งค่าไม่สำเร็จ</span>
+              <button
+                type="button"
+                onClick={fetchData}
+                style={{ padding: "0.4rem 0.85rem", borderRadius: "6px", border: "1px solid #d1d5db", background: "#fff", cursor: "pointer", color: "#374151" }}
+              >
+                ลองใหม่
+              </button>
+            </div>
+          )}
 
           {preference && (
             <form onSubmit={handleSavePreferences} style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>

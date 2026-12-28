@@ -457,21 +457,9 @@ async def get_notification_preferences(
     user: User,
 ) -> NotificationPreferenceResponse:
     pref = await db.scalar(select(NotificationPreference).where(NotificationPreference.user_id == user.id))
-    if not pref:
-        # Create default
-        pref = NotificationPreference(
-            user_id=user.id,
-            tenant_id=user.tenant_id,
-            email_enabled=True,
-            in_app_enabled=True,
-            quiet_hours_start=None,
-            quiet_hours_end=None,
-            min_severity=AlertSeverity.INFO,
-        )
-        db.add(pref)
-        await db.commit()
-        await db.refresh(pref)
-
+    if pref is None:
+        # Nothing saved yet: these are the defaults.
+        return NotificationPreferenceResponse(user_id=user.id)
     return NotificationPreferenceResponse.model_validate(pref)
 
 
@@ -481,29 +469,17 @@ async def update_notification_preferences(
     req: NotificationPreferenceUpdate,
 ) -> NotificationPreferenceResponse:
     pref = await db.scalar(select(NotificationPreference).where(NotificationPreference.user_id == user.id))
-    if not pref:
-        pref = NotificationPreference(
-            user_id=user.id,
-            tenant_id=user.tenant_id,
-            email_enabled=True if req.email_enabled is None else req.email_enabled,
-            in_app_enabled=True if req.in_app_enabled is None else req.in_app_enabled,
-            quiet_hours_start=req.quiet_hours_start,
-            quiet_hours_end=req.quiet_hours_end,
-            min_severity=req.min_severity or AlertSeverity.INFO,
-        )
+    if pref is None:
+        # An administrator need not belong to an organisation.
+        tenant_id = next((membership.tenant_id for membership in user.memberships if membership.active), None)
+        pref = NotificationPreference(user_id=user.id, tenant_id=tenant_id)
         db.add(pref)
-    else:
-        if req.email_enabled is not None:
-            pref.email_enabled = req.email_enabled
-        if req.in_app_enabled is not None:
-            pref.in_app_enabled = req.in_app_enabled
-        if req.quiet_hours_start is not None:
-            pref.quiet_hours_start = req.quiet_hours_start
-        if req.quiet_hours_end is not None:
-            pref.quiet_hours_end = req.quiet_hours_end
-        if req.min_severity is not None:
-            pref.min_severity = req.min_severity
-        pref.updated_at = now_utc()
+
+    for name, value in req.model_dump(exclude_unset=True).items():
+        # An empty time means "no quiet hours". The other settings always have a value.
+        if value is not None or name in ("quiet_hours_start", "quiet_hours_end"):
+            setattr(pref, name, value)
+    pref.updated_at = now_utc()
 
     await db.commit()
     await db.refresh(pref)

@@ -1,12 +1,15 @@
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import delete, func, select
 
+from app.db.session import SessionLocal
 from app.domains.alerts.models import (
     AlertMetricType,
     AlertOperator,
     AlertRule,
     AlertSeverity,
     AlertState,
+    NotificationPreference,
 )
 from app.domains.alerts.schemas import (
     AcknowledgeAlertRequest,
@@ -16,6 +19,9 @@ from app.domains.alerts.schemas import (
     ResolveAlertRequest,
 )
 from app.domains.alerts.service import is_breach, is_recovered
+from app.domains.identity.models import Membership
+from .test_auth import login, register_and_activate
+from .test_registry import mutation_headers
 
 
 async def test_alert_enums_and_schemas():
@@ -89,3 +95,40 @@ def test_rule_that_could_never_fire_is_rejected(operator, threshold):
 
 def test_offline_rule_needs_no_threshold():
     AlertRuleCreate(name="offline", metric_type="OFFLINE_TIMEOUT", operator="OFFLINE_TIMEOUT", duration_seconds=300)
+
+
+PREFERENCES = "/api/v1/notifications/preferences"
+
+
+@pytest.mark.parametrize("in_organisation", [True, False])
+async def test_notification_settings_are_saved(client, in_organisation):
+    await register_and_activate(client)
+    headers = mutation_headers((await login(client)).json()["csrf_token"])
+    if not in_organisation:  # like an administrator
+        async with SessionLocal() as db:
+            await db.execute(delete(Membership))
+            await db.commit()
+
+    shown = await client.get(PREFERENCES)
+    assert shown.status_code == 200, shown.text
+    settings = {key: value for key, value in shown.json().items() if key not in ("id", "user_id")}
+    assert settings == {
+        "email_enabled": True, "in_app_enabled": True, "quiet_hours_start": None, "quiet_hours_end": None,
+        "min_severity": "INFO",
+    }
+    async with SessionLocal() as db:  # looking at the settings does not store any
+        assert await db.scalar(select(func.count(NotificationPreference.id))) == 0
+
+    for change in (
+        {"email_enabled": False, "quiet_hours_start": "22:00", "quiet_hours_end": "05:30", "min_severity": "CRITICAL"},
+        {"in_app_enabled": False},
+        {"quiet_hours_start": None, "quiet_hours_end": None, "min_severity": "WARNING"},
+    ):
+        settings |= change
+        saved = await client.put(PREFERENCES, json=change, headers=headers)
+        assert saved.status_code == 200, saved.text
+        assert saved.json() == (await client.get(PREFERENCES)).json()
+        assert {key: saved.json()[key] for key in settings} == settings
+
+    refused = await client.put(PREFERENCES, json={"quiet_hours_start": "25:00"}, headers=headers)
+    assert refused.status_code == 422
