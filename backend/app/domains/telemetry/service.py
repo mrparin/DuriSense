@@ -1,3 +1,4 @@
+from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
@@ -9,9 +10,13 @@ from app.domains.alerts.models import AlertEvent, AlertRule, AlertSeverity, Aler
 from app.domains.identity.models import RoleCode, User
 from app.domains.registry.access import check_farm_access
 from app.domains.registry.models import Device, DeviceKind, DeviceStatus, Farm, Plot, SensorAssignment
-from app.domains.telemetry.models import SUMMARY_SECONDS, DeviceHealthHistory, RawMqttMessage, SensorReading
+from app.domains.telemetry.derived import DERIVED_METRICS, PAIR_SECONDS
+from app.domains.telemetry.models import (
+    SUMMARY_SECONDS, UNTRUSTED_QUALITIES, DeviceHealthHistory, RawMqttMessage, SensorReading,
+)
 from app.domains.telemetry.queries import (
     TooManyReadingsError,
+    air_pairs,
     as_utc,
     last_reading_times,
     latest_health,
@@ -123,6 +128,21 @@ def _metric_values(readings: list[SensorReading]) -> dict[str, MetricValue]:
     }
 
 
+def _calculated_values(metrics: dict[str, MetricValue]) -> dict[str, MetricValue]:
+    """Only from trusted readings that were measured together."""
+    air = [metrics.get("air_temperature"), metrics.get("air_relative_humidity")]
+    if any(m is None or m.value is None or m.quality in UNTRUSTED_QUALITIES for m in air):
+        return {}
+    times = [as_utc(m.observed_at) for m in air]
+    if max(times) - min(times) > timedelta(seconds=PAIR_SECONDS):
+        return {}
+    return {
+        metric.key: MetricValue(metric_key=metric.key, value=value, unit=metric.unit, observed_at=min(times))
+        for metric in DERIVED_METRICS.values()
+        if (value := metric.calculate(*(m.value for m in air))) is not None
+    }
+
+
 async def get_latest_telemetry(db: AsyncSession, farm_id: UUID, user: User) -> LatestTelemetryResponse | None:
     farm = await check_farm_access(db, farm_id, user)
     if not farm:
@@ -161,6 +181,7 @@ async def get_latest_telemetry(db: AsyncSession, farm_id: UUID, user: User) -> L
         health = health_of.get(st.id)
         batt_pct = health.battery_pct if health else None
         rssi = health.rssi_dbm if health else None
+        metrics = _metric_values(readings)
         st_status = determine_device_health_status(last_seen, batt_pct, rssi)
 
         station_summaries.append(StationTelemetrySummary(
@@ -173,7 +194,8 @@ async def get_latest_telemetry(db: AsyncSession, farm_id: UUID, user: User) -> L
             battery_pct=batt_pct,
             rssi_dbm=rssi,
             last_seen=last_seen,
-            metrics=_metric_values(readings),
+            metrics=metrics,
+            calculated=_calculated_values(metrics),
         ))
 
     # Build sensor summaries
@@ -220,15 +242,38 @@ async def get_time_series(
 
     from_time, to_time = as_utc(from_time), as_utc(to_time)
 
+    derived = DERIVED_METRICS.get(metric_key)
+    metric_keys = ("air_temperature", "air_relative_humidity") if derived else (metric_key,)
+
     def selected(table) -> list:
-        conditions = [table.farm_id == farm_id, table.metric_key == metric_key]
+        conditions = [table.farm_id == farm_id, table.metric_key.in_(metric_keys)]
         if device_id:
             conditions.append((table.station_id == device_id) | (table.sensor_id == device_id))
         return conditions
 
     unit = ""
     points: list[TimeSeriesPoint] = []
-    if interval == "raw":
+    utc_offset = utc_offset_seconds(resolve_tz(farm.timezone), to_time)
+    if derived:
+        # The shortest period for which there is a calculated value.
+        interval = "5m" if interval == "raw" else interval
+        seconds = SERIES_INTERVAL_SECONDS[interval]
+        unit = derived.unit
+        values_of: dict[int, list[float]] = defaultdict(list)
+        for at, air_temp, air_rh in await air_pairs(db, summed_readings(from_time, to_time, selected)):
+            if (value := derived.calculate(air_temp, air_rh)) is not None:
+                values_of[at - (at + utc_offset) % seconds].append(value)
+        points = [
+            TimeSeriesPoint(
+                timestamp=datetime.fromtimestamp(begin, tz=timezone.utc),
+                value=round(sum(values) / len(values), 2),
+                min_value=round(min(values), 2),
+                max_value=round(max(values), 2),
+                count=len(values),
+            )
+            for begin, values in sorted(values_of.items())
+        ]
+    elif interval == "raw":
         rows = (await db.execute(
             select(SensorReading.observed_at, reading_value, SensorReading.quality, SensorReading.unit)
             .where(
@@ -243,7 +288,6 @@ async def get_time_series(
         points = [TimeSeriesPoint(timestamp=at, value=value, quality=quality) for at, value, quality, _ in rows]
     else:
         summed = summed_readings(from_time, to_time, selected)
-        utc_offset = utc_offset_seconds(resolve_tz(farm.timezone), to_time)
         start = period_start(summed, SERIES_INTERVAL_SECONDS[interval], utc_offset)
         rows = (await db.execute(
             select(
@@ -271,6 +315,7 @@ async def get_time_series(
         unit=unit,
         device_id=device_id,
         interval=interval,
+        formula=derived.description if derived else None,
         points=points,
     )
 

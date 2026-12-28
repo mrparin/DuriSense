@@ -16,7 +16,7 @@ from app.db.session import SessionLocal
 from app.domains.identity.models import AccountStatus, AuditLog, RoleCode, User
 from app.domains.identity.service import ensure_roles
 from app.domains.registry.models import CalibrationRecord, Device, Farm, Plot, SensorAssignment, SoilSensor, WeatherStation
-from app.domains.reports.service import calculate_vpd_kpa
+from app.domains.telemetry.derived import calculate_vpd_kpa
 from app.domains.research import service
 from app.domains.research.builder import DATASET_TZ, MAX_ROWS, area_range, pseudonymiser, variety_name
 from app.domains.research.models import ResearchConsent, ResearchDataset, ResearchDownload

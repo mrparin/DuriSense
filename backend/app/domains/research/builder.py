@@ -24,8 +24,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.domains.alerts.service import UNTRUSTED_QUALITIES
 from app.domains.registry.models import CalibrationRecord, Device, Farm, Plot, SensorAssignment
 from app.domains.reports.exporters import WorksheetSpec, build_csv_bytes, build_xlsx_bytes
-from app.domains.reports.service import calculate_vpd_kpa
 from app.domains.research.models import ResearchConsent, ResearchDataset
+from app.domains.telemetry.derived import calculate_vpd_kpa
 from app.domains.telemetry.models import DeviceHealthHistory, SensorReading
 
 SCHEMA_VERSION = "1.0"

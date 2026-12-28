@@ -5,7 +5,6 @@ from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone, tzinfo
-import math
 from typing import Any
 from uuid import UUID
 
@@ -37,9 +36,11 @@ from app.domains.reports.schemas import (
     PeriodBucketSummary,
     PlotReportSummary,
 )
+from app.domains.telemetry.derived import DERIVED_METRICS
 from app.domains.telemetry.models import SensorReading
 from app.domains.telemetry.queries import (
     TooManyReadingsError,
+    air_pairs,
     period_start,
     reading_value,
     station_spans,
@@ -65,13 +66,11 @@ METRIC_METADATA: dict[str, tuple[str, str, str]] = {
     "soil_n": ("ไนโตรเจนในดิน (N)", "SOIL", "mg/kg"),
     "soil_p": ("ฟอสฟอรัสในดิน (P)", "SOIL", "mg/kg"),
     "soil_k": ("โพแทสเซียมในดิน (K)", "SOIL", "mg/kg"),
-    "vpd_kpa": ("แรงดึงระเหยน้ำของอากาศ (VPD)", "DERIVED", "kPa"),
+    **{metric.key: (metric.label_th, "DERIVED", metric.unit) for metric in DERIVED_METRICS.values()},
 }
 
 # A station that sends nothing for this long has a gap in its data.
 GAP_SECONDS = 1800
-# Temperature and humidity measured within the same five minutes make one VPD value.
-VPD_PAIR_SECONDS = 300
 
 
 ACTIVITY_LABELS_TH: dict[str, str] = {
@@ -123,14 +122,6 @@ def format_utc_dt(dt: datetime | None) -> str:
     if dt is None:
         return ""
     return ensure_utc(dt).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def calculate_vpd_kpa(air_temp_c: float, air_rh_pct: float) -> float:
-    """Calculate Vapor Pressure Deficit (kPa) using Tetens formula v1.0."""
-    clamped_rh = max(0.0, min(100.0, air_rh_pct))
-    es = 0.61078 * math.exp((17.27 * air_temp_c) / (air_temp_c + 237.3))
-    vpd = es * (1.0 - (clamped_rh / 100.0))
-    return round(max(0.0, vpd), 3)
 
 
 def resolve_period_bounds(
@@ -202,6 +193,13 @@ class ReadingStats:
             self.low = group.used_low if self.low is None else min(self.low, group.used_low)
             self.high = group.used_high if self.high is None else max(self.high, group.used_high)
 
+    def add_value(self, value: float) -> None:
+        self.readings += 1
+        self.total += value
+        self.used += 1
+        self.low = value if self.low is None else min(self.low, value)
+        self.high = value if self.high is None else max(self.high, value)
+
     @property
     def average(self) -> float | None:
         return round(self.total / self.used, 2) if self.used else None
@@ -243,25 +241,6 @@ async def _latest_values(
     if plot_id is not None:
         stmt = stmt.where(SensorReading.plot_id == plot_id)
     return {metric_key: float(value) for metric_key, value in await db.execute(stmt.order_by(SensorReading.id))}
-
-
-async def _vpd_values(db: AsyncSession, summed: Subquery) -> list[float]:
-    """One VPD value per station and five minutes, oldest first."""
-    def average(metric_key: str):
-        of_metric = summed.c.metric_key == metric_key
-        count = func.sum(case((of_metric, summed.c.used_count), else_=0))
-        return func.sum(case((of_metric, summed.c.used_total))) / func.nullif(count, 0)
-
-    temperature, humidity = average("air_temperature"), average("air_relative_humidity")
-    start = period_start(summed, VPD_PAIR_SECONDS)
-    rows = await db.execute(
-        select(temperature, humidity)
-        .where(summed.c.metric_key.in_(("air_temperature", "air_relative_humidity")), summed.c.used_count > 0)
-        .group_by(summed.c.station_id, start)
-        .having(temperature.is_not(None), humidity.is_not(None))
-        .order_by(start, func.min(summed.c.first_at), summed.c.station_id)
-    )
-    return [calculate_vpd_kpa(air_temp, air_rh) for air_temp, air_rh in rows]
 
 
 def _compute_station_completeness(
@@ -411,12 +390,13 @@ async def get_farm_summary_report(
 
     metric_latest = await _latest_values(db, farm_id, plot_id, metric_newest)
 
-    vpd_series = await _vpd_values(db, summed)
-    if vpd_series:
-        count = len(vpd_series)
-        metric_stats["vpd_kpa"] = ReadingStats(sum(vpd_series), count, min(vpd_series), max(vpd_series), count)
-        metric_latest["vpd_kpa"] = vpd_series[-1]
-        metric_units["vpd_kpa"] = "kPa"
+    for at, air_temp, air_rh in await air_pairs(db, summed):
+        for metric in DERIVED_METRICS.values():
+            value = metric.calculate(air_temp, air_rh)
+            if value is not None:
+                metric_stats[metric.key].add_value(value)
+                bucket_stats[(at - (at + utc_offset) % bucket_sec, metric.key)].add_value(value)
+                metric_latest[metric.key] = value
 
     ordered_keys = list(METRIC_METADATA.keys())
     extra_keys = sorted(metric_stats.keys() - set(ordered_keys))
@@ -440,6 +420,7 @@ async def get_farm_summary_report(
                 latest_value=round(metric_latest[m_key], 2) if m_key in metric_latest else None,
                 sample_count=stats.used,
                 missing_or_suspect_count=stats.readings - stats.used,
+                formula=DERIVED_METRICS[m_key].description if m_key in DERIVED_METRICS else None,
             )
         )
 
@@ -495,11 +476,10 @@ async def get_farm_summary_report(
         b_dt_utc = datetime.fromtimestamp(b_ts, tz=timezone.utc)
         b_dt_local = b_dt_utc.astimezone(tz_obj)
         b_label = b_dt_local.strftime("%d/%m %H:00") if bucket_interval == "1h" else b_dt_local.strftime("%Y-%m-%d")
-        avg_t, avg_rh, avg_sm, avg_ph = (
+        avg_t, avg_rh, avg_sm, avg_ph, avg_vpd = (
             stats.average if (stats := bucket_stats.get((b_ts, metric_key))) else None
-            for metric_key in ("air_temperature", "air_relative_humidity", "soil_moisture", "soil_ph")
+            for metric_key in ("air_temperature", "air_relative_humidity", "soil_moisture", "soil_ph", "vpd_kpa")
         )
-        avg_vpd = calculate_vpd_kpa(avg_t, avg_rh) if (avg_t is not None and avg_rh is not None) else None
 
         period_buckets.append(
             PeriodBucketSummary(
@@ -822,6 +802,7 @@ async def _build_summary_export_data(
         "หน่วย",
         "จำนวนตัวอย่าง",
         "ข้อมูลผิดปกติ/ขาดหาย",
+        "สูตรที่ใช้คำนวณ",
     ]
     metric_rows: list[list[Any]] = [
         [
@@ -835,6 +816,7 @@ async def _build_summary_export_data(
             m.unit,
             m.sample_count,
             m.missing_or_suspect_count,
+            m.formula or "",
         ]
         for m in summary.metrics_summary
     ]

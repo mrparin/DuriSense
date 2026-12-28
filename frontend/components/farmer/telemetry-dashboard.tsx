@@ -44,6 +44,7 @@ type StationSummary = {
   rssi_dbm: number | null;
   last_seen: string | null;
   metrics: Record<string, MetricValue>;
+  calculated: Record<string, MetricValue>;
 };
 
 type SensorSummary = {
@@ -79,14 +80,17 @@ type TimeSeriesData = {
   device_id: string | null;
   unit: string;
   interval: string;
+  formula: string | null;
   points: TimeSeriesPoint[];
 };
 
-const METRIC_LABELS: Record<string, { label: string; unit: string; icon: typeof Thermometer; color: string; desc: string }> = {
+const METRIC_LABELS: Record<string, { label: string; unit: string; icon: typeof Thermometer; color: string; desc: string; digits?: number }> = {
   air_temperature: { label: "อุณหภูมิอากาศ", unit: "°C", icon: Thermometer, color: "#e0633b", desc: "ช่วงเหมาะสม 24-34°C" },
   air_relative_humidity: { label: "ความชื้นอากาศ", unit: "%RH", icon: Droplets, color: "#1982c4", desc: "ช่วงเหมาะสม 60-85%RH" },
   illuminance: { label: "ความเข้มแสง", unit: "lux", icon: Sun, color: "#e89923", desc: "แสงที่ใบใช้สร้างอาหาร" },
   wind_speed_avg_5m: { label: "ความเร็วลมเฉลี่ย", unit: "m/s", icon: Wind, color: "#6a7b82", desc: "ช่วยให้อากาศในทรงพุ่มถ่ายเท" },
+  vpd_kpa: { label: "แรงดึงระเหยน้ำของอากาศ (VPD)", unit: "kPa", icon: CloudSun, color: "#c2410c", desc: "ยิ่งสูง อากาศยิ่งดึงน้ำออกจากใบมาก", digits: 2 },
+  dew_point: { label: "อุณหภูมิจุดน้ำค้าง", unit: "°C", icon: Droplets, color: "#0f766e", desc: "เมื่ออากาศเย็นลงถึงอุณหภูมินี้ น้ำค้างจะเริ่มเกาะใบ" },
   soil_temperature: { label: "อุณหภูมิดิน", unit: "°C", icon: Thermometer, color: "#b36200", desc: "ช่วงเหมาะสม 25-30°C" },
   soil_moisture: { label: "ความชื้นดิน", unit: "%", icon: Droplets, color: "#2563eb", desc: "ช่วงเหมาะสม 45-60%" },
   soil_ec: { label: "การนำไฟฟ้าของดิน (EC)", unit: "µS/cm", icon: Zap, color: "#8b5cf6", desc: "ช่วงเหมาะสม 800-1500 µS/cm" },
@@ -379,7 +383,7 @@ export function TelemetryDashboard() {
                       </div>
                     </div>
 
-                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "var(--space-3)" }}>
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(240px, 100%), 1fr))", gap: "var(--space-3)" }}>
                       <MetricCard
                         icon={Thermometer}
                         label="อุณหภูมิอากาศ"
@@ -424,6 +428,21 @@ export function TelemetryDashboard() {
                         active={isCharted("wind_speed_avg_5m", station.station_id)}
                         onClick={() => showChart("wind_speed_avg_5m", station.station_id)}
                       />
+                      {["vpd_kpa", "dew_point"].map((key) => (
+                        <MetricCard
+                          key={key}
+                          icon={METRIC_LABELS[key].icon}
+                          label={METRIC_LABELS[key].label}
+                          value={station.calculated?.[key]?.value}
+                          unit={METRIC_LABELS[key].unit}
+                          digits={METRIC_LABELS[key].digits}
+                          color={METRIC_LABELS[key].color}
+                          note="คำนวณจากค่าที่วัด"
+                          deviceName={station.display_name}
+                          active={isCharted(key, station.station_id)}
+                          onClick={() => showChart(key, station.station_id)}
+                        />
+                      ))}
                     </div>
                   </div>
                 ))}
@@ -499,7 +518,7 @@ export function TelemetryDashboard() {
                           unit="pH"
                           color="#10b981"
                           quality={m.soil_ph?.quality}
-                          badge={ph != null ? (ph >= 5.5 && ph <= 6.5 ? "เหมาะสม" : ph < 5.5 ? "กรดจัด" : "ด่าง") : undefined}
+                          badge={ph != null ? (ph >= 5.5 && ph <= 6.5 ? "เหมาะสม" : ph < 5.5 ? "กรดจัด" : "สูงกว่าช่วงเหมาะสม") : undefined}
                           deviceName={sensor.display_name}
                           active={isCharted("soil_ph", sensor.sensor_id)}
                           onClick={() => showChart("soil_ph", sensor.sensor_id)}
@@ -646,6 +665,7 @@ export function TelemetryDashboard() {
                   to={seriesData.to}
                   unit={METRIC_LABELS[selectedMetric]?.unit || seriesData.unit}
                   color={METRIC_LABELS[selectedMetric]?.color || "#2563eb"}
+                  digits={METRIC_LABELS[selectedMetric]?.digits}
                 />
 
                 {/* Min / Avg / Max Summary Footnotes */}
@@ -657,22 +677,28 @@ export function TelemetryDashboard() {
                     const max = Math.max(...validVals);
                     const avg = validVals.reduce((a, b) => a + b, 0) / validVals.length;
                     const unit = METRIC_LABELS[selectedMetric]?.unit || seriesData.unit;
+                    const digits = METRIC_LABELS[selectedMetric]?.digits ?? 1;
                     const intervalLabel =
-                      effectiveInterval === "15m" ? "เฉลี่ยทุก 15 นาที" :
-                      effectiveInterval === "1h" ? "เฉลี่ยทุก 1 ชั่วโมง" :
-                      effectiveInterval === "1d" ? "เฉลี่ยทุก 1 วัน" :
-                      effectiveInterval === "5m" ? "เฉลี่ยทุก 5 นาที" : "ทุกค่าที่วัดได้";
+                      seriesData.interval === "15m" ? "เฉลี่ยทุก 15 นาที" :
+                      seriesData.interval === "1h" ? "เฉลี่ยทุก 1 ชั่วโมง" :
+                      seriesData.interval === "1d" ? "เฉลี่ยทุก 1 วัน" :
+                      seriesData.interval === "5m" ? "เฉลี่ยทุก 5 นาที" : "ทุกค่าที่วัดได้";
 
                     return (
                       <>
                         <span>แสดง <strong>{validVals.length}</strong> จุด ({intervalLabel})</span>
-                        <span>ต่ำสุด: <strong style={{ color: "#2563eb" }}>{min.toFixed(1)} {unit}</strong></span>
-                        <span>เฉลี่ย: <strong>{avg.toFixed(1)} {unit}</strong></span>
-                        <span>สูงสุด: <strong style={{ color: "#e0633b" }}>{max.toFixed(1)} {unit}</strong></span>
+                        <span>ต่ำสุด: <strong style={{ color: "#2563eb" }}>{min.toFixed(digits)} {unit}</strong></span>
+                        <span>เฉลี่ย: <strong>{avg.toFixed(digits)} {unit}</strong></span>
+                        <span>สูงสุด: <strong style={{ color: "#e0633b" }}>{max.toFixed(digits)} {unit}</strong></span>
                       </>
                     );
                   })()}
                 </div>
+                {seriesData.formula && (
+                  <p style={{ margin: "var(--space-2) 0 0", fontSize: 13, color: "var(--ink-600)", overflowWrap: "anywhere" }}>
+                    ค่านี้ไม่ได้มาจากเซนเซอร์โดยตรง ระบบคำนวณจากอุณหภูมิอากาศ (T) และความชื้นอากาศ (RH) ที่สถานีเดียวกันวัดได้ ด้วยสูตร {seriesData.formula}
+                  </p>
+                )}
               </div>
             )}
           </section>
@@ -700,6 +726,8 @@ function MetricCard({
   color,
   quality,
   badge,
+  note,
+  digits = 1,
   active = false,
   onClick,
 }: {
@@ -711,6 +739,8 @@ function MetricCard({
   color: string;
   quality?: string;
   badge?: string;
+  note?: string;
+  digits?: number;
   active?: boolean;
   onClick?: () => void;
 }) {
@@ -737,7 +767,7 @@ function MetricCard({
 
       <div style={{ display: "flex", alignItems: "baseline", gap: "6px", margin: "var(--space-2) 0 4px" }}>
         <strong style={{ fontSize: 24, color: "var(--ink-950)", fontFamily: "monospace" }}>
-          {value != null ? value.toFixed(1) : "--"}
+          {value != null ? value.toFixed(digits) : "--"}
         </strong>
         <span style={{ fontSize: 13, color: "var(--ink-600)" }}>{unit}</span>
       </div>
@@ -758,7 +788,7 @@ function MetricCard({
             {QUALITY_LABELS[quality] ?? "ควรตรวจสอบ"}
           </span>
         ) : (
-          <span style={{ color: "var(--ink-500)" }}>{value == null ? "ไม่มีข้อมูล" : "วัดได้ปกติ"}</span>
+          <span style={{ color: "var(--ink-500)" }}>{value == null ? "ไม่มีข้อมูล" : note ?? "วัดได้ปกติ"}</span>
         )}
         {/* No handler of its own: the click bubbles up to the card, and a real button adds keyboard access */}
         {onClick && (
@@ -822,6 +852,7 @@ function SimpleSvgChart({
   to,
   unit,
   color,
+  digits = 1,
 }: {
   points: TimeSeriesPoint[];
   interval: string;
@@ -829,6 +860,7 @@ function SimpleSvgChart({
   to: number;
   unit: string;
   color: string;
+  digits?: number;
 }) {
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const slotMs = INTERVAL_MS[interval] ?? 0; // 0: single readings
@@ -1006,13 +1038,13 @@ function SimpleSvgChart({
 
           {/* Y-Axis Value Labels */}
           <text x={padLeft - 8} y={padTop + 4} textAnchor="end" fontSize="11" fill="#4b5563" fontWeight="500">
-            {maxVal.toFixed(1)}
+            {maxVal.toFixed(digits)}
           </text>
           <text x={padLeft - 8} y={padTop + chartH / 2 + 4} textAnchor="end" fontSize="11" fill="#6b7280">
-            {((maxVal + minVal) / 2).toFixed(1)}
+            {((maxVal + minVal) / 2).toFixed(digits)}
           </text>
           <text x={padLeft - 8} y={yBottom + 3} textAnchor="end" fontSize="11" fill="#4b5563" fontWeight="500">
-            {minVal.toFixed(1)}
+            {minVal.toFixed(digits)}
           </text>
 
           {/* X-Axis Time Labels */}
@@ -1114,7 +1146,7 @@ function SimpleSvgChart({
             </div>
             <div style={{ display: "flex", alignItems: "baseline", gap: "6px" }}>
               <span style={{ fontSize: "15px", fontWeight: 700, color: "#ffffff", fontFamily: "monospace" }}>
-                {activeCoord.point.value.toFixed(1)}
+                {activeCoord.point.value.toFixed(digits)}
               </span>
               <span style={{ color: "#d1d5db" }}>{unit}</span>
             </div>

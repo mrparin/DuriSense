@@ -55,6 +55,7 @@ class MetricStatSummary(BaseModel):
     latest_value: float | None = None
     sample_count: int = 0
     missing_or_suspect_count: int = 0
+    formula: str | None = None  # only for calculated values
 
 
 class PlotReportSummary(BaseModel):

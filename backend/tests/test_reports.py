@@ -5,6 +5,7 @@ import io
 from uuid import UUID
 import zipfile
 
+import pytest
 from sqlalchemy import select
 
 from app.db.session import SessionLocal
@@ -12,7 +13,7 @@ from app.domains.alerts.models import AlertEvent, AlertRule, AlertSeverity, Aler
 from app.domains.identity.models import AuditLog
 from app.domains.operations.models import ActivityType, FarmActivity
 from app.domains.reports.exporters import WorksheetSpec, build_csv_bytes, build_xlsx_bytes
-from app.domains.reports.service import calculate_vpd_kpa
+from app.domains.telemetry.derived import DERIVED_METRICS, calculate_dew_point_c, calculate_vpd_kpa
 from app.domains.telemetry.models import SensorReading
 
 from .test_auth import REGISTRATION, login, register_and_activate
@@ -70,6 +71,19 @@ def test_vpd_kpa_calculation():
     assert 1.25 <= vpd <= 1.30
     # 100% RH -> VPD = 0.0
     assert calculate_vpd_kpa(28.0, 100.0) == 0.0
+
+
+def test_dew_point_calculation():
+    assert calculate_dew_point_c(25.0, 60.0) == pytest.approx(16.7, abs=0.05)  # psychrometric tables
+    assert calculate_dew_point_c(30.0, 80.0) == pytest.approx(26.2, abs=0.05)
+    assert calculate_dew_point_c(28.0, 100.0) == pytest.approx(28.0)
+    assert calculate_dew_point_c(28.0, 104.0) == pytest.approx(28.0)  # sensors may read a little above 100
+    assert calculate_dew_point_c(28.0, 0.0) is None
+
+
+def test_every_calculated_metric_names_its_formula_unit_and_version():
+    for key, metric in DERIVED_METRICS.items():
+        assert key == metric.key and metric.unit and metric.formula and metric.version in metric.description
 
 
 async def test_summary_reports_exports_audit_and_tenant_isolation(client):

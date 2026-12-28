@@ -57,6 +57,7 @@ type MetricStatSummary = {
   latest_value: number | null;
   sample_count: number;
   missing_or_suspect_count: number;
+  formula: string | null;
 };
 
 type PlotReportSummary = {
@@ -1430,6 +1431,11 @@ export function ReportsCenter() {
                           <tr key={m.metric_key} style={{ borderBottom: "1px solid var(--line)" }}>
                             <td style={{ padding: "0.75rem", fontWeight: 700 }}>
                               <div>{m.metric_label_th}</div>
+                              {m.formula && (
+                                <div style={{ maxWidth: "26rem", fontSize: "0.78rem", fontWeight: 400, color: "var(--ink-600)" }}>
+                                  สูตร {m.formula}
+                                </div>
+                              )}
                             </td>
                             <td style={{ padding: "0.75rem" }}>
                               <span

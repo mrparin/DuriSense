@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 import random
 from uuid import UUID, uuid4
 
+import pytest
 import pytest_asyncio
 from sqlalchemy import func, select
 
@@ -12,6 +13,7 @@ from app.domains.identity.models import User
 from app.domains.reports import service as reports
 from app.domains.reports.models import ExportDatasetType, ExportFileFormat, ExportJob
 from app.domains.telemetry import service as telemetry
+from app.domains.telemetry.derived import DERIVED_METRICS
 from app.domains.telemetry.models import (
     NORMAL_QUALITIES, UNTRUSTED_QUALITIES, DeviceHealthHistory, ReadingSummary, SensorReading,
 )
@@ -116,6 +118,21 @@ def of_bucket(row: SensorReading, seconds: int) -> int:
     return second - (second + 7 * 3600) % seconds
 
 
+def calculated_values(rows) -> dict[str, list[tuple[int, float]]]:
+    """One value per station and five minutes, with the time at which these five minutes begin."""
+    pairs = defaultdict(lambda: defaultdict(list))
+    for r in rows:
+        if r.metric_key in ("air_temperature", "air_relative_humidity") and used_of(r) is not None:
+            pairs[(of_bucket(r, 300), r.station_id)][r.metric_key].append(used_of(r))
+    found = defaultdict(list)
+    for (begin, _), pair in pairs.items():
+        if len(pair) == 2:
+            air = mean(pair["air_temperature"]), mean(pair["air_relative_humidity"])
+            for metric in DERIVED_METRICS.values():
+                found[metric.key].append((begin, metric.calculate(*air)))
+    return found
+
+
 async def test_every_reading_is_in_exactly_one_summary(orchard):
     rows = orchard["rows"]
     async with SessionLocal() as db:
@@ -174,6 +191,54 @@ async def check_charts(orchard, start: datetime) -> None:
             ]
 
 
+async def test_charts_of_calculated_values_match_the_single_readings(orchard):
+    async with SessionLocal() as db:
+        for span in (timedelta(minutes=33), timedelta(days=7)):
+            for station in (None, orchard["stations"][1]):
+                rows = [r for r in orchard["rows"] if NOW - span <= r.observed_at <= NOW and station in (None, r.station_id)]
+                calculated = calculated_values(rows)
+                for metric in DERIVED_METRICS.values():
+                    # There is nothing shorter than five minutes, so that is what "raw" shows.
+                    for interval, seconds in {**telemetry.SERIES_INTERVAL_SECONDS, "raw": 300}.items():
+                        chart = await telemetry.get_time_series(
+                            db, orchard["farm"], metric.key, station, NOW - span, NOW, interval, orchard["user"]
+                        )
+                        expected = defaultdict(list)
+                        for at, value in calculated[metric.key]:
+                            expected[at - (at + 7 * 3600) % seconds].append(value)
+                        assert [int(p.timestamp.timestamp()) for p in chart.points] == sorted(expected)
+                        for point in chart.points:
+                            values = expected[int(point.timestamp.timestamp())]
+                            assert (point.count, point.min_value) == (len(values), pytest.approx(min(values), abs=0.0051))
+                            assert close(point.value, mean(values))
+                        assert (chart.unit, chart.formula) == (metric.unit, metric.description)
+                        assert chart.interval == ("5m" if interval == "raw" else interval)
+
+
+async def test_current_calculated_values_need_trusted_readings_taken_together(orchard, client):
+    farm, station = orchard["farm"], orchard["stations"][0]
+    template = orchard["rows"][0]
+
+    async def measure(minutes: int, **values) -> dict:
+        at = NOW + timedelta(minutes=minutes)
+        async with SessionLocal() as db:
+            for metric, (value, quality) in values.items():
+                db.add(SensorReading(
+                    tenant_id=template.tenant_id, farm_id=farm, station_id=station, publisher_type="WEATHER_STATION",
+                    metric_key=metric, unit="", quality=quality, raw_value=value, observed_at=at, received_at=at,
+                ))
+            await db.commit()
+        shown = (await client.get(f"/api/v1/farms/{farm}/telemetry/latest")).json()["stations"]
+        found = next(s for s in shown if s["station_id"] == str(station))["calculated"]
+        return {key: (value["value"], value["unit"]) for key, value in found.items()}
+
+    both = {"air_temperature": (30.0, "valid"), "air_relative_humidity": (80.0, "calculated")}
+    assert await measure(1, **both) == {"vpd_kpa": (0.849, "kPa"), "dew_point": (26.17, "°C")}
+    assert await measure(4, air_temperature=(31.0, "valid")) != {}  # three minutes apart
+    assert await measure(9, air_temperature=(31.0, "valid")) == {}  # eight minutes apart
+    assert await measure(10, air_temperature=(30.0, "valid"), air_relative_humidity=(80.0, "suspect")) == {}
+
+
 async def test_the_report_matches_the_single_readings(orchard):
     for span in (timedelta(minutes=4), timedelta(hours=24), timedelta(days=7)):
         for plot_number in (None, 0, 1):
@@ -199,16 +264,9 @@ async def check_report(orchard, span: timedelta, plot_number: int | None) -> Non
     used = defaultdict(list)
     for r in rows:
         used[r.metric_key] += [] if used_of(r) is None else [used_of(r)]
-    pairs = defaultdict(lambda: defaultdict(list))
-    for r in rows:
-        if r.metric_key in ("air_temperature", "air_relative_humidity") and used_of(r) is not None:
-            pairs[(r.station_id, of_bucket(r, 300))][r.metric_key].append(used_of(r))
-    vpd = [
-        reports.calculate_vpd_kpa(mean(p["air_temperature"]), mean(p["air_relative_humidity"]))
-        for p in pairs.values() if len(p) == 2
-    ]
-    if vpd:
-        used["vpd_kpa"] = vpd
+    calculated = calculated_values(rows)
+    for metric, values in calculated.items():
+        used[metric] = [value for _, value in values]
     summary = {m.metric_key: m for m in report.metrics_summary}
     assert summary.keys() == used.keys()
     for metric, values in used.items():
@@ -232,15 +290,16 @@ async def check_report(orchard, span: timedelta, plot_number: int | None) -> Non
     seconds = 3600 if span <= timedelta(hours=48) else 86400
     assert [int(b.bucket_start.timestamp()) for b in report.period_buckets] == sorted({of_bucket(r, seconds) for r in rows})
     if seconds == 86400:
-        first_day = (rows[0].observed_at + timedelta(hours=7)).date()
         assert [b.bucket_label for b in report.period_buckets] == [
-            str(first_day + timedelta(days=n)) for n in range(len(report.period_buckets))
+            str((b.bucket_start.astimezone(timezone.utc) + timedelta(hours=7)).date()) for b in report.period_buckets
         ]
     for bucket in report.period_buckets:
         chosen = [r for r in rows if of_bucket(r, seconds) == int(bucket.bucket_start.timestamp())]
         assert bucket.reading_count == len(chosen)
         assert close(bucket.avg_air_temp, average("air_temperature", chosen))
         assert close(bucket.avg_soil_moisture, average("soil_moisture", chosen))
+        begin = int(bucket.bucket_start.timestamp())
+        assert close(bucket.avg_vpd_kpa, mean([v for at, v in calculated["vpd_kpa"] if begin <= at < begin + seconds]))
 
     stations = orchard["stations"] if plot_number is None else [orchard["stations"][plot_number]]
     gaps, scores = 0, []

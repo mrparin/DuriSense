@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.domains.registry.models import Device, DeviceKind
+from app.domains.telemetry.derived import PAIR_SECONDS
 from app.domains.telemetry.models import (
     NORMAL_QUALITIES, SUMMARY_SECONDS, UNTRUSTED_QUALITIES, DeviceHealthHistory, ReadingSummary, SensorReading,
 )
@@ -102,6 +103,28 @@ def period_start(summed: Subquery, seconds: int, utc_offset: int = 0) -> ColumnE
     # The numbers are inlined so that SELECT and GROUP BY hold the same expression.
     length, offset = literal_column(str(int(seconds))), literal_column(str(int(utc_offset)))
     return summed.c.bucket - (summed.c.bucket + offset) % length
+
+
+async def air_pairs(db: AsyncSession, summed: Subquery) -> list[tuple[int, float, float]]:
+    """Air temperature and humidity of each station per five minutes, oldest first, for calculated values.
+
+    These do not follow the readings in a straight line, so they are calculated first and averaged afterwards.
+    """
+    def average(metric_key: str):
+        of_metric = summed.c.metric_key == metric_key
+        count = func.sum(case((of_metric, summed.c.used_count), else_=0))
+        return func.sum(case((of_metric, summed.c.used_total))) / func.nullif(count, 0)
+
+    temperature, humidity = average("air_temperature"), average("air_relative_humidity")
+    start = period_start(summed, PAIR_SECONDS)
+    rows = await db.execute(
+        select(start, temperature, humidity)
+        .where(summed.c.metric_key.in_(("air_temperature", "air_relative_humidity")), summed.c.used_count > 0)
+        .group_by(summed.c.station_id, start)
+        .having(temperature.is_not(None), humidity.is_not(None))
+        .order_by(start, func.min(summed.c.first_at), summed.c.station_id)
+    )
+    return [(int(at), float(air_temp), float(air_rh)) for at, air_temp, air_rh in rows]
 
 
 async def station_spans(

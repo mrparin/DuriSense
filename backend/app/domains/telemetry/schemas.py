@@ -34,6 +34,8 @@ class StationTelemetrySummary(BaseModel):
     rssi_dbm: int | None = None
     last_seen: datetime | None = None
     metrics: dict[str, MetricValue] = Field(default_factory=dict)
+    # Follows from the readings, see DERIVED_METRICS.
+    calculated: dict[str, MetricValue] = Field(default_factory=dict)
 
 
 class LatestTelemetryResponse(BaseModel):
@@ -58,6 +60,7 @@ class TimeSeriesResponse(BaseModel):
     unit: str
     device_id: UUID | None = None
     interval: str = "raw"
+    formula: str | None = None  # only for calculated values
     points: list[TimeSeriesPoint] = Field(default_factory=list)
 
 
