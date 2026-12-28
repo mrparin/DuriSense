@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { apiFetch } from "@/lib/api";
+import { ApiError, apiFetch } from "@/lib/api";
 import { DEVICE_STATUS_LABELS } from "./device-labels";
 
 type Farm = { id: string; name: string; timezone: string };
@@ -113,6 +113,7 @@ export function TelemetryDashboard() {
   const [timeRange, setTimeRange] = useState<"24h" | "7d" | "30d">("24h");
   const [seriesInterval, setSeriesInterval] = useState<"auto" | "raw" | "5m" | "15m" | "1h" | "1d">("auto");
   const [seriesData, setSeriesData] = useState<TimeSeriesData | null>(null);
+  const [seriesError, setSeriesError] = useState("");
   const [error, setError] = useState("");
   const chartRef = useRef<HTMLElement>(null);
 
@@ -246,10 +247,14 @@ export function TelemetryDashboard() {
 
     apiFetch<TimeSeriesData>(`/farms/${farmId}/telemetry/series?${qs.toString()}`)
       .then((res) => {
-        if (active) setSeriesData(res);
+        if (!active) return;
+        setSeriesData(res);
+        setSeriesError("");
       })
-      .catch(() => {
-        if (active) setSeriesData(null);
+      .catch((err) => {
+        if (!active) return;
+        setSeriesData(null);
+        setSeriesError(err instanceof ApiError ? err.message : "");
       });
 
     return () => { active = false; };
@@ -633,7 +638,7 @@ export function TelemetryDashboard() {
             ) : !seriesData || seriesData.points.length === 0 ? (
               <div style={{ height: 200, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", color: "var(--ink-500)" }}>
                 <LineChart style={{ width: 40, height: 40, opacity: 0.3 }} />
-                <p style={{ marginTop: "var(--space-2)" }}>ไม่มีข้อมูลในช่วงเวลาที่เลือก</p>
+                <p style={{ marginTop: "var(--space-2)", textAlign: "center" }}>{seriesError || "ไม่มีข้อมูลในช่วงเวลาที่เลือก"}</p>
               </div>
             ) : (
               <div>

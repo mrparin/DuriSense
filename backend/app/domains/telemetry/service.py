@@ -9,6 +9,7 @@ from app.domains.identity.models import RoleCode, User
 from app.domains.registry.access import check_farm_access
 from app.domains.registry.models import Device, DeviceKind, DeviceStatus, Farm, Plot, SensorAssignment
 from app.domains.telemetry.models import DeviceHealthHistory, RawMqttMessage, SensorReading
+from app.domains.telemetry.queries import TooManyReadingsError, latest_readings, period_start, reading_value, summed_readings
 from app.domains.telemetry.schemas import (
     AdminTelemetryOverview,
     DataGapItem,
@@ -29,6 +30,10 @@ from app.domains.telemetry.schemas import (
     TimeSeriesPoint,
     TimeSeriesResponse,
 )
+
+SERIES_INTERVAL_SECONDS = {"5m": 300, "15m": 900, "1h": 3600, "1d": 86400}
+# More single values than this make the chart on the page slow to use.
+MAX_RAW_POINTS = 20_000
 
 
 def now_utc() -> datetime:
@@ -95,6 +100,20 @@ def determine_device_health_status(
     return "ONLINE"
 
 
+def _metric_values(readings: list[SensorReading]) -> dict[str, MetricValue]:
+    return {
+        r.metric_key: MetricValue(
+            metric_key=r.metric_key,
+            value=r.normalized_value if r.normalized_value is not None else r.raw_value,
+            raw_value=r.raw_value,
+            unit=r.unit,
+            quality=r.quality,
+            observed_at=r.observed_at,
+        )
+        for r in readings
+    }
+
+
 async def get_latest_telemetry(db: AsyncSession, farm_id: UUID, user: User) -> LatestTelemetryResponse | None:
     farm = await check_farm_access(db, farm_id, user)
     if not farm:
@@ -119,38 +138,20 @@ async def get_latest_telemetry(db: AsyncSession, farm_id: UUID, user: User) -> L
 
     plots = {p.id: p.name for p in (await db.scalars(select(Plot).where(Plot.farm_id == farm_id))).all()}
 
-    # Query recent readings in last 7 days
-    recent_cutoff = now_utc() - timedelta(days=7)
-    readings = (await db.scalars(
-        select(SensorReading).where(
-            SensorReading.farm_id == farm_id,
-            SensorReading.observed_at >= recent_cutoff,
-        ).order_by(desc(SensorReading.observed_at))
-    )).all()
+    since = now_utc() - timedelta(days=7)
+    of_stations = await latest_readings(db, farm.tenant_id, farm_id, [st.id for st in stations], since, weather=True)
+    of_sensors = await latest_readings(db, farm.tenant_id, farm_id, [s.id for s in sensors], since, weather=False)
 
     # Build station summaries
     station_summaries: list[StationTelemetrySummary] = []
     for st in stations:
-        st_readings = [r for r in readings if r.station_id == st.id and r.publisher_type == "WEATHER_STATION"]
-        latest_metrics: dict[str, MetricValue] = {}
-        last_seen = None
-
-        for r in st_readings:
-            if r.metric_key not in latest_metrics:
-                latest_metrics[r.metric_key] = MetricValue(
-                    metric_key=r.metric_key,
-                    value=r.normalized_value if r.normalized_value is not None else r.raw_value,
-                    raw_value=r.raw_value,
-                    unit=r.unit,
-                    quality=r.quality,
-                    observed_at=r.observed_at,
-                )
-                if last_seen is None or r.observed_at > last_seen:
-                    last_seen = r.observed_at
+        readings = of_stations.get(st.id, [])
+        last_seen = max((as_utc(r.observed_at) for r in readings), default=None)
 
         # Health status
         health = await db.scalar(
             select(DeviceHealthHistory).where(
+                DeviceHealthHistory.tenant_id == farm.tenant_id,
                 DeviceHealthHistory.station_id == st.id,
             ).order_by(desc(DeviceHealthHistory.recorded_at)).limit(1)
         )
@@ -166,32 +167,16 @@ async def get_latest_telemetry(db: AsyncSession, farm_id: UUID, user: User) -> L
             plot_id=st.plot_id,
             plot_name=plots.get(st.plot_id) if st.plot_id else None,
             status=st_status,
-            battery_pct=health.battery_pct if health else None,
-            rssi_dbm=health.rssi_dbm if health else None,
+            battery_pct=batt_pct,
+            rssi_dbm=rssi,
             last_seen=last_seen,
-            metrics=latest_metrics,
+            metrics=_metric_values(readings),
         ))
 
     # Build sensor summaries
     sensor_summaries: list[SensorTelemetrySummary] = []
     for s in sensors:
-        s_readings = [r for r in readings if r.sensor_id == s.id]
-        latest_metrics: dict[str, MetricValue] = {}
-        last_seen = None
-
-        for r in s_readings:
-            if r.metric_key not in latest_metrics:
-                latest_metrics[r.metric_key] = MetricValue(
-                    metric_key=r.metric_key,
-                    value=r.normalized_value if r.normalized_value is not None else r.raw_value,
-                    raw_value=r.raw_value,
-                    unit=r.unit,
-                    quality=r.quality,
-                    observed_at=r.observed_at,
-                )
-                if last_seen is None or r.observed_at > last_seen:
-                    last_seen = r.observed_at
-
+        readings = of_sensors.get(s.id, [])
         sensor_summaries.append(SensorTelemetrySummary(
             sensor_id=s.id,
             sensor_code=s.device_code,
@@ -199,8 +184,8 @@ async def get_latest_telemetry(db: AsyncSession, farm_id: UUID, user: User) -> L
             sensor_type=s.soil_sensor.sensor_type if s.soil_sensor else "SOIL_7_IN_1",
             plot_id=s.plot_id,
             plot_name=plots.get(s.plot_id) if s.plot_id else None,
-            metrics=latest_metrics,
-            last_seen=last_seen,
+            metrics=_metric_values(readings),
+            last_seen=max((as_utc(r.observed_at) for r in readings), default=None),
         ))
 
     return LatestTelemetryResponse(
@@ -230,50 +215,51 @@ async def get_time_series(
     if from_time is None:
         from_time = to_time - timedelta(days=1)
 
-    query = select(SensorReading).where(
-        SensorReading.farm_id == farm_id,
-        SensorReading.metric_key == metric_key,
-        SensorReading.observed_at >= from_time,
-        SensorReading.observed_at <= to_time,
-    )
+    from_time, to_time = as_utc(from_time), as_utc(to_time)
 
-    if device_id:
-        query = query.where((SensorReading.station_id == device_id) | (SensorReading.sensor_id == device_id))
+    def selected(table) -> list:
+        conditions = [table.farm_id == farm_id, table.metric_key == metric_key]
+        if device_id:
+            conditions.append((table.station_id == device_id) | (table.sensor_id == device_id))
+        return conditions
 
-    query = query.order_by(SensorReading.observed_at.asc())
-    readings = (await db.scalars(query)).all()
-
-    unit = readings[0].unit if readings else ""
-
+    unit = ""
     points: list[TimeSeriesPoint] = []
-    if interval == "raw" or not readings:
-        for r in readings:
-            points.append(TimeSeriesPoint(
-                timestamp=r.observed_at,
-                value=r.normalized_value if r.normalized_value is not None else r.raw_value,
-                quality=r.quality,
-            ))
+    if interval == "raw":
+        rows = (await db.execute(
+            select(SensorReading.observed_at, reading_value, SensorReading.quality, SensorReading.unit)
+            .where(
+                *selected(SensorReading),
+                SensorReading.observed_at >= from_time,
+                SensorReading.observed_at <= to_time,
+            ).order_by(SensorReading.observed_at.asc()).limit(MAX_RAW_POINTS + 1)
+        )).all()
+        if len(rows) > MAX_RAW_POINTS:
+            raise TooManyReadingsError
+        unit = rows[0].unit if rows else ""
+        points = [TimeSeriesPoint(timestamp=at, value=value, quality=quality) for at, value, quality, _ in rows]
     else:
-        # Simple interval grouping (5m, 15m, 1h, 1d)
-        bucket_seconds = 300 if interval == "5m" else 900 if interval == "15m" else 3600 if interval == "1h" else 86400
-        buckets: dict[int, list[float]] = {}
-        for r in readings:
-            val = r.normalized_value if r.normalized_value is not None else r.raw_value
-            if val is not None:
-                ts_sec = int(r.observed_at.timestamp())
-                b_key = (ts_sec // bucket_seconds) * bucket_seconds
-                buckets.setdefault(b_key, []).append(val)
-
-        for b_sec in sorted(buckets.keys()):
-            vals = buckets[b_sec]
-            points.append(TimeSeriesPoint(
-                timestamp=datetime.fromtimestamp(b_sec, tz=timezone.utc),
-                value=round(sum(vals) / len(vals), 2),
-                min_value=round(min(vals), 2),
-                max_value=round(max(vals), 2),
-                count=len(vals),
+        summed = summed_readings(from_time, to_time, selected)
+        start = period_start(summed, SERIES_INTERVAL_SECONDS[interval])
+        rows = (await db.execute(
+            select(
+                start, func.sum(summed.c.value_total), func.sum(summed.c.value_count),
+                func.min(summed.c.value_low), func.max(summed.c.value_high), func.min(summed.c.unit),
+            ).group_by(start).order_by(start)
+        )).all()
+        unit = rows[0][5] if rows else ""
+        points = [
+            TimeSeriesPoint(
+                timestamp=datetime.fromtimestamp(begin, tz=timezone.utc),
+                value=round(total / count, 2),
+                min_value=round(low, 2),
+                max_value=round(high, 2),
+                count=count,
                 quality="valid",
-            ))
+            )
+            for begin, total, count, low, high, _ in rows
+            if count
+        ]
 
     return TimeSeriesResponse(
         farm_id=farm_id,

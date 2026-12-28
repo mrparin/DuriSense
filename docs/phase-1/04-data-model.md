@@ -67,11 +67,13 @@ quality, calibration, schema และ firmware version
 
 Index หลัก:
 
-- `(tenant_id, farm_id, station_id, metric_key, observed_at DESC)`
+- `(tenant_id, farm_id, station_id, metric_key, observed_at DESC)` เฉพาะค่าที่สถานีวัดเอง (`sensor_id IS NULL`)
 - `(tenant_id, farm_id, sensor_id, metric_key, observed_at DESC)`
 - `(tenant_id, plot_id, observed_at DESC)`
+- `(farm_id, observed_at)`
 
-Continuous aggregates เริ่มต้น: 5 นาที, 1 ชั่วโมง และ 1 วัน โดยค่า retention/compression
+Continuous aggregates เริ่มต้น: 5 นาที, 1 ชั่วโมง และ 1 วัน ปัจจุบันยังไม่ใช้ TimescaleDB จึงเก็บค่าสรุป 5 นาที
+ในตาราง `reading_summaries` และรวมเป็นช่วงที่ยาวขึ้นตอนอ่าน โดยค่า retention/compression
 ยังไม่กำหนดถาวรจนกว่าจะทราบโหลดและนโยบายวิจัย
 
 ### `device_health_history`

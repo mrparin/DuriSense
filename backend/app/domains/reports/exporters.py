@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 import csv
 from dataclasses import dataclass, field
 import io
@@ -40,8 +41,9 @@ def sanitize_cell_text(value: str) -> str:
 
 def build_csv_bytes(headers: list[str], rows: list[list[Any]]) -> bytes:
     """Generate UTF-8 with BOM CSV bytes so Excel renders Thai text cleanly."""
-    buf = io.StringIO()
-    writer = csv.writer(buf, lineterminator="\r\n")
+    out = io.BytesIO()
+    text = io.TextIOWrapper(out, encoding="utf-8-sig", newline="")
+    writer = csv.writer(text, lineterminator="\r\n")
     writer.writerow([sanitize_cell_text(str(h)) for h in headers])
     for row in rows:
         formatted_row: list[Any] = []
@@ -58,7 +60,8 @@ def build_csv_bytes(headers: list[str], rows: list[list[Any]]) -> bytes:
             else:
                 formatted_row.append(sanitize_cell_text(str(cell)))
         writer.writerow(formatted_row)
-    return "\ufeff".encode("utf-8") + buf.getvalue().encode("utf-8")
+    text.flush()
+    return out.getvalue()
 
 
 def _col_letter(col_idx_1based: int) -> str:
@@ -151,7 +154,8 @@ def _render_cell_xml(cell_ref: str, value: Any, style_id: int | None = None) -> 
     return f'<c r="{cell_ref}" t="inlineStr"{s_attr}><is><t{preserve}>{safe_str}</t></is></c>'
 
 
-def _worksheet_xml(spec: WorksheetSpec) -> str:
+def _worksheet_xml(spec: WorksheetSpec) -> Iterator[str]:
+    """The sheet in pieces, so that a long table never has to be held as one text."""
     col_count = max(len(spec.headers), max((len(r) for r in spec.rows), default=0), 1)
     widths = [14.0] * col_count
     for idx, h in enumerate(spec.headers):
@@ -166,20 +170,20 @@ def _worksheet_xml(spec: WorksheetSpec) -> str:
         for i in range(col_count)
     )
 
-    row_xml_parts: list[str] = []
+    yield (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        f"<cols>{cols_xml}</cols><sheetData>"
+    )
     current_row = 1
 
     if spec.banner_title:
         ref = f"A{current_row}"
-        row_xml_parts.append(
-            f'<row r="{current_row}" ht="24" customHeight="1">{_render_cell_xml(ref, spec.banner_title, style_id=2)}</row>'
-        )
+        yield f'<row r="{current_row}" ht="24" customHeight="1">{_render_cell_xml(ref, spec.banner_title, style_id=2)}</row>'
         current_row += 1
     if spec.banner_subtitle:
         ref = f"A{current_row}"
-        row_xml_parts.append(
-            f'<row r="{current_row}" ht="19" customHeight="1">{_render_cell_xml(ref, spec.banner_subtitle, style_id=3)}</row>'
-        )
+        yield f'<row r="{current_row}" ht="19" customHeight="1">{_render_cell_xml(ref, spec.banner_subtitle, style_id=3)}</row>'
         current_row += 1
     if spec.banner_title or spec.banner_subtitle:
         current_row += 1  # Spacer row before table header
@@ -189,24 +193,19 @@ def _worksheet_xml(spec: WorksheetSpec) -> str:
             _render_cell_xml(f"{_col_letter(c_idx + 1)}{current_row}", h, style_id=1)
             for c_idx, h in enumerate(spec.headers)
         )
-        row_xml_parts.append(f'<row r="{current_row}" ht="24" customHeight="1">{header_cells}</row>')
+        yield f'<row r="{current_row}" ht="24" customHeight="1">{header_cells}</row>'
         current_row += 1
 
+    letters = [_col_letter(c_idx + 1) for c_idx in range(col_count)]
     for row in spec.rows:
         cells_xml = "".join(
-            _render_cell_xml(f"{_col_letter(c_idx + 1)}{current_row}", row[c_idx] if c_idx < len(row) else None)
-            for c_idx in range(col_count)
+            _render_cell_xml(f"{letter}{current_row}", row[c_idx] if c_idx < len(row) else None)
+            for c_idx, letter in enumerate(letters)
         )
-        row_xml_parts.append(f'<row r="{current_row}">{cells_xml}</row>')
+        yield f'<row r="{current_row}">{cells_xml}</row>'
         current_row += 1
 
-    return (
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-        f"<cols>{cols_xml}</cols>"
-        f"<sheetData>{''.join(row_xml_parts)}</sheetData>"
-        "</worksheet>"
-    )
+    yield "</sheetData></worksheet>"
 
 
 def build_xlsx_bytes(sheets: list[WorksheetSpec]) -> bytes:
@@ -265,5 +264,7 @@ def build_xlsx_bytes(sheets: list[WorksheetSpec]) -> bytes:
         zf.writestr("xl/_rels/workbook.xml.rels", wb_rels_xml)
         zf.writestr("xl/styles.xml", _styles_xml())
         for i, spec in enumerate(sheets):
-            zf.writestr(f"xl/worksheets/sheet{i + 1}.xml", _worksheet_xml(spec))
+            with zf.open(f"xl/worksheets/sheet{i + 1}.xml", mode="w") as sheet:
+                for part in _worksheet_xml(spec):
+                    sheet.write(part.encode("utf-8"))
     return out.getvalue()

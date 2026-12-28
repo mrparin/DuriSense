@@ -1,18 +1,20 @@
 from __future__ import annotations
 
+import asyncio
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone, tzinfo
 import math
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import desc, select
+from sqlalchemy import Subquery, and_, case, desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import APIError
 from app.core.timezones import resolve_tz
 from app.domains.alerts.models import AlertEvent, AlertSeverity, AlertState
-from app.domains.alerts.service import UNTRUSTED_QUALITIES
 from app.domains.identity.models import User
 from app.domains.identity.service import audit
 from app.domains.operations.models import ActivityType, FarmActivity, RelayCommand, RelayCommandState
@@ -36,6 +38,13 @@ from app.domains.reports.schemas import (
     PlotReportSummary,
 )
 from app.domains.telemetry.models import SensorReading
+from app.domains.telemetry.queries import (
+    TooManyReadingsError,
+    period_start,
+    reading_value,
+    summed_readings,
+    usable_value,
+)
 
 CSV_MIME_TYPE = "text/csv; charset=utf-8"
 XLSX_MIME_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -58,16 +67,10 @@ METRIC_METADATA: dict[str, tuple[str, str, str]] = {
     "vpd_kpa": ("แรงดึงระเหยน้ำของอากาศ (VPD)", "DERIVED", "kPa"),
 }
 
-# The ingestor marks readings of a calibrated sensor "calculated". They are as good as "valid" ones.
-NORMAL_QUALITIES = ("valid", "calculated")
-
-
-def usable_value(reading: SensorReading) -> float | None:
-    """The calibrated value if there is one, or None when the reading must not be used in a calculation."""
-    if reading.quality in UNTRUSTED_QUALITIES:
-        return None
-    value = reading.normalized_value if reading.normalized_value is not None else reading.raw_value
-    return None if value is None else float(value)
+# A station that sends nothing for this long has a gap in its data.
+GAP_SECONDS = 1800
+# Temperature and humidity measured within the same five minutes make one VPD value.
+VPD_PAIR_SECONDS = 300
 
 
 ACTIVITY_LABELS_TH: dict[str, str] = {
@@ -93,6 +96,9 @@ INTERVAL_SECONDS_MAP: dict[str, int] = {
     "1h": 3600,
     "1d": 86400,
 }
+
+# Rows of sensor data in one file. The whole file is made in memory.
+MAX_TELEMETRY_ROWS = {ExportFileFormat.CSV: 200_000, ExportFileFormat.XLSX: 200_000}
 
 
 def now_utc() -> datetime:
@@ -177,49 +183,137 @@ async def _validate_plot_and_device(
     return plot_obj, device_obj
 
 
+@dataclass
+class ReadingStats:
+    """Averages of several groups cannot be averaged again, so groups are merged from their sums and counts."""
+
+    total: float = 0.0
+    used: int = 0
+    low: float | None = None
+    high: float | None = None
+    readings: int = 0
+
+    def add(self, group: Any) -> None:
+        self.readings += group.readings
+        if group.used_count:
+            self.total += group.used_total
+            self.used += group.used_count
+            self.low = group.used_low if self.low is None else min(self.low, group.used_low)
+            self.high = group.used_high if self.high is None else max(self.high, group.used_high)
+
+    @property
+    def average(self) -> float | None:
+        return round(self.total / self.used, 2) if self.used else None
+
+
+async def _reading_groups(db: AsyncSession, summed: Subquery, bucket_sec: int) -> Sequence[Any]:
+    """Readings summed up per period, plot and metric, oldest period first."""
+    start = period_start(summed, bucket_sec)
+    return (await db.execute(
+        select(
+            start.label("start"),
+            summed.c.plot_id,
+            summed.c.metric_key,
+            func.sum(summed.c.readings).label("readings"),
+            func.sum(summed.c.normal_count).label("normal_count"),
+            func.sum(summed.c.used_count).label("used_count"),
+            func.sum(summed.c.used_total).label("used_total"),
+            func.min(summed.c.used_low).label("used_low"),
+            func.max(summed.c.used_high).label("used_high"),
+            func.max(summed.c.last_used_at).label("last_used_at"),
+            func.max(summed.c.unit).label("unit"),
+        ).group_by(start, summed.c.plot_id, summed.c.metric_key).order_by(start)
+    )).all()
+
+
+async def _latest_values(
+    db: AsyncSession, farm_id: UUID, plot_id: UUID | None, newest: dict[str, datetime]
+) -> dict[str, float]:
+    if not newest:
+        return {}
+    stmt = select(SensorReading.metric_key, usable_value).where(
+        SensorReading.farm_id == farm_id,
+        or_(*(
+            and_(SensorReading.metric_key == metric_key, SensorReading.observed_at == observed_at)
+            for metric_key, observed_at in newest.items()
+        )),
+        usable_value.is_not(None),
+    )
+    if plot_id is not None:
+        stmt = stmt.where(SensorReading.plot_id == plot_id)
+    return {metric_key: float(value) for metric_key, value in await db.execute(stmt.order_by(SensorReading.id))}
+
+
+async def _vpd_values(db: AsyncSession, summed: Subquery) -> list[float]:
+    """One VPD value per station and five minutes, oldest first."""
+    def average(metric_key: str):
+        of_metric = summed.c.metric_key == metric_key
+        count = func.sum(case((of_metric, summed.c.used_count), else_=0))
+        return func.sum(case((of_metric, summed.c.used_total))) / func.nullif(count, 0)
+
+    temperature, humidity = average("air_temperature"), average("air_relative_humidity")
+    start = period_start(summed, VPD_PAIR_SECONDS)
+    rows = await db.execute(
+        select(temperature, humidity)
+        .where(summed.c.metric_key.in_(("air_temperature", "air_relative_humidity")), summed.c.used_count > 0)
+        .group_by(summed.c.station_id, start)
+        .having(temperature.is_not(None), humidity.is_not(None))
+        .order_by(start, func.min(summed.c.first_at), summed.c.station_id)
+    )
+    return [calculate_vpd_kpa(air_temp, air_rh) for air_temp, air_rh in rows]
+
+
+async def _station_spans(
+    db: AsyncSession, summed: Subquery, station_ids: Sequence[UUID]
+) -> dict[UUID, list[tuple[datetime, datetime]]]:
+    """First and last reading of each station per period of GAP_SECONDS.
+
+    Two readings within one such period are never a gap apart, so a gap can only lie between two spans.
+    """
+    spans: dict[UUID, list[tuple[datetime, datetime]]] = defaultdict(list)
+    if not station_ids:
+        return spans
+    start = period_start(summed, GAP_SECONDS)
+    rows = await db.execute(
+        select(summed.c.station_id, func.min(summed.c.first_at), func.max(summed.c.last_at))
+        .where(summed.c.station_id.in_(list(station_ids)))
+        .group_by(summed.c.station_id, start)
+        .order_by(summed.c.station_id, start)
+    )
+    for station_id, first, last in rows:
+        spans[station_id].append((ensure_utc(first), ensure_utc(last)))
+    return spans
+
+
 def _compute_station_completeness(
-    station_ids: list[UUID],
-    readings: list[SensorReading],
+    station_ids: Sequence[UUID],
+    station_spans: dict[UUID, list[tuple[datetime, datetime]]],
     start_dt: datetime,
     end_dt: datetime,
-    threshold_seconds: float = 1800.0,
 ) -> tuple[float, int]:
     total_window = max(1.0, (end_dt - start_dt).total_seconds())
     if not station_ids:
         return 100.0, 0
 
-    station_ts_map: dict[UUID, list[datetime]] = defaultdict(list)
-    for r in readings:
-        station_ts_map[r.station_id].append(ensure_utc(r.observed_at))
-
     completeness_scores: list[float] = []
     total_gaps = 0
 
     for st_id in station_ids:
-        raw_ts = sorted(set(station_ts_map.get(st_id, [])))
-        if not raw_ts:
+        spans = station_spans.get(st_id)
+        if not spans:
             total_gaps += 1
             completeness_scores.append(0.0)
             continue
 
-        gap_sec = 0.0
-        lead = (raw_ts[0] - start_dt).total_seconds()
-        if lead >= threshold_seconds:
-            gap_sec += lead
-            total_gaps += 1
+        silences = [
+            (spans[0][0] - start_dt).total_seconds(),
+            *((following[0] - span[1]).total_seconds() for span, following in zip(spans, spans[1:])),
+            (end_dt - spans[-1][1]).total_seconds(),
+        ]
+        gaps = [seconds for seconds in silences if seconds >= GAP_SECONDS]
+        total_gaps += len(gaps)
 
-        for idx in range(len(raw_ts) - 1):
-            diff = (raw_ts[idx + 1] - raw_ts[idx]).total_seconds()
-            if diff >= threshold_seconds:
-                gap_sec += diff
-                total_gaps += 1
-
-        trail = (end_dt - raw_ts[-1]).total_seconds()
-        if trail >= threshold_seconds:
-            gap_sec += trail
-            total_gaps += 1
-
-        pct = max(0.0, min(100.0, ((total_window - gap_sec) / total_window) * 100.0))
+        pct = max(0.0, min(100.0, ((total_window - sum(gaps)) / total_window) * 100.0))
         completeness_scores.append(pct)
 
     avg_pct = round(sum(completeness_scores) / len(completeness_scores), 2)
@@ -258,16 +352,19 @@ async def get_farm_summary_report(
         if d.kind == DeviceKind.SOIL_SENSOR and (plot_id is None or d.plot_id == plot_id)
     ]
 
-    # Query telemetry readings in window
-    reading_stmt = select(SensorReading).where(
-        SensorReading.farm_id == farm_id,
-        SensorReading.observed_at >= s_dt,
-        SensorReading.observed_at <= e_dt,
-    )
-    if plot_id is not None:
-        reading_stmt = reading_stmt.where(SensorReading.plot_id == plot_id)
-    reading_stmt = reading_stmt.order_by(SensorReading.observed_at.asc())
-    readings = (await db.scalars(reading_stmt)).all()
+    # Telemetry readings in window, summed up per period ("1h" for <= 48h, else "1d")
+    total_hours = (e_dt - s_dt).total_seconds() / 3600.0
+    bucket_interval = "1h" if total_hours <= 48.0 else "1d"
+    bucket_sec = INTERVAL_SECONDS_MAP[bucket_interval]
+
+    def selected(table) -> list:
+        conditions = [table.farm_id == farm_id]
+        if plot_id is not None:
+            conditions.append(table.plot_id == plot_id)
+        return conditions
+
+    summed = summed_readings(s_dt, e_dt, selected)
+    groups = await _reading_groups(db, summed, bucket_sec)
 
     # Query alerts in window
     alert_stmt = select(AlertEvent).where(
@@ -300,58 +397,54 @@ async def get_farm_summary_report(
     relay_commands = (await db.scalars(relay_stmt)).all()
 
     # Compute executive telemetry quality & completeness
-    total_readings = len(readings)
-    valid_count = sum(1 for r in readings if r.quality in NORMAL_QUALITIES and (r.normalized_value is not None or r.raw_value is not None))
+    total_readings = sum(g.readings for g in groups)
+    valid_count = sum(g.normal_count for g in groups)
     valid_readings_pct = round((valid_count / total_readings) * 100.0, 2) if total_readings > 0 else 100.0
+    station_ids = [st.id for st in scoped_stations]
     completeness_pct, total_gaps = _compute_station_completeness(
-        [st.id for st in scoped_stations],
-        readings,
+        station_ids,
+        await _station_spans(db, summed, station_ids),
         s_dt,
         e_dt,
     )
 
     # Metric statistics (Min, Max, Avg, Latest, Missing/Suspect)
-    metric_values: dict[str, list[float]] = defaultdict(list)
-    metric_latest: dict[str, float] = {}
+    metric_stats: dict[str, ReadingStats] = defaultdict(ReadingStats)
+    plot_stats: dict[tuple[UUID | None, str], ReadingStats] = defaultdict(ReadingStats)
+    bucket_stats: dict[tuple[int, str], ReadingStats] = defaultdict(ReadingStats)
+    plot_counts: dict[UUID | None, int] = defaultdict(int)
+    bucket_counts: dict[int, int] = defaultdict(int)
+    metric_newest: dict[str, datetime] = {}
     metric_units: dict[str, str] = {}
-    metric_missing_suspect: dict[str, int] = defaultdict(int)
 
-    # Also group air_temp & air_rh by (station_id, 5-min bucket) to compute VPD
-    vpd_pair_buckets: dict[tuple[UUID, int], dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
+    for g in groups:
+        metric_stats[g.metric_key].add(g)
+        plot_stats[(g.plot_id, g.metric_key)].add(g)
+        bucket_stats[(g.start, g.metric_key)].add(g)
+        plot_counts[g.plot_id] += g.readings
+        bucket_counts[g.start] += g.readings
+        if g.unit:
+            metric_units[g.metric_key] = g.unit
+        if g.last_used_at is not None:
+            newest = ensure_utc(g.last_used_at)
+            metric_newest[g.metric_key] = max(metric_newest.get(g.metric_key, newest), newest)
 
-    for r in readings:
-        val = usable_value(r)
-        if r.unit:
-            metric_units[r.metric_key] = r.unit
-        if val is None:
-            metric_missing_suspect[r.metric_key] += 1
-        else:
-            metric_values[r.metric_key].append(val)
-            metric_latest[r.metric_key] = val
-            if r.metric_key in ("air_temperature", "air_relative_humidity"):
-                ts_bucket = int(ensure_utc(r.observed_at).timestamp()) // 300
-                vpd_pair_buckets[(r.station_id, ts_bucket)][r.metric_key].append(val)
+    metric_latest = await _latest_values(db, farm_id, plot_id, metric_newest)
 
-    vpd_series: list[float] = []
-    for pair in vpd_pair_buckets.values():
-        if pair["air_temperature"] and pair["air_relative_humidity"]:
-            avg_t = sum(pair["air_temperature"]) / len(pair["air_temperature"])
-            avg_rh = sum(pair["air_relative_humidity"]) / len(pair["air_relative_humidity"])
-            vpd_series.append(calculate_vpd_kpa(avg_t, avg_rh))
-
+    vpd_series = await _vpd_values(db, summed)
     if vpd_series:
-        metric_values["vpd_kpa"] = vpd_series
+        count = len(vpd_series)
+        metric_stats["vpd_kpa"] = ReadingStats(sum(vpd_series), count, min(vpd_series), max(vpd_series), count)
         metric_latest["vpd_kpa"] = vpd_series[-1]
         metric_units["vpd_kpa"] = "kPa"
 
     ordered_keys = list(METRIC_METADATA.keys())
-    extra_keys = sorted(set(metric_values.keys() | metric_missing_suspect.keys()) - set(ordered_keys))
+    extra_keys = sorted(metric_stats.keys() - set(ordered_keys))
     metrics_summary: list[MetricStatSummary] = []
 
     for m_key in ordered_keys + extra_keys:
-        vals = metric_values.get(m_key, [])
-        miss = metric_missing_suspect.get(m_key, 0)
-        if not vals and miss == 0:
+        stats = metric_stats.get(m_key)
+        if stats is None:
             continue
         meta_label, meta_cat, meta_unit = METRIC_METADATA.get(m_key, (m_key, "OTHER", metric_units.get(m_key, "")))
         display_unit = meta_unit or metric_units.get(m_key, "")
@@ -361,12 +454,12 @@ async def get_farm_summary_report(
                 metric_label_th=meta_label,
                 category=meta_cat,
                 unit=display_unit,
-                min_value=round(min(vals), 2) if vals else None,
-                max_value=round(max(vals), 2) if vals else None,
-                avg_value=round(sum(vals) / len(vals), 2) if vals else None,
+                min_value=round(stats.low, 2) if stats.low is not None else None,
+                max_value=round(stats.high, 2) if stats.high is not None else None,
+                avg_value=stats.average,
                 latest_value=round(metric_latest[m_key], 2) if m_key in metric_latest else None,
-                sample_count=len(vals),
-                missing_or_suspect_count=miss,
+                sample_count=stats.used,
+                missing_or_suspect_count=stats.readings - stats.used,
             )
         )
 
@@ -374,15 +467,9 @@ async def get_farm_summary_report(
     target_plots = [selected_plot] if selected_plot else plots_all
     plots_summary: list[PlotReportSummary] = []
     for p in target_plots:
-        p_readings = [r for r in readings if r.plot_id == p.id]
-        p_by_metric: dict[str, list[float]] = defaultdict(list)
-        for r in p_readings:
-            v = usable_value(r)
-            if v is not None:
-                p_by_metric[r.metric_key].append(v)
-
-        def _avg_or_none(items: list[float]) -> float | None:
-            return round(sum(items) / len(items), 2) if items else None
+        def plot_average(metric_key: str) -> float | None:
+            stats = plot_stats.get((p.id, metric_key))
+            return stats.average if stats else None
 
         p_alerts = [a for a in alerts if a.plot_id == p.id]
         p_acts = [act for act in activities if act.plot_id == p.id]
@@ -396,34 +483,21 @@ async def get_farm_summary_report(
                 area_rai=p.area_rai,
                 station_count=sum(1 for d in devices_all if d.plot_id == p.id and d.kind == DeviceKind.WEATHER_STATION),
                 sensor_count=sum(1 for d in devices_all if d.plot_id == p.id and d.kind == DeviceKind.SOIL_SENSOR),
-                reading_count=len(p_readings),
-                avg_air_temp=_avg_or_none(p_by_metric["air_temperature"]),
-                avg_air_humidity=_avg_or_none(p_by_metric["air_relative_humidity"]),
-                avg_soil_moisture=_avg_or_none(p_by_metric["soil_moisture"]),
-                avg_soil_ph=_avg_or_none(p_by_metric["soil_ph"]),
-                avg_soil_ec=_avg_or_none(p_by_metric["soil_ec"]),
+                reading_count=plot_counts.get(p.id, 0),
+                avg_air_temp=plot_average("air_temperature"),
+                avg_air_humidity=plot_average("air_relative_humidity"),
+                avg_soil_moisture=plot_average("soil_moisture"),
+                avg_soil_ph=plot_average("soil_ph"),
+                avg_soil_ec=plot_average("soil_ec"),
                 alerts_count=len(p_alerts),
                 activities_count=len(p_acts),
                 irrigation_liters=round(p_irrig, 2),
             )
         )
 
-    # Period time-buckets ("1h" for <= 48h, else "1d")
-    total_hours = (e_dt - s_dt).total_seconds() / 3600.0
-    bucket_interval = "1h" if total_hours <= 48.0 else "1d"
-    bucket_sec = 3600 if bucket_interval == "1h" else 86400
-
-    bucket_metrics: dict[int, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
-    bucket_counts: dict[int, int] = defaultdict(int)
+    # Period time-buckets
     bucket_alerts: dict[int, int] = defaultdict(int)
     bucket_acts: dict[int, int] = defaultdict(int)
-
-    for r in readings:
-        b_ts = (int(ensure_utc(r.observed_at).timestamp()) // bucket_sec) * bucket_sec
-        bucket_counts[b_ts] += 1
-        v = usable_value(r)
-        if v is not None:
-            bucket_metrics[b_ts][r.metric_key].append(v)
 
     for a in alerts:
         b_ts = (int(ensure_utc(a.created_at).timestamp()) // bucket_sec) * bucket_sec
@@ -439,11 +513,10 @@ async def get_farm_summary_report(
         b_dt_utc = datetime.fromtimestamp(b_ts, tz=timezone.utc)
         b_dt_local = b_dt_utc.astimezone(tz_obj)
         b_label = b_dt_local.strftime("%d/%m %H:00") if bucket_interval == "1h" else b_dt_local.strftime("%Y-%m-%d")
-        bm = bucket_metrics[b_ts]
-        avg_t = round(sum(bm["air_temperature"]) / len(bm["air_temperature"]), 2) if bm["air_temperature"] else None
-        avg_rh = round(sum(bm["air_relative_humidity"]) / len(bm["air_relative_humidity"]), 2) if bm["air_relative_humidity"] else None
-        avg_sm = round(sum(bm["soil_moisture"]) / len(bm["soil_moisture"]), 2) if bm["soil_moisture"] else None
-        avg_ph = round(sum(bm["soil_ph"]) / len(bm["soil_ph"]), 2) if bm["soil_ph"] else None
+        avg_t, avg_rh, avg_sm, avg_ph = (
+            stats.average if (stats := bucket_stats.get((b_ts, metric_key))) else None
+            for metric_key in ("air_temperature", "air_relative_humidity", "soil_moisture", "soil_ph")
+        )
         avg_vpd = calculate_vpd_kpa(avg_t, avg_rh) if (avg_t is not None and avg_rh is not None) else None
 
         period_buckets.append(
@@ -455,7 +528,7 @@ async def get_farm_summary_report(
                 avg_soil_moisture=avg_sm,
                 avg_soil_ph=avg_ph,
                 avg_vpd_kpa=avg_vpd,
-                reading_count=bucket_counts[b_ts],
+                reading_count=bucket_counts.get(b_ts, 0),
                 alerts_count=bucket_alerts[b_ts],
                 activities_count=bucket_acts[b_ts],
             )
@@ -541,35 +614,54 @@ async def _build_telemetry_export_data(
     device_id: UUID | None,
     metric_keys: list[str] | None,
     interval_bucket: str,
+    max_rows: int,
 ) -> tuple[list[str], list[list[Any]], list[WorksheetSpec], int]:
     tz_obj = resolve_tz(farm.timezone)
     plots = {p.id: p.name for p in (await db.scalars(select(Plot).where(Plot.farm_id == farm.id))).all()}
     devices = {d.id: d for d in (await db.scalars(select(Device).where(Device.farm_id == farm.id))).all()}
 
-    stmt = select(SensorReading).where(
-        SensorReading.farm_id == farm.id,
-        SensorReading.observed_at >= start_dt,
-        SensorReading.observed_at <= end_dt,
-    )
-    if plot_id is not None:
-        stmt = stmt.where(SensorReading.plot_id == plot_id)
-    if device_id is not None:
-        dev = devices.get(device_id)
-        if dev and dev.kind == DeviceKind.WEATHER_STATION:
-            stmt = stmt.where(SensorReading.station_id == device_id)
-        else:
-            stmt = stmt.where(SensorReading.sensor_id == device_id)
-    if metric_keys:
-        stmt = stmt.where(SensorReading.metric_key.in_(metric_keys))
-
-    stmt = stmt.order_by(SensorReading.observed_at.asc())
-    readings = (await db.scalars(stmt)).all()
+    def selected(table) -> list:
+        conditions = [table.farm_id == farm.id]
+        if plot_id is not None:
+            conditions.append(table.plot_id == plot_id)
+        if device_id is not None:
+            dev = devices.get(device_id)
+            of_station = dev is not None and dev.kind == DeviceKind.WEATHER_STATION
+            conditions.append((table.station_id if of_station else table.sensor_id) == device_id)
+        if metric_keys:
+            conditions.append(table.metric_key.in_(metric_keys))
+        return conditions
 
     bucket_sec = INTERVAL_SECONDS_MAP.get(interval_bucket, 0)
     subtitle = (
         f"สวน: {farm.name} | โซนเวลา: {farm.timezone} | "
         f"ช่วงเวลา: {format_local_dt(start_dt, tz_obj)} ถึง {format_local_dt(end_dt, tz_obj)}"
     )
+
+    if bucket_sec == 0:
+        stmt = select(
+            SensorReading.observed_at, SensorReading.plot_id, SensorReading.station_id, SensorReading.sensor_id,
+            SensorReading.sensor_type, SensorReading.publisher_type, SensorReading.metric_key,
+            reading_value.label("value"), SensorReading.raw_value, SensorReading.unit, SensorReading.quality,
+        ).where(
+            *selected(SensorReading),
+            SensorReading.observed_at >= start_dt,
+            SensorReading.observed_at <= end_dt,
+        ).order_by(SensorReading.observed_at.asc())
+    else:
+        summed = summed_readings(start_dt, end_dt, selected)
+        start = period_start(summed, bucket_sec)
+        series = (summed.c.plot_id, summed.c.station_id, summed.c.sensor_id)
+        used = func.sum(summed.c.used_count)
+        stmt = select(
+            start.label("start"), *series, summed.c.metric_key,
+            func.sum(summed.c.used_total).label("used_total"), used.label("used_count"),
+            func.min(summed.c.used_low).label("used_low"), func.max(summed.c.used_high).label("used_high"),
+            func.max(summed.c.unit).label("unit"),
+        ).group_by(start, *series, summed.c.metric_key).having(used > 0).order_by(start, summed.c.metric_key, *series)
+    readings = (await db.execute(stmt.limit(max_rows + 1))).all()
+    if len(readings) > max_rows:
+        raise TooManyReadingsError
 
     if bucket_sec == 0:
         headers = [
@@ -590,13 +682,12 @@ async def _build_telemetry_export_data(
             "หน่วย",
             "สถานะคุณภาพข้อมูล",
         ]
-        rows: list[list[Any]] = []
-        for r in readings:
+
+        def make_row(r: Any) -> list[Any]:
             st = devices.get(r.station_id)
             sn = devices.get(r.sensor_id) if r.sensor_id else None
             m_label, _, std_unit = METRIC_METADATA.get(r.metric_key, (r.metric_key, "OTHER", r.unit))
-            val = r.normalized_value if r.normalized_value is not None else r.raw_value
-            rows.append([
+            return [
                 format_local_dt(r.observed_at, tz_obj),
                 format_utc_dt(r.observed_at),
                 farm.timezone,
@@ -609,11 +700,11 @@ async def _build_telemetry_export_data(
                 r.sensor_type or r.publisher_type,
                 r.metric_key,
                 m_label,
-                round(float(val), 3) if val is not None else None,
+                round(float(r.value), 3) if r.value is not None else None,
                 round(float(r.raw_value), 3) if r.raw_value is not None else None,
                 std_unit or r.unit,
                 r.quality,
-            ])
+            ]
     else:
         headers = [
             "ช่วงเวลาเริ่มต้น (เวลาท้องถิ่นสวน)",
@@ -632,40 +723,32 @@ async def _build_telemetry_export_data(
             "จำนวนตัวอย่าง (N)",
             "หน่วย",
         ]
-        grouped: dict[tuple[int, UUID | None, UUID, UUID | None, str], list[float]] = defaultdict(list)
-        unit_lookup: dict[str, str] = {}
-        for r in readings:
-            val = usable_value(r)
-            if val is None:
-                continue
-            b_ts = (int(ensure_utc(r.observed_at).timestamp()) // bucket_sec) * bucket_sec
-            grouped[(b_ts, r.plot_id, r.station_id, r.sensor_id, r.metric_key)].append(val)
-            unit_lookup[r.metric_key] = r.unit
 
-        rows = []
-        for (b_ts, p_id, st_id, sn_id, m_key) in sorted(grouped.keys(), key=lambda k: (k[0], k[4])):
-            vals = grouped[(b_ts, p_id, st_id, sn_id, m_key)]
-            b_dt = datetime.fromtimestamp(b_ts, tz=timezone.utc)
-            st = devices.get(st_id)
-            sn = devices.get(sn_id) if sn_id else None
-            m_label, _, std_unit = METRIC_METADATA.get(m_key, (m_key, "OTHER", unit_lookup.get(m_key, "")))
-            rows.append([
+        def make_row(r: Any) -> list[Any]:
+            b_dt = datetime.fromtimestamp(r.start, tz=timezone.utc)
+            st = devices.get(r.station_id)
+            sn = devices.get(r.sensor_id) if r.sensor_id else None
+            m_label, _, std_unit = METRIC_METADATA.get(r.metric_key, (r.metric_key, "OTHER", r.unit))
+            return [
                 format_local_dt(b_dt, tz_obj),
                 format_utc_dt(b_dt),
                 interval_bucket,
                 farm.timezone,
                 farm.name,
-                plots.get(p_id, "-") if p_id else "-",
-                st.device_code if st else str(st_id),
+                plots.get(r.plot_id, "-") if r.plot_id else "-",
+                st.device_code if st else str(r.station_id),
                 sn.device_code if sn else "",
-                m_key,
+                r.metric_key,
                 m_label,
-                round(sum(vals) / len(vals), 3),
-                round(min(vals), 3),
-                round(max(vals), 3),
-                len(vals),
-                std_unit or unit_lookup.get(m_key, ""),
-            ])
+                round(r.used_total / r.used_count, 3),
+                round(r.used_low, 3),
+                round(r.used_high, 3),
+                r.used_count,
+                std_unit or r.unit,
+            ]
+
+    # Formatting many rows takes seconds, so it must not hold up the other requests.
+    rows = await asyncio.to_thread(lambda: [make_row(r) for r in readings])
 
     meta_rows = [
         ["ชื่อสวน", farm.name],
@@ -1040,18 +1123,22 @@ async def build_export_artifact(
         )
         prefix = "durisense_alerts"
     else:
-        csv_headers, csv_rows, sheets, row_count = await _build_telemetry_export_data(
-            db, farm, start_dt, end_dt, plot_id, device_id, metric_keys, interval_bucket
-        )
+        try:
+            csv_headers, csv_rows, sheets, row_count = await _build_telemetry_export_data(
+                db, farm, start_dt, end_dt, plot_id, device_id, metric_keys, interval_bucket,
+                MAX_TELEMETRY_ROWS[file_format],
+            )
+        except TooManyReadingsError:
+            raise APIError(422, "EXPORT_TOO_LARGE", "ข้อมูลมากเกินไปสำหรับหนึ่งไฟล์ กรุณาเลือกช่วงเวลาสั้นลง หรือเลือกค่าเฉลี่ย")
         prefix = f"durisense_telemetry_{interval_bucket}"
 
     date_tag = ensure_utc(start_dt).strftime("%Y%m%d") + "_" + ensure_utc(end_dt).strftime("%Y%m%d")
     if file_format == ExportFileFormat.CSV:
-        payload_bytes = build_csv_bytes(csv_headers, csv_rows)
+        payload_bytes = await asyncio.to_thread(build_csv_bytes, csv_headers, csv_rows)
         file_name = f"{prefix}_{date_tag}.csv"
         media_type = CSV_MIME_TYPE
     else:
-        payload_bytes = build_xlsx_bytes(sheets)
+        payload_bytes = await asyncio.to_thread(build_xlsx_bytes, sheets)
         file_name = f"{prefix}_{date_tag}.xlsx"
         media_type = XLSX_MIME_TYPE
 
@@ -1146,6 +1233,9 @@ async def create_export_job(
         job.file_size_bytes = len(payload_bytes)
         job.file_name = file_name
         job.completed_at = now_utc()
+    except APIError:
+        # The person can solve this by choosing something else, so tell them instead of storing a failed file.
+        raise
     except Exception as exc:
         job.status = ExportJobStatus.FAILED
         job.error_message = str(exc)[:500]

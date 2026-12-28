@@ -29,7 +29,7 @@ from app.domains.alerts.schemas import (
 from app.domains.identity.models import RoleCode, User
 from app.domains.registry.access import check_farm_access
 from app.domains.registry.models import Device, DeviceKind, Farm, FarmMembership
-from app.domains.telemetry.models import SensorReading
+from app.domains.telemetry.models import UNTRUSTED_QUALITIES, SensorReading
 
 logger = logging.getLogger("durisense-alerts")
 
@@ -521,9 +521,6 @@ METRIC_KEY_TO_RULE_TYPE = {
     "air_temperature": AlertMetricType.AIR_TEMP.value,
     "air_relative_humidity": AlertMetricType.AIR_HUMIDITY.value,
 }
-
-# A faulty sensor must neither raise nor resolve an agronomic alert.
-UNTRUSTED_QUALITIES = ("out_of_bounds", "error", "missing", "suspect")
 
 
 def is_breach(rule: AlertRule, value: float) -> bool:

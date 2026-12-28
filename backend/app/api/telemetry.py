@@ -8,6 +8,7 @@ from app.api.dependencies import AuthContext, csrf_protected, current_auth, requ
 from app.api.errors import APIError
 from app.db.session import get_db
 from app.domains.telemetry import service
+from app.domains.telemetry.queries import TooManyReadingsError
 from app.domains.telemetry.schemas import (
     AdminTelemetryOverview,
     DataGapReportResponse,
@@ -45,7 +46,10 @@ async def get_farm_time_series(
     db: AsyncSession = Depends(get_db),
     auth: AuthContext = Depends(current_auth),
 ):
-    result = await service.get_time_series(db, farm_id, metric_key, device_id, from_time, to_time, interval, auth.user)
+    try:
+        result = await service.get_time_series(db, farm_id, metric_key, device_id, from_time, to_time, interval, auth.user)
+    except TooManyReadingsError:
+        raise APIError(422, "SERIES_TOO_LARGE", "Too many readings for one chart; choose a shorter period or an average")
     if not result:
         raise APIError(404, "FARM_NOT_FOUND", "Farm not found or access denied")
     return result
