@@ -317,7 +317,7 @@ export function TelemetryDashboard() {
         </div>
 
         <span style={{ marginLeft: "auto", fontSize: 13, color: "var(--ink-600)" }}>
-          {telemetry?.retrieved_at ? `อัปเดตล่าสุด: ${new Date(telemetry.retrieved_at).toLocaleTimeString("th-TH")}` : ""}
+          {telemetry?.retrieved_at ? `โหลดข้อมูลเมื่อ: ${new Date(telemetry.retrieved_at).toLocaleTimeString("th-TH")}` : ""}
         </span>
       </div>
 
@@ -366,7 +366,8 @@ export function TelemetryDashboard() {
                         <strong style={{ fontSize: 16, color: "var(--ink-900)" }}>{station.display_name}</strong>
                         <DeviceCaption plotName={station.plot_name} code={station.station_code} />
                       </div>
-                      <div style={{ display: "flex", gap: "var(--space-3)", alignItems: "center" }}>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--space-3)", alignItems: "center" }}>
+                        <LastMeasured at={station.last_seen} loadedAt={telemetry?.retrieved_at} />
                         {station.battery_pct != null && (
                           <span style={{ display: "flex", alignItems: "center", gap: "4px", fontSize: 13, color: "var(--ink-700)" }}>
                             <Battery style={{ width: 16 }} /> {station.battery_pct}%
@@ -474,11 +475,7 @@ export function TelemetryDashboard() {
                           <strong style={{ fontSize: 16, color: "var(--ink-900)" }}>{sensor.display_name}</strong>
                           <DeviceCaption plotName={sensor.plot_name} code={sensor.sensor_code} />
                         </div>
-                        {sensor.last_seen && (
-                          <span style={{ fontSize: 12, color: "var(--ink-500)" }}>
-                            วัดล่าสุด: {new Date(sensor.last_seen).toLocaleTimeString("th-TH")}
-                          </span>
-                        )}
+                        <LastMeasured at={sensor.last_seen} loadedAt={telemetry?.retrieved_at} />
                       </div>
 
                       {/* Sensor Metrics Row */}
@@ -1071,6 +1068,21 @@ const QUALITY_LABELS: Record<string, string> = {
 function roundTo(val: number, decimals: number): number {
   const factor = Math.pow(10, decimals);
   return Math.round(val * factor) / factor;
+}
+
+// Yesterday's 14:00 must not look like today's, so an older reading also shows its date.
+function LastMeasured({ at, loadedAt }: { at: string | null; loadedAt?: string }) {
+  if (!at) return null;
+  const measured = new Date(at);
+  const isToday = loadedAt != null && measured.toDateString() === new Date(loadedAt).toDateString();
+  return (
+    <span style={{ fontSize: 12, color: "var(--ink-500)" }}>
+      วัดล่าสุด:{" "}
+      {isToday
+        ? measured.toLocaleTimeString("th-TH")
+        : measured.toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
+    </span>
+  );
 }
 
 function formatTime(isoStr: string): string {
