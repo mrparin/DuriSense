@@ -84,6 +84,9 @@ type TimeSeriesData = {
   points: TimeSeriesPoint[];
 };
 
+// Used by both the card badge and the chart text. Provisional until a durian specialist confirms it.
+const SOIL_MOISTURE_RANGE = { min: 45, max: 60 };
+
 const METRIC_LABELS: Record<string, { label: string; unit: string; icon: typeof Thermometer; color: string; desc: string; digits?: number }> = {
   air_temperature: { label: "อุณหภูมิอากาศ", unit: "°C", icon: Thermometer, color: "#e0633b", desc: "ช่วงเหมาะสม 24-34°C" },
   air_relative_humidity: { label: "ความชื้นอากาศ", unit: "%RH", icon: Droplets, color: "#1982c4", desc: "ช่วงเหมาะสม 60-85%RH" },
@@ -92,7 +95,7 @@ const METRIC_LABELS: Record<string, { label: string; unit: string; icon: typeof 
   vpd_kpa: { label: "แรงดึงระเหยน้ำของอากาศ (VPD)", unit: "kPa", icon: CloudSun, color: "#c2410c", desc: "ยิ่งสูง อากาศยิ่งดึงน้ำออกจากใบมาก", digits: 2 },
   dew_point: { label: "อุณหภูมิจุดน้ำค้าง", unit: "°C", icon: Droplets, color: "#0f766e", desc: "เมื่ออากาศเย็นลงถึงอุณหภูมินี้ น้ำค้างจะเริ่มเกาะใบ" },
   soil_temperature: { label: "อุณหภูมิดิน", unit: "°C", icon: Thermometer, color: "#b36200", desc: "ช่วงเหมาะสม 25-30°C" },
-  soil_moisture: { label: "ความชื้นดิน", unit: "%", icon: Droplets, color: "#2563eb", desc: "ช่วงเหมาะสม 45-60%" },
+  soil_moisture: { label: "ความชื้นดิน", unit: "%", icon: Droplets, color: "#2563eb", desc: `ช่วงเหมาะสม ${SOIL_MOISTURE_RANGE.min}-${SOIL_MOISTURE_RANGE.max}%` },
   soil_ec: { label: "การนำไฟฟ้าของดิน (EC)", unit: "µS/cm", icon: Zap, color: "#8b5cf6", desc: "ช่วงเหมาะสม 800-1500 µS/cm" },
   soil_ph: { label: "ความเป็นกรด-ด่างของดิน (pH)", unit: "pH", icon: Sliders, color: "#10b981", desc: "ช่วงเหมาะสม 5.5-6.5" },
   soil_n: { label: "ไนโตรเจน (N)", unit: "mg/kg", icon: Leaf, color: "#059669", desc: "ช่วยบำรุงใบและยอด" },
@@ -506,7 +509,7 @@ export function TelemetryDashboard() {
                           unit="%"
                           color="#2563eb"
                           quality={m.soil_moisture?.quality}
-                          badge={moisture != null ? (moisture >= 45 && moisture <= 65 ? "เหมาะสม" : moisture < 45 ? "ดินแห้ง" : "ดินแฉะ") : undefined}
+                          badge={moisture != null ? (moisture < SOIL_MOISTURE_RANGE.min ? "ดินแห้ง" : moisture > SOIL_MOISTURE_RANGE.max ? "ดินแฉะ" : "เหมาะสม") : undefined}
                           deviceName={sensor.display_name}
                           active={isCharted("soil_moisture", sensor.sensor_id)}
                           onClick={() => showChart("soil_moisture", sensor.sensor_id)}
