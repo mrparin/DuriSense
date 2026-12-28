@@ -13,7 +13,7 @@ from sqlalchemy import Subquery, and_, case, desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import APIError
-from app.core.timezones import resolve_tz
+from app.core.timezones import resolve_tz, utc_offset_seconds
 from app.domains.alerts.models import AlertEvent, AlertSeverity, AlertState
 from app.domains.identity.models import User
 from app.domains.identity.service import audit
@@ -207,9 +207,9 @@ class ReadingStats:
         return round(self.total / self.used, 2) if self.used else None
 
 
-async def _reading_groups(db: AsyncSession, summed: Subquery, bucket_sec: int) -> Sequence[Any]:
+async def _reading_groups(db: AsyncSession, summed: Subquery, bucket_sec: int, utc_offset: int) -> Sequence[Any]:
     """Readings summed up per period, plot and metric, oldest period first."""
-    start = period_start(summed, bucket_sec)
+    start = period_start(summed, bucket_sec, utc_offset)
     return (await db.execute(
         select(
             start.label("start"),
@@ -335,6 +335,7 @@ async def get_farm_summary_report(
     total_hours = (e_dt - s_dt).total_seconds() / 3600.0
     bucket_interval = "1h" if total_hours <= 48.0 else "1d"
     bucket_sec = INTERVAL_SECONDS_MAP[bucket_interval]
+    utc_offset = utc_offset_seconds(tz_obj, e_dt)  # a day begins at midnight in the orchard, not in UTC
 
     def selected(table) -> list:
         conditions = [table.farm_id == farm_id]
@@ -343,7 +344,7 @@ async def get_farm_summary_report(
         return conditions
 
     summed = summed_readings(s_dt, e_dt, selected)
-    groups = await _reading_groups(db, summed, bucket_sec)
+    groups = await _reading_groups(db, summed, bucket_sec, utc_offset)
 
     # Query alerts in window
     alert_stmt = select(AlertEvent).where(
@@ -475,16 +476,18 @@ async def get_farm_summary_report(
         )
 
     # Period time-buckets
+    def bucket_of(moment: datetime) -> int:
+        second = int(ensure_utc(moment).timestamp())
+        return second - (second + utc_offset) % bucket_sec
+
     bucket_alerts: dict[int, int] = defaultdict(int)
     bucket_acts: dict[int, int] = defaultdict(int)
 
     for a in alerts:
-        b_ts = (int(ensure_utc(a.created_at).timestamp()) // bucket_sec) * bucket_sec
-        bucket_alerts[b_ts] += 1
+        bucket_alerts[bucket_of(a.created_at)] += 1
 
     for act in activities:
-        b_ts = (int(ensure_utc(act.performed_at).timestamp()) // bucket_sec) * bucket_sec
-        bucket_acts[b_ts] += 1
+        bucket_acts[bucket_of(act.performed_at)] += 1
 
     all_bucket_keys = sorted(set(bucket_counts.keys()) | set(bucket_alerts.keys()) | set(bucket_acts.keys()))
     period_buckets: list[PeriodBucketSummary] = []
@@ -629,7 +632,7 @@ async def _build_telemetry_export_data(
         ).order_by(SensorReading.observed_at.asc())
     else:
         summed = summed_readings(start_dt, end_dt, selected)
-        start = period_start(summed, bucket_sec)
+        start = period_start(summed, bucket_sec, utc_offset_seconds(tz_obj, end_dt))
         series = (summed.c.plot_id, summed.c.station_id, summed.c.sensor_id)
         used = func.sum(summed.c.used_count)
         stmt = select(

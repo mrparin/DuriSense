@@ -111,8 +111,9 @@ def close(actual: float | None, expected: float | None, decimals: int = 2) -> bo
 
 
 def of_bucket(row: SensorReading, seconds: int) -> int:
+    """Hours and days are those of the clock in the orchard, seven hours ahead of UTC."""
     second = int(row.observed_at.timestamp())
-    return second - second % seconds
+    return second - (second + 7 * 3600) % seconds
 
 
 async def test_every_reading_is_in_exactly_one_summary(orchard):
@@ -230,6 +231,11 @@ async def check_report(orchard, span: timedelta, plot_number: int | None) -> Non
 
     seconds = 3600 if span <= timedelta(hours=48) else 86400
     assert [int(b.bucket_start.timestamp()) for b in report.period_buckets] == sorted({of_bucket(r, seconds) for r in rows})
+    if seconds == 86400:
+        first_day = (rows[0].observed_at + timedelta(hours=7)).date()
+        assert [b.bucket_label for b in report.period_buckets] == [
+            str(first_day + timedelta(days=n)) for n in range(len(report.period_buckets))
+        ]
     for bucket in report.period_buckets:
         chosen = [r for r in rows if of_bucket(r, seconds) == int(bucket.bucket_start.timestamp())]
         assert bucket.reading_count == len(chosen)
@@ -249,22 +255,38 @@ async def check_report(orchard, span: timedelta, plot_number: int | None) -> Non
     assert close(report.data_completeness_pct, mean(scores))
 
 
+async def test_work_done_just_after_midnight_counts_for_the_new_day(orchard, client):
+    """Seven hours ahead of UTC, 00:30 is still the day before there."""
+    bangkok = timezone(timedelta(hours=7))
+    half_past_midnight = (NOW - timedelta(days=3)).astimezone(bangkok).replace(hour=0, minute=30, second=0)
+    added = await client.post(f"/api/v1/farms/{orchard['farm']}/activities", headers=orchard["headers"], json={
+        "activity_type": "IRRIGATION", "title": "ให้น้ำ", "performed_at": half_past_midnight.isoformat(),
+    })
+    assert added.status_code == 201, added.text
+    report = (await client.get(f"/api/v1/farms/{orchard['farm']}/reports/summary", params={"period": "weekly"})).json()
+    days = {b["bucket_label"]: b["activities_count"] for b in report["period_buckets"]}
+    assert days.pop(half_past_midnight.strftime("%Y-%m-%d")) == 1
+    assert not any(days.values())
+
+
 async def test_the_averaged_file_matches_the_single_readings(orchard):
     for device in (None, orchard["stations"][1], orchard["sensors"][0]):
-        await check_averaged_file(orchard, device)
+        await check_averaged_file(orchard, device, "15m", 900)
+    for row in await check_averaged_file(orchard, None, "1d", 86400):
+        assert row[0].endswith(" 00:00:00 +0700")
 
 
-async def check_averaged_file(orchard, device: UUID | None) -> None:
+async def check_averaged_file(orchard, device: UUID | None, interval: str, seconds: int) -> list[list]:
     start = NOW - timedelta(hours=30)
     expected = defaultdict(list)
     for r in orchard["rows"]:
         if start <= r.observed_at <= NOW and device in (None, r.station_id, r.sensor_id) and used_of(r) is not None:
-            expected[(of_bucket(r, 900), r.metric_key, r.station_id, r.sensor_id, r.plot_id)].append(used_of(r))
+            expected[(of_bucket(r, seconds), r.metric_key, r.station_id, r.sensor_id, r.plot_id)].append(used_of(r))
 
     async with SessionLocal() as db:
         farm = await db.get(reports.Farm, orchard["farm"])
         headers, rows, _, count = await reports._build_telemetry_export_data(
-            db, farm, start, NOW, None, device, None, "15m", 10_000
+            db, farm, start, NOW, None, device, None, interval, 10_000
         )
     assert count == len(rows) == len(expected)
     assert [row[1] for row in rows] == sorted(row[1] for row in rows)
@@ -280,6 +302,7 @@ async def check_averaged_file(orchard, device: UUID | None) -> None:
         assert close(row[10], mean(values), 3) and close(row[11], min(values), 3) and close(row[12], max(values), 3)
         assert row[13] == len(values)
     assert not by_key
+    return rows
 
 
 async def test_latest_values_are_the_newest_of_each_device(orchard, client):

@@ -558,12 +558,15 @@ export function ReportsCenter() {
   const trendChart = useMemo(() => {
     if (!report) return null;
     const slotMs = report.bucket_interval === "1h" ? 3_600_000 : 86_400_000;
-    const slotOf = (iso: string) => Math.floor(Date.parse(iso) / slotMs);
     const buckets = report.period_buckets.filter((b) => b.avg_soil_moisture !== null || b.avg_air_temp !== null);
     if (buckets.length === 0) return null;
-    // Every hour or day of the report has its own place, also when nothing was measured in it.
-    const firstSlot = Math.min(slotOf(report.start_date), slotOf(buckets[0].bucket_start));
-    const lastSlot = Math.max(slotOf(report.end_date), slotOf(buckets[buckets.length - 1].bucket_start));
+    // A day begins at midnight in the orchard, so slots are counted from the first bucket and not from midnight UTC.
+    const origin = Date.parse(buckets[0].bucket_start);
+    const slotOf = (iso: string, shift = 0) => Math.floor((Date.parse(iso) + shift - origin) / slotMs);
+    // Every hour or day of the report has its own place, also when nothing was measured in it. One of which the
+    // report covers less than half an hour counts only when it has data: a device may not have had its turn yet.
+    const firstSlot = Math.min(slotOf(report.start_date, 1_800_000), 0);
+    const lastSlot = Math.max(slotOf(report.end_date, -1_800_000), slotOf(buckets[buckets.length - 1].bucket_start));
     const slotCount = lastSlot - firstSlot + 1;
     const width = 860;
     const height = 240;
@@ -590,7 +593,7 @@ export function ReportsCenter() {
       padTop + innerH - ((val - tempMin) / Math.max(1, tempMax - tempMin)) * innerH;
 
     const slotLabel = (slot: number) => {
-      const date = new Date(slot * slotMs);
+      const date = new Date(origin + slot * slotMs);
       const timeZone = report.timezone;
       if (slotMs === 86_400_000) return date.toLocaleDateString("th-TH", { timeZone, day: "numeric", month: "short" });
       const time = date.toLocaleTimeString("th-TH", { timeZone, hour: "2-digit", minute: "2-digit" });

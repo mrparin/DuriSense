@@ -1,4 +1,4 @@
-from datetime import timedelta, timezone, tzinfo
+from datetime import datetime, timedelta, timezone, tzinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
@@ -10,3 +10,8 @@ def resolve_tz(tz_name: str | None) -> tzinfo:
         if name == "Asia/Bangkok":
             return timezone(timedelta(hours=7), name="Asia/Bangkok")
         return timezone.utc
+
+
+def utc_offset_seconds(tz: tzinfo, at: datetime) -> int:
+    """How far the local clock is ahead of UTC at this moment."""
+    return int(at.astimezone(tz).utcoffset().total_seconds())

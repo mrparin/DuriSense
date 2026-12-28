@@ -4,6 +4,7 @@ from uuid import UUID
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.timezones import resolve_tz, utc_offset_seconds
 from app.domains.alerts.models import AlertEvent, AlertRule, AlertSeverity, AlertState
 from app.domains.identity.models import RoleCode, User
 from app.domains.registry.access import check_farm_access
@@ -242,7 +243,8 @@ async def get_time_series(
         points = [TimeSeriesPoint(timestamp=at, value=value, quality=quality) for at, value, quality, _ in rows]
     else:
         summed = summed_readings(from_time, to_time, selected)
-        start = period_start(summed, SERIES_INTERVAL_SECONDS[interval])
+        utc_offset = utc_offset_seconds(resolve_tz(farm.timezone), to_time)
+        start = period_start(summed, SERIES_INTERVAL_SECONDS[interval], utc_offset)
         rows = (await db.execute(
             select(
                 start, func.sum(summed.c.value_total), func.sum(summed.c.value_count),

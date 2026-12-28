@@ -94,10 +94,14 @@ def summed_readings(start: datetime, end: datetime, conditions: Conditions) -> S
     ).subquery("summed_readings")
 
 
-def period_start(summed: Subquery, seconds: int) -> ColumnElement[int]:
-    """Epoch second at which the UTC-aligned period of a row begins; seconds is a multiple of SUMMARY_SECONDS."""
-    # The length is inlined so that SELECT and GROUP BY hold the same expression.
-    return summed.c.bucket - summed.c.bucket % literal_column(str(int(seconds)))
+def period_start(summed: Subquery, seconds: int, utc_offset: int = 0) -> ColumnElement[int]:
+    """Epoch second at which the period of a row begins; seconds is a multiple of SUMMARY_SECONDS.
+
+    With the offset of the local clock, a period of one day runs from midnight to midnight there.
+    """
+    # The numbers are inlined so that SELECT and GROUP BY hold the same expression.
+    length, offset = literal_column(str(int(seconds))), literal_column(str(int(utc_offset)))
+    return summed.c.bucket - (summed.c.bucket + offset) % length
 
 
 async def station_spans(
