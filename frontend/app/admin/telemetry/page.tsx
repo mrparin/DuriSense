@@ -132,7 +132,7 @@ export default function AdminTelemetryPage() {
                 {overview.active_stations_count} <span style={{ fontSize: 14, fontWeight: 500, color: "var(--ink-600)" }}>สถานี</span>
               </div>
               <span style={{ fontSize: 12, color: overview.online_stations_count > 0 ? "var(--brand-700)" : "var(--ink-500)" }}>
-                ส่งข้อมูลใน 15 นาทีที่ผ่านมา {overview.online_stations_count} สถานี
+                ส่งข้อมูลใน 25 นาทีที่ผ่านมา {overview.online_stations_count} สถานี
               </span>
             </div>
 
@@ -185,8 +185,8 @@ export default function AdminTelemetryPage() {
             </div>
             <div style={{ display: "flex", gap: "var(--space-4)", flexWrap: "wrap", fontSize: 13, color: "var(--ink-800)", background: "var(--canvas-soft)", padding: "var(--space-3) var(--space-4)", borderRadius: "var(--radius-sm)" }}>
               {overview.online_stations_count > 0
-                ? "มีข้อมูลเข้าระบบใน 15 นาทีที่ผ่านมา"
-                : "ไม่มีข้อมูลเข้าระบบเกิน 15 นาทีแล้ว ควรตรวจสอบระบบรับข้อมูลและอุปกรณ์"}
+                ? "มีข้อมูลเข้าระบบใน 25 นาทีที่ผ่านมา"
+                : "ไม่มีข้อมูลเข้าระบบเกิน 25 นาทีแล้ว ควรตรวจสอบระบบรับข้อมูลและอุปกรณ์"}
             </div>
           </section>
 

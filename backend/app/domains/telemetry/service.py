@@ -31,6 +31,8 @@ from app.domains.telemetry.schemas import (
     TimeSeriesResponse,
 )
 
+# A device that sends every ten minutes may miss one message before it needs attention.
+LATE_AFTER = timedelta(minutes=25)
 SERIES_INTERVAL_SECONDS = {"5m": 300, "15m": 900, "1h": 3600, "1d": 86400}
 # More single values than this make the chart on the page slow to use.
 MAX_RAW_POINTS = 20_000
@@ -92,10 +94,10 @@ def determine_device_health_status(
 ) -> str:
     if not last_seen:
         return "OFFLINE"
-    diff_sec = (now_utc() - last_seen).total_seconds()
-    if diff_sec > timeout_seconds:
+    silence = now_utc() - last_seen
+    if silence.total_seconds() > timeout_seconds:
         return "OFFLINE"
-    if (battery_pct is not None and battery_pct < 20.0) or (rssi_dbm is not None and rssi_dbm < -85) or (diff_sec > 900):
+    if (battery_pct is not None and battery_pct < 20.0) or (rssi_dbm is not None and rssi_dbm < -85) or silence > LATE_AFTER:
         return "DEGRADED"
     return "ONLINE"
 
@@ -320,11 +322,10 @@ async def get_admin_telemetry_overview(db: AsyncSession, user: User) -> AdminTel
     ) or 0
 
     one_day_ago = now_utc() - timedelta(days=1)
-    fifteen_mins_ago = now_utc() - timedelta(minutes=15)
 
     online_stations_count = await db.scalar(
         select(func.count(func.distinct(SensorReading.station_id))).where(
-            SensorReading.observed_at >= fifteen_mins_ago,
+            SensorReading.observed_at >= now_utc() - LATE_AFTER,
         )
     ) or 0
 

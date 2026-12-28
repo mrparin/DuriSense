@@ -616,7 +616,7 @@ export function DeviceHealthCenter({
                 </span>
               </div>
               <div style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
-                ส่งข้อมูลเข้ามาภายใน 15 นาทีที่ผ่านมา
+                ส่งข้อมูลเข้ามาภายใน 25 นาทีที่ผ่านมา
               </div>
             </div>
 
@@ -659,7 +659,7 @@ export function DeviceHealthCenter({
                 </span>
               </div>
               <div style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
-                แบตเตอรี่ต่ำกว่า 20% สัญญาณอ่อนมาก หรือไม่ได้ส่งข้อมูลเกิน 15 นาที
+                แบตเตอรี่ต่ำกว่า 20% สัญญาณอ่อนมาก หรือไม่ได้ส่งข้อมูลเกิน 25 นาที
               </div>
             </div>
 

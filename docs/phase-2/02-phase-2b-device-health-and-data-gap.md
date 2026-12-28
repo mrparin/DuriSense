@@ -25,8 +25,8 @@ Phase 2B มุ่งเน้นการยกระดับการบร�
 ### 1.2 Backend Service & Algorithms (`backend/app/domains/telemetry/service.py`)
 - **Offline & Degraded Detection Algorithm**:
   - `determine_device_health_status`:
-    - `ONLINE`: รับข้อมูลสม่ำเสมอภายใน 15 นาที
-    - `DEGRADED`: แบตเตอรี่ต่ำกว่า 20%, สัญญาณ RSSI &lt; -85 dBm, หรือเริ่มรายงานล่าช้า (15-60 นาที)
+    - `ONLINE`: รับข้อมูลภายใน 25 นาที (`LATE_AFTER` เผื่อให้อุปกรณ์ที่ส่งทุก 10 นาทีพลาดได้หนึ่งครั้ง)
+    - `DEGRADED`: แบตเตอรี่ต่ำกว่า 20%, สัญญาณ RSSI &lt; -85 dBm, หรือเริ่มรายงานล่าช้า (25-60 นาที)
     - `OFFLINE`: ขาดการติดต่อนานเกิน Timeout (ค่าเริ่มต้น 60 นาที)
   - `get_battery_status` & `get_signal_quality`: ประเมินระดับแบตเตอรี่ (GOOD, FAIR, LOW, CRITICAL) และสัญญาณ (EXCELLENT, GOOD, FAIR, POOR)
 - **Data Gap Analyzer**:

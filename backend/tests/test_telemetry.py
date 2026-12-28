@@ -110,8 +110,9 @@ def test_device_health_status_determination():
     # 2. Last seen > timeout (3600s) -> OFFLINE
     assert determine_device_health_status(now - timedelta(seconds=3700)) == "OFFLINE"
 
-    # 3. Last seen 1200s ago (> 900s) -> DEGRADED
-    assert determine_device_health_status(now - timedelta(seconds=1200), battery_pct=80.0, rssi_dbm=-65) == "DEGRADED"
+    # 3. One missed message of a device that sends every 10 minutes is fine, silence for over 25 minutes is not
+    assert determine_device_health_status(now - timedelta(minutes=21), battery_pct=80.0, rssi_dbm=-65) == "ONLINE"
+    assert determine_device_health_status(now - timedelta(minutes=26), battery_pct=80.0, rssi_dbm=-65) == "DEGRADED"
 
     # 4. Low battery (< 20%) -> DEGRADED
     assert determine_device_health_status(now - timedelta(seconds=300), battery_pct=15.0, rssi_dbm=-65) == "DEGRADED"
