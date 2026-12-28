@@ -93,7 +93,7 @@ const METRIC_LABELS: Record<string, { label: string; unit: string; icon: typeof 
   illuminance: { label: "ความเข้มแสง", unit: "lux", icon: Sun, color: "#e89923", desc: "แสงที่ใบใช้สร้างอาหาร" },
   wind_speed_avg_5m: { label: "ความเร็วลมเฉลี่ย", unit: "m/s", icon: Wind, color: "#6a7b82", desc: "ช่วยให้อากาศในทรงพุ่มถ่ายเท" },
   vpd_kpa: { label: "แรงดึงระเหยน้ำของอากาศ (VPD)", unit: "kPa", icon: CloudSun, color: "#c2410c", desc: "ยิ่งสูง อากาศยิ่งดึงน้ำออกจากใบมาก", digits: 2 },
-  dew_point: { label: "อุณหภูมิจุดน้ำค้าง", unit: "°C", icon: Droplets, color: "#0f766e", desc: "เมื่ออากาศเย็นลงถึงอุณหภูมินี้ น้ำค้างจะเริ่มเกาะใบ" },
+  dew_point: { label: "อุณหภูมิจุดน้ำค้าง", unit: "°C", icon: Droplets, color: "#4f46e5", desc: "เมื่ออากาศเย็นลงถึงอุณหภูมินี้ น้ำค้างจะเริ่มเกาะใบ" },
   soil_temperature: { label: "อุณหภูมิดิน", unit: "°C", icon: Thermometer, color: "#b36200", desc: "ช่วงเหมาะสม 25-30°C" },
   soil_moisture: { label: "ความชื้นดิน", unit: "%", icon: Droplets, color: "#2563eb", desc: `ช่วงเหมาะสม ${SOIL_MOISTURE_RANGE.min}-${SOIL_MOISTURE_RANGE.max}%` },
   soil_ec: { label: "การนำไฟฟ้าของดิน (EC)", unit: "µS/cm", icon: Zap, color: "#8b5cf6", desc: "ช่วงเหมาะสม 800-1500 µS/cm" },
@@ -102,6 +102,16 @@ const METRIC_LABELS: Record<string, { label: string; unit: string; icon: typeof 
   soil_p: { label: "ฟอสฟอรัส (P)", unit: "mg/kg", icon: Leaf, color: "#d97706", desc: "ช่วยให้รากแข็งแรงและสร้างตาดอก" },
   soil_k: { label: "โพแทสเซียม (K)", unit: "mg/kg", icon: Leaf, color: "#7c3aed", desc: "ช่วยขยายผลและเพิ่มความหวาน" },
 };
+
+// These two share one chart: the distance between the lines shows how close the air is to dew.
+const AIR_PAIR = {
+  metric: "air_temperature",
+  companion: "dew_point",
+  label: "อุณหภูมิอากาศและจุดน้ำค้าง",
+  desc: "ยิ่งสองเส้นใกล้กัน อากาศยิ่งชื้น และน้ำค้างยิ่งมีโอกาสเกาะใบ",
+};
+
+const chartFor = (metricKey: string) => (metricKey === AIR_PAIR.companion ? AIR_PAIR.metric : metricKey);
 
 export function TelemetryDashboard() {
   const [farms, setFarms] = useState<Farm[]>([]);
@@ -119,7 +129,7 @@ export function TelemetryDashboard() {
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
   const [timeRange, setTimeRange] = useState<"24h" | "7d" | "30d">("24h");
   const [seriesInterval, setSeriesInterval] = useState<"auto" | "raw" | "5m" | "15m" | "1h" | "1d">("auto");
-  const [seriesData, setSeriesData] = useState<(TimeSeriesData & { from: number; to: number }) | null>(null);
+  const [seriesData, setSeriesData] = useState<(TimeSeriesData & { from: number; to: number; companion: TimeSeriesData | null }) | null>(null);
   const [seriesError, setSeriesError] = useState("");
   const [error, setError] = useState("");
   const chartRef = useRef<HTMLElement>(null);
@@ -224,12 +234,12 @@ export function TelemetryDashboard() {
   const plotHasNoDevice = selectedPlotId !== "all" && chartDevice === null;
 
   const isCharted = (metricKey: string, deviceId: string) =>
-    selectedMetric === metricKey && !plotHasNoDevice && (chartDeviceId === null || chartDeviceId === deviceId);
+    selectedMetric === chartFor(metricKey) && !plotHasNoDevice && (chartDeviceId === null || chartDeviceId === deviceId);
 
   // The chart sits below every device card, so bring it into view as well.
   // Not smooth: the browser drops a smooth scroll when the chart re-renders partway through it.
   const showChart = (metricKey: string, deviceId: string) => {
-    setSelectedMetric(metricKey);
+    setSelectedMetric(chartFor(metricKey));
     setSelectedDeviceId(deviceId);
     chartRef.current?.scrollIntoView({ block: "start", behavior: "instant" });
   };
@@ -244,18 +254,24 @@ export function TelemetryDashboard() {
     else if (timeRange === "7d") fromTime = new Date(now.getTime() - 7 * 24 * 3600 * 1000);
     else fromTime = new Date(now.getTime() - 30 * 24 * 3600 * 1000);
 
-    const qs = new URLSearchParams({
-      metric_key: selectedMetric,
-      from_time: fromTime.toISOString(),
-      to_time: now.toISOString(),
-      interval: effectiveInterval,
-    });
-    if (chartDeviceId) qs.set("device_id", chartDeviceId);
+    const loadSeries = (metricKey: string) => {
+      const qs = new URLSearchParams({
+        metric_key: metricKey,
+        from_time: fromTime.toISOString(),
+        to_time: now.toISOString(),
+        interval: effectiveInterval,
+      });
+      if (chartDeviceId) qs.set("device_id", chartDeviceId);
+      return apiFetch<TimeSeriesData>(`/farms/${farmId}/telemetry/series?${qs.toString()}`);
+    };
 
-    apiFetch<TimeSeriesData>(`/farms/${farmId}/telemetry/series?${qs.toString()}`)
-      .then((res) => {
+    Promise.all([
+      loadSeries(selectedMetric),
+      selectedMetric === AIR_PAIR.metric ? loadSeries(AIR_PAIR.companion) : null,
+    ])
+      .then(([res, companion]) => {
         if (!active) return;
-        setSeriesData({ ...res, from: fromTime.getTime(), to: now.getTime() });
+        setSeriesData({ ...res, companion, from: fromTime.getTime(), to: now.getTime() });
         setSeriesError("");
       })
       .catch((err) => {
@@ -273,6 +289,23 @@ export function TelemetryDashboard() {
     && (seriesData.farm_id !== farmId
       || seriesData.metric_key !== selectedMetric
       || (seriesData.device_id ?? null) !== chartDeviceId);
+
+  const isAirPair = selectedMetric === AIR_PAIR.metric;
+
+  const calculatedCard = (key: string, station: StationSummary) => (
+    <MetricCard
+      icon={METRIC_LABELS[key].icon}
+      label={METRIC_LABELS[key].label}
+      value={station.calculated?.[key]?.value}
+      unit={METRIC_LABELS[key].unit}
+      digits={METRIC_LABELS[key].digits}
+      color={METRIC_LABELS[key].color}
+      note="คำนวณจากค่าที่วัด"
+      deviceName={station.display_name}
+      active={isCharted(key, station.station_id)}
+      onClick={() => showChart(key, station.station_id)}
+    />
+  );
 
   return (
     <>
@@ -398,6 +431,7 @@ export function TelemetryDashboard() {
                         active={isCharted("air_temperature", station.station_id)}
                         onClick={() => showChart("air_temperature", station.station_id)}
                       />
+                      {calculatedCard("dew_point", station)}
                       <MetricCard
                         icon={Droplets}
                         label="ความชื้นอากาศ"
@@ -431,21 +465,7 @@ export function TelemetryDashboard() {
                         active={isCharted("wind_speed_avg_5m", station.station_id)}
                         onClick={() => showChart("wind_speed_avg_5m", station.station_id)}
                       />
-                      {["vpd_kpa", "dew_point"].map((key) => (
-                        <MetricCard
-                          key={key}
-                          icon={METRIC_LABELS[key].icon}
-                          label={METRIC_LABELS[key].label}
-                          value={station.calculated?.[key]?.value}
-                          unit={METRIC_LABELS[key].unit}
-                          digits={METRIC_LABELS[key].digits}
-                          color={METRIC_LABELS[key].color}
-                          note="คำนวณจากค่าที่วัด"
-                          deviceName={station.display_name}
-                          active={isCharted(key, station.station_id)}
-                          onClick={() => showChart(key, station.station_id)}
-                        />
-                      ))}
+                      {calculatedCard("vpd_kpa", station)}
                     </div>
                   </div>
                 ))}
@@ -572,7 +592,7 @@ export function TelemetryDashboard() {
               <div>
                 <h2 style={{ fontSize: 18, margin: 0, display: "flex", alignItems: "center", gap: "var(--space-2)" }}>
                   <LineChart style={{ color: "var(--brand-700)", width: 22 }} />
-                  กราฟย้อนหลัง: {METRIC_LABELS[selectedMetric]?.label || selectedMetric}
+                  กราฟย้อนหลัง: {isAirPair ? AIR_PAIR.label : METRIC_LABELS[selectedMetric]?.label || selectedMetric}
                 </h2>
                 {!plotHasNoDevice && (
                   <p style={{ fontSize: 14, fontWeight: 600, color: "var(--ink-900)", margin: "4px 0 0" }}>
@@ -580,7 +600,7 @@ export function TelemetryDashboard() {
                   </p>
                 )}
                 <p style={{ fontSize: 13, color: "var(--ink-600)", margin: "2px 0 0" }}>
-                  {METRIC_LABELS[selectedMetric]?.desc || ""}
+                  {isAirPair ? AIR_PAIR.desc : METRIC_LABELS[selectedMetric]?.desc || ""}
                 </p>
               </div>
 
@@ -603,8 +623,8 @@ export function TelemetryDashboard() {
                   onChange={(e) => setSelectedMetric(e.target.value)}
                   style={{ fontWeight: 600, padding: "6px 12px" }}
                 >
-                  {Object.entries(METRIC_LABELS).map(([k, item]) => (
-                    <option key={k} value={k}>{item.label} ({item.unit})</option>
+                  {Object.entries(METRIC_LABELS).filter(([k]) => k !== AIR_PAIR.companion).map(([k, item]) => (
+                    <option key={k} value={k}>{k === AIR_PAIR.metric ? AIR_PAIR.label : item.label} ({item.unit})</option>
                   ))}
                 </select>
 
@@ -661,6 +681,16 @@ export function TelemetryDashboard() {
               </div>
             ) : (
               <div>
+                {seriesData.companion && (
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "4px var(--space-5)", marginBottom: "var(--space-2)", fontSize: 13, color: "var(--ink-700)" }}>
+                    {[AIR_PAIR.metric, AIR_PAIR.companion].map((key) => (
+                      <span key={key}>
+                        <LineKey color={METRIC_LABELS[key].color} />
+                        <strong>{METRIC_LABELS[key].label}</strong> · {METRIC_LABELS[key].desc}
+                      </span>
+                    ))}
+                  </div>
+                )}
                 <SimpleSvgChart
                   points={seriesData.points}
                   interval={seriesData.interval}
@@ -669,37 +699,61 @@ export function TelemetryDashboard() {
                   unit={METRIC_LABELS[selectedMetric]?.unit || seriesData.unit}
                   color={METRIC_LABELS[selectedMetric]?.color || "#2563eb"}
                   digits={METRIC_LABELS[selectedMetric]?.digits}
+                  companion={seriesData.companion && {
+                    label: METRIC_LABELS[AIR_PAIR.companion].label,
+                    color: METRIC_LABELS[AIR_PAIR.companion].color,
+                    points: seriesData.companion.points,
+                    interval: seriesData.companion.interval,
+                  }}
+                  label={METRIC_LABELS[selectedMetric]?.label}
                 />
 
                 {/* Min / Avg / Max Summary Footnotes */}
                 <div style={{ display: "flex", gap: "var(--space-4)", marginTop: "var(--space-3)", paddingTop: "var(--space-3)", borderTop: "1px solid var(--line)", fontSize: 13, color: "var(--ink-700)", flexWrap: "wrap" }}>
                   {(() => {
-                    const validVals = seriesData.points.map((p) => p.value).filter((v): v is number => v != null);
-                    if (validVals.length === 0) return null;
-                    const min = Math.min(...validVals);
-                    const max = Math.max(...validVals);
-                    const avg = validVals.reduce((a, b) => a + b, 0) / validVals.length;
                     const unit = METRIC_LABELS[selectedMetric]?.unit || seriesData.unit;
                     const digits = METRIC_LABELS[selectedMetric]?.digits ?? 1;
-                    const intervalLabel =
-                      seriesData.interval === "15m" ? "เฉลี่ยทุก 15 นาที" :
-                      seriesData.interval === "1h" ? "เฉลี่ยทุก 1 ชั่วโมง" :
-                      seriesData.interval === "1d" ? "เฉลี่ยทุก 1 วัน" :
-                      seriesData.interval === "5m" ? "เฉลี่ยทุก 5 นาที" : "ทุกค่าที่วัดได้";
+                    const main = summarize(seriesData.points);
+                    if (!main) return null;
+                    const shown = <span>แสดง <strong>{main.count}</strong> จุด ({intervalLabel(seriesData.interval)})</span>;
+
+                    if (seriesData.companion) {
+                      const { companion } = seriesData;
+                      return (
+                        <>
+                          {shown}
+                          {[seriesData, companion].map(({ metric_key, points }) => {
+                            const sum = summarize(points);
+                            return (
+                              <span key={metric_key}>
+                                <LineKey color={METRIC_LABELS[metric_key].color} />
+                                {METRIC_LABELS[metric_key].label}:{" "}
+                                {sum ? (
+                                  <>
+                                    ต่ำสุด <strong>{sum.min.toFixed(digits)}</strong> · เฉลี่ย <strong>{sum.avg.toFixed(digits)}</strong> · สูงสุด <strong>{sum.max.toFixed(digits)}</strong> {unit}
+                                  </>
+                                ) : "ไม่มีข้อมูล"}
+                                {metric_key === companion.metric_key && companion.interval !== seriesData.interval && ` (${intervalLabel(companion.interval)})`}
+                              </span>
+                            );
+                          })}
+                        </>
+                      );
+                    }
 
                     return (
                       <>
-                        <span>แสดง <strong>{validVals.length}</strong> จุด ({intervalLabel})</span>
-                        <span>ต่ำสุด: <strong style={{ color: "#2563eb" }}>{min.toFixed(digits)} {unit}</strong></span>
-                        <span>เฉลี่ย: <strong>{avg.toFixed(digits)} {unit}</strong></span>
-                        <span>สูงสุด: <strong style={{ color: "#e0633b" }}>{max.toFixed(digits)} {unit}</strong></span>
+                        {shown}
+                        <span>ต่ำสุด: <strong style={{ color: "#2563eb" }}>{main.min.toFixed(digits)} {unit}</strong></span>
+                        <span>เฉลี่ย: <strong>{main.avg.toFixed(digits)} {unit}</strong></span>
+                        <span>สูงสุด: <strong style={{ color: "#e0633b" }}>{main.max.toFixed(digits)} {unit}</strong></span>
                       </>
                     );
                   })()}
                 </div>
-                {seriesData.formula && (
+                {(seriesData.companion ?? seriesData).formula && (
                   <p style={{ margin: "var(--space-2) 0 0", fontSize: 13, color: "var(--ink-600)", overflowWrap: "anywhere" }}>
-                    ค่านี้ไม่ได้มาจากเซนเซอร์โดยตรง ระบบคำนวณจากอุณหภูมิอากาศ (T) และความชื้นอากาศ (RH) ที่สถานีเดียวกันวัดได้ ด้วยสูตร {seriesData.formula}
+                    {seriesData.companion ? METRIC_LABELS[AIR_PAIR.companion].label : "ค่านี้"}ไม่ได้มาจากเซนเซอร์โดยตรง ระบบคำนวณจากอุณหภูมิอากาศ (T) และความชื้นอากาศ (RH) ที่สถานีเดียวกันวัดได้ ด้วยสูตร {(seriesData.companion ?? seriesData).formula}
                   </p>
                 )}
               </div>
@@ -848,6 +902,57 @@ function timeTicks(start: number, end: number): Array<{ time: number; label: str
   return ticks;
 }
 
+const intervalLabel = (interval: string) =>
+  interval === "15m" ? "เฉลี่ยทุก 15 นาที" :
+  interval === "1h" ? "เฉลี่ยทุก 1 ชั่วโมง" :
+  interval === "1d" ? "เฉลี่ยทุก 1 วัน" :
+  interval === "5m" ? "เฉลี่ยทุก 5 นาที" : "ทุกค่าที่วัดได้";
+
+function summarize(points: TimeSeriesPoint[]) {
+  const values = points.map((p) => p.value).filter((v): v is number => v != null);
+  if (values.length === 0) return null;
+  return {
+    count: values.length,
+    min: Math.min(...values),
+    max: Math.max(...values),
+    avg: values.reduce((a, b) => a + b, 0) / values.length,
+  };
+}
+
+function LineKey({ color }: { color: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      style={{ display: "inline-block", width: 18, height: 3, borderRadius: 2, background: color, marginRight: 6, verticalAlign: "middle" }}
+    />
+  );
+}
+
+function measuredPoints(points: TimeSeriesPoint[], longestStep: number) {
+  const measured = points.flatMap((p) => (p.value == null ? [] : [{ ...p, value: p.value, time: Date.parse(p.timestamp) }]));
+  if (measured.length <= 40) return measured;
+  // Rolling average over three neighbours for a calmer line, but never across a period without data
+  return measured.map((p, idx) => {
+    const prev = measured[idx - 1];
+    const next = measured[idx + 1];
+    if (!prev || !next || p.time - prev.time > longestStep || next.time - p.time > longestStep) return p;
+    return { ...p, value: roundTo((prev.value + p.value * 2 + next.value) / 4, 2) };
+  });
+}
+
+type ChartCoord = { x: number; y: number; point: ReturnType<typeof measuredPoints>[number] };
+
+// The line stops where data is missing, so it never suggests values that nobody measured.
+function unbrokenStretches(coords: ChartCoord[], longestStep: number): ChartCoord[][] {
+  const stretches: ChartCoord[][] = [];
+  coords.forEach((c, idx) => {
+    const before = coords[idx - 1];
+    if (before && c.point.time - before.point.time <= longestStep) stretches[stretches.length - 1].push(c);
+    else stretches.push([c]);
+  });
+  return stretches;
+}
+
 function SimpleSvgChart({
   points,
   interval,
@@ -856,6 +961,8 @@ function SimpleSvgChart({
   unit,
   color,
   digits = 1,
+  label,
+  companion,
 }: {
   points: TimeSeriesPoint[];
   interval: string;
@@ -864,22 +971,20 @@ function SimpleSvgChart({
   unit: string;
   color: string;
   digits?: number;
+  label?: string;
+  // A second line in the same unit. It has values only where the first line has them.
+  companion?: { label: string; color: string; points: TimeSeriesPoint[]; interval: string } | null;
 }) {
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const slotMs = INTERVAL_MS[interval] ?? 0; // 0: single readings
   const longestStep = Math.max(slotMs, SILENCE_MS);
 
-  const validPoints = useMemo(() => {
-    const measured = points.flatMap((p) => (p.value == null ? [] : [{ ...p, value: p.value, time: Date.parse(p.timestamp) }]));
-    if (measured.length <= 40) return measured;
-    // Rolling average over three neighbours for a calmer line, but never across a period without data
-    return measured.map((p, idx) => {
-      const prev = measured[idx - 1];
-      const next = measured[idx + 1];
-      if (!prev || !next || p.time - prev.time > longestStep || next.time - p.time > longestStep) return p;
-      return { ...p, value: roundTo((prev.value + p.value * 2 + next.value) / 4, 2) };
-    });
-  }, [points, longestStep]);
+  const validPoints = useMemo(() => measuredPoints(points, longestStep), [points, longestStep]);
+
+  const companionData = companion?.points;
+  const companionSlotMs = companion ? INTERVAL_MS[companion.interval] ?? 0 : 0;
+  const companionStep = Math.max(companionSlotMs, SILENCE_MS);
+  const companionPoints = useMemo(() => measuredPoints(companionData ?? [], companionStep), [companionData, companionStep]);
 
   if (validPoints.length < 2) {
     return (
@@ -891,7 +996,7 @@ function SimpleSvgChart({
     );
   }
 
-  const values = validPoints.map((p) => p.value);
+  const values = [...validPoints, ...companionPoints].map((p) => p.value);
   const minVal = Math.min(...values);
   const maxVal = Math.max(...values);
   const paddingVal = (maxVal - minVal) * 0.12 || 1.0;
@@ -919,14 +1024,14 @@ function SimpleSvgChart({
   const axisEnd = Math.max(lastTime, slotStart(slotMs ? to - SILENCE_MS : to));
   const xFor = (time: number) => padLeft + ((time - axisStart) / (axisEnd - axisStart)) * chartW;
 
-  const coords = validPoints.map((p) => ({
-    x: xFor(p.time),
-    y: padTop + chartH - ((p.value - chartMin) / valRange) * chartH,
-    point: p,
-  }));
+  const yFor = (value: number) => padTop + chartH - ((value - chartMin) / valRange) * chartH;
 
-  // The line stops where data is missing, so it never suggests values that nobody measured.
-  const segments: Array<typeof coords> = [];
+  const toCoord = (p: ChartCoord["point"]): ChartCoord => ({ x: xFor(Math.max(axisStart, p.time)), y: yFor(p.value), point: p });
+  const coords = validPoints.map(toCoord);
+  const companionCoords = companionPoints.map(toCoord);
+
+  const segments = unbrokenStretches(coords, longestStep);
+  const companionSegments = unbrokenStretches(companionCoords, companionStep);
   const gaps: Array<{ x: number; width: number; label: string }> = [];
   const addGap = (before: number, after: number) => {
     const x = Math.max(padLeft, xFor(before + slotMs / 2));
@@ -936,20 +1041,14 @@ function SimpleSvgChart({
     gaps.push({ x, width: right - x, label: start === end ? start : `${start} ถึง ${end}` });
   };
   if (firstTime - axisStart + slotMs > longestStep) addGap(axisStart - slotMs, firstTime);
-  coords.forEach((c, idx) => {
-    const before = coords[idx - 1];
-    if (before && c.point.time - before.point.time <= longestStep) {
-      segments[segments.length - 1].push(c);
-      return;
-    }
-    if (before) addGap(before.point.time, c.point.time);
-    segments.push([c]);
+  segments.slice(1).forEach((s, idx) => {
+    const before = segments[idx];
+    addGap(before[before.length - 1].point.time, s[0].point.time);
   });
   if (axisEnd - lastTime + slotMs > longestStep) addGap(lastTime, axisEnd + slotMs);
-  const loneTimes = new Set(segments.filter((s) => s.length === 1).map((s) => s[0].point.time));
 
   // Generate Smooth Catmull-Rom / Bézier Curve Path
-  const makeSmoothPath = (pts: typeof coords) => {
+  const makeSmoothPath = (pts: ChartCoord[]) => {
     if (pts.length === 0) return "";
     let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
     for (let i = 0; i < pts.length - 1; i++) {
@@ -970,6 +1069,7 @@ function SimpleSvgChart({
 
   const lines = segments.filter((s) => s.length > 1);
   const linePath = lines.map(makeSmoothPath).join(" ");
+  const companionPath = companionSegments.filter((s) => s.length > 1).map(makeSmoothPath).join(" ");
   const areaPath = lines
     .map((s) => `${makeSmoothPath(s)} L ${s[s.length - 1].x.toFixed(1)} ${yBottom} L ${s[0].x.toFixed(1)} ${yBottom} Z`)
     .join(" ");
@@ -998,6 +1098,36 @@ function SimpleSvgChart({
   };
 
   const activeCoord = hoverIndex != null ? coords[hoverIndex] : null;
+  // The averages can cover longer periods than the points of the first line, so take the period this moment lies in.
+  const activeCompanion = activeCoord && companionCoords.find(({ point }) =>
+    point.time <= activeCoord.point.time && activeCoord.point.time < point.time + Math.max(companionSlotMs, 1));
+
+  // Sample point dots (spaced out if dense)
+  const renderDots = (dots: ChartCoord[], stretches: ChartCoord[][], stroke: string, hovered: ChartCoord | null | undefined) => {
+    const sampleInterval = Math.max(1, Math.floor(dots.length / 12));
+    const lone = new Set(stretches.filter((s) => s.length === 1).map((s) => s[0]));
+    return dots.map((c, idx) => {
+      const isHovered = c === hovered;
+      const isSample = idx === 0 || idx === dots.length - 1 || idx % sampleInterval === 0 || lone.has(c);
+      if (!isSample && !isHovered) return null;
+      return (
+        <g key={idx}>
+          <circle
+            cx={c.x}
+            cy={c.y}
+            r={isHovered ? "6" : "3.5"}
+            fill={isHovered ? stroke : "#ffffff"}
+            stroke={stroke}
+            strokeWidth={isHovered ? "3" : "2"}
+            style={{ transition: "all 0.15s ease-out" }}
+          />
+          {isHovered && (
+            <circle cx={c.x} cy={c.y} r="10" fill="none" stroke={stroke} strokeWidth="1.5" strokeOpacity="0.4" />
+          )}
+        </g>
+      );
+    });
+  };
 
   return (
     <>
@@ -1034,21 +1164,15 @@ function SimpleSvgChart({
           ))}
 
           {/* Horizontal Grid lines */}
-          <line x1={padLeft} y1={padTop} x2={width - padRight} y2={padTop} stroke="#e5e7eb" strokeDasharray="4 4" />
-          <line x1={padLeft} y1={padTop + chartH * 0.33} x2={width - padRight} y2={padTop + chartH * 0.33} stroke="#f3f4f6" strokeDasharray="4 4" />
-          <line x1={padLeft} y1={padTop + chartH * 0.66} x2={width - padRight} y2={padTop + chartH * 0.66} stroke="#f3f4f6" strokeDasharray="4 4" />
           <line x1={padLeft} y1={yBottom} x2={width - padRight} y2={yBottom} stroke="#d1d5db" strokeWidth="1.2" />
-
-          {/* Y-Axis Value Labels */}
-          <text x={padLeft - 8} y={padTop + 4} textAnchor="end" fontSize="11" fill="#4b5563" fontWeight="500">
-            {maxVal.toFixed(digits)}
-          </text>
-          <text x={padLeft - 8} y={padTop + chartH / 2 + 4} textAnchor="end" fontSize="11" fill="#6b7280">
-            {((maxVal + minVal) / 2).toFixed(digits)}
-          </text>
-          <text x={padLeft - 8} y={yBottom + 3} textAnchor="end" fontSize="11" fill="#4b5563" fontWeight="500">
-            {minVal.toFixed(digits)}
-          </text>
+          {[maxVal, (maxVal + minVal) / 2, minVal].map((value, idx) => (
+            <g key={idx}>
+              <line x1={padLeft} y1={yFor(value)} x2={width - padRight} y2={yFor(value)} stroke="#e5e7eb" strokeDasharray="4 4" />
+              <text x={padLeft - 8} y={yFor(value) + 4} textAnchor="end" fontSize="11" fill="#4b5563">
+                {value.toFixed(digits)}
+              </text>
+            </g>
+          ))}
 
           {/* X-Axis Time Labels */}
           {timeTicks(axisStart, axisEnd).map((tick) => (
@@ -1058,7 +1182,7 @@ function SimpleSvgChart({
           ))}
 
           {/* Shaded Area Beneath Smooth Curve */}
-          <path d={areaPath} fill={`url(#${gradientId})`} />
+          {!companion && <path d={areaPath} fill={`url(#${gradientId})`} />}
 
           {/* Smooth Curved Spline Line */}
           <path
@@ -1071,38 +1195,12 @@ function SimpleSvgChart({
             filter="url(#glow)"
           />
 
-          {/* Sample Point Dots (spaced out if dense) */}
-          {coords.map((c, idx) => {
-            const sampleInterval = Math.max(1, Math.floor(coords.length / 12));
-            const isSample =
-              idx === 0 || idx === coords.length - 1 || idx % sampleInterval === 0 || loneTimes.has(c.point.time);
-            if (!isSample && hoverIndex !== idx) return null;
-            const isHovered = hoverIndex === idx;
-            return (
-              <g key={idx}>
-                <circle
-                  cx={c.x}
-                  cy={c.y}
-                  r={isHovered ? "6" : "3.5"}
-                  fill={isHovered ? color : "#ffffff"}
-                  stroke={color}
-                  strokeWidth={isHovered ? "3" : "2"}
-                  style={{ transition: "all 0.15s ease-out" }}
-                />
-                {isHovered && (
-                  <circle
-                    cx={c.x}
-                    cy={c.y}
-                    r="10"
-                    fill="none"
-                    stroke={color}
-                    strokeWidth="1.5"
-                    strokeOpacity="0.4"
-                  />
-                )}
-              </g>
-            );
-          })}
+          {companion && (
+            <path d={companionPath} fill="none" stroke={companion.color} strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" />
+          )}
+
+          {companion && renderDots(companionCoords, companionSegments, companion.color, activeCompanion)}
+          {renderDots(coords, segments, color, activeCoord)}
 
           {/* Active Hover Crosshair Line */}
           {activeCoord && (
@@ -1111,7 +1209,7 @@ function SimpleSvgChart({
               y1={padTop}
               x2={activeCoord.x}
               y2={yBottom}
-              stroke={color}
+              stroke={companion ? "#6b7280" : color}
               strokeWidth="1.2"
               strokeDasharray="3 3"
               strokeOpacity="0.7"
@@ -1125,8 +1223,11 @@ function SimpleSvgChart({
             style={{
               position: "absolute",
               left: `${(activeCoord.x / width) * 100}%`,
-              top: `${(activeCoord.y / height) * 100}%`,
-              transform: activeCoord.x > width * 0.65 ? "translate(-105%, -115%)" : "translate(10%, -115%)",
+              // With two values the box is too tall to fit above a point near the top.
+              top: companion ? "4%" : `${(activeCoord.y / height) * 100}%`,
+              transform: activeCoord.x > width * 0.65
+                ? `translate(-105%, ${companion ? "0" : "-115%"})`
+                : `translate(10%, ${companion ? "0" : "-115%"})`,
               background: "rgba(17, 24, 39, 0.94)",
               color: "#ffffff",
               padding: "8px 12px",
@@ -1147,12 +1248,24 @@ function SimpleSvgChart({
                 ...(interval === "1d" ? {} : { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
               })}
             </div>
-            <div style={{ display: "flex", alignItems: "baseline", gap: "6px" }}>
-              <span style={{ fontSize: "15px", fontWeight: 700, color: "#ffffff", fontFamily: "monospace" }}>
-                {activeCoord.point.value.toFixed(digits)}
-              </span>
-              <span style={{ color: "#d1d5db" }}>{unit}</span>
-            </div>
+            {[
+              { key: "main", name: label, stroke: color, coord: activeCoord as ChartCoord | null | undefined },
+              ...(companion ? [{ key: "companion", name: companion.label, stroke: companion.color, coord: activeCompanion }] : []),
+            ].map(({ key, name, stroke, coord }) => (
+              <div key={key} style={{ display: "flex", alignItems: "baseline", gap: "6px" }}>
+                {companion && <span style={{ width: 12, height: 3, borderRadius: 2, background: stroke, alignSelf: "center" }} />}
+                <span style={{ fontSize: "15px", fontWeight: 700, color: "#ffffff", fontFamily: "monospace" }}>
+                  {coord ? coord.point.value.toFixed(digits) : "--"}
+                </span>
+                <span style={{ color: "#d1d5db" }}>{unit}{companion && ` ${name}`}</span>
+              </div>
+            ))}
+            {activeCompanion && (
+              <div style={{ marginTop: "2px", color: "#d1d5db" }}>
+                {/* From the rounded values, so that it matches the two numbers above it */}
+                ห่างกัน {(roundTo(activeCoord.point.value, digits) - roundTo(activeCompanion.point.value, digits)).toFixed(digits)} {unit}
+              </div>
+            )}
             {activeCoord.point.quality && activeCoord.point.quality !== "valid" && (
               <div style={{ marginTop: "4px", fontSize: "10px", color: activeCoord.point.quality === "calculated" ? "#60a5fa" : "#f87171" }}>
                 {QUALITY_LABELS[activeCoord.point.quality] ?? "ควรตรวจสอบ"}
