@@ -556,8 +556,15 @@ export function ReportsCenter() {
 
   // SVG Trend Chart Geometry
   const trendChart = useMemo(() => {
-    const buckets = report?.period_buckets ?? [];
+    if (!report) return null;
+    const slotMs = report.bucket_interval === "1h" ? 3_600_000 : 86_400_000;
+    const slotOf = (iso: string) => Math.floor(Date.parse(iso) / slotMs);
+    const buckets = report.period_buckets.filter((b) => b.avg_soil_moisture !== null || b.avg_air_temp !== null);
     if (buckets.length === 0) return null;
+    // Every hour or day of the report has its own place, also when nothing was measured in it.
+    const firstSlot = Math.min(slotOf(report.start_date), slotOf(buckets[0].bucket_start));
+    const lastSlot = Math.max(slotOf(report.end_date), slotOf(buckets[buckets.length - 1].bucket_start));
+    const slotCount = lastSlot - firstSlot + 1;
     const width = 860;
     const height = 240;
     const padLeft = 48;
@@ -575,23 +582,52 @@ export function ReportsCenter() {
     const tempMin = tempVals.length ? Math.floor(Math.min(...tempVals) - 2) : 20;
     const tempMax = tempVals.length ? Math.ceil(Math.max(...tempVals) + 2) : 40;
 
-    const xFor = (idx: number) =>
-      buckets.length === 1 ? padLeft + innerW / 2 : padLeft + (idx / (buckets.length - 1)) * innerW;
+    const slotWidth = innerW / Math.max(1, slotCount - 1);
+    const xFor = (slot: number) => (slotCount === 1 ? padLeft + innerW / 2 : padLeft + (slot - firstSlot) * slotWidth);
     const yMoist = (val: number) =>
       padTop + innerH - ((val - moistMin) / Math.max(1, moistMax - moistMin)) * innerH;
     const yTemp = (val: number) =>
       padTop + innerH - ((val - tempMin) / Math.max(1, tempMax - tempMin)) * innerH;
 
-    const moistPoints = buckets
-      .map((b, idx) => (b.avg_soil_moisture !== null ? { x: xFor(idx), y: yMoist(b.avg_soil_moisture), b } : null))
-      .filter((p): p is { x: number; y: number; b: PeriodBucketSummary } => p !== null);
+    const slotLabel = (slot: number) => {
+      const date = new Date(slot * slotMs);
+      const timeZone = report.timezone;
+      if (slotMs === 86_400_000) return date.toLocaleDateString("th-TH", { timeZone, day: "numeric", month: "short" });
+      const time = date.toLocaleTimeString("th-TH", { timeZone, hour: "2-digit", minute: "2-digit" });
+      return `${date.toLocaleDateString("th-TH", { timeZone, day: "2-digit", month: "2-digit" })} ${time}`;
+    };
 
-    const tempPoints = buckets
-      .map((b, idx) => (b.avg_air_temp !== null ? { x: xFor(idx), y: yTemp(b.avg_air_temp), b } : null))
-      .filter((p): p is { x: number; y: number; b: PeriodBucketSummary } => p !== null);
+    const toPoints = (valueOf: (b: PeriodBucketSummary) => number | null, yFor: (val: number) => number) =>
+      buckets.flatMap((b) => {
+        const value = valueOf(b);
+        const slot = slotOf(b.bucket_start);
+        return value === null ? [] : [{ slot, x: xFor(slot), y: yFor(value), value, label: slotLabel(slot) }];
+      });
+    const moistPoints = toPoints((b) => b.avg_soil_moisture, yMoist);
+    const tempPoints = toPoints((b) => b.avg_air_temp, yTemp);
 
-    const toPolyline = (pts: Array<{ x: number; y: number }>) =>
-      pts.map((p, idx) => `${idx === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ");
+    // The line stops where a slot is missing, so it never suggests values that nobody measured.
+    const toPolyline = (pts: Array<{ slot: number; x: number; y: number }>) =>
+      pts.map((p, idx) => `${idx > 0 && p.slot === pts[idx - 1].slot + 1 ? "L" : "M"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ");
+
+    const gaps: Array<{ x: number; width: number; label: string }> = [];
+    const addGap = (from: number, to: number) => {
+      if (from > to) return;
+      const left = Math.max(padLeft, xFor(from) - slotWidth / 2);
+      const right = Math.min(padLeft + innerW, xFor(to) + slotWidth / 2);
+      gaps.push({ x: left, width: right - left, label: from === to ? slotLabel(from) : `${slotLabel(from)} ถึง ${slotLabel(to)}` });
+    };
+    let nextSlot = firstSlot;
+    for (const b of buckets) {
+      addGap(nextSlot, slotOf(b.bucket_start) - 1);
+      nextSlot = slotOf(b.bucket_start) + 1;
+    }
+    addGap(nextSlot, lastSlot);
+
+    const step = Math.max(1, Math.ceil(slotCount / 7));
+    const ticks = Array.from({ length: slotCount }, (_, idx) => idx)
+      .filter((idx) => idx === slotCount - 1 || (idx % step === 0 && slotCount - 1 - idx >= step * 0.7))
+      .map((idx) => ({ x: xFor(firstSlot + idx), label: slotLabel(firstSlot + idx) }));
 
     return {
       width,
@@ -609,8 +645,8 @@ export function ReportsCenter() {
       tempPath: toPolyline(tempPoints),
       moistPoints,
       tempPoints,
-      buckets,
-      xFor,
+      gaps,
+      ticks,
     };
   }, [report]);
 
@@ -630,7 +666,7 @@ export function ReportsCenter() {
   }
 
   return (
-    <div style={{ display: "grid", gap: "1.5rem" }}>
+    <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "1.5rem" }}>
       {/* Toast Notification */}
       {toast && (
         <div
@@ -837,7 +873,7 @@ export function ReportsCenter() {
       {/* TAB 1: SUMMARY REPORTS (DAILY / WEEKLY / MONTHLY)                     */}
       {/* ===================================================================== */}
       {activeTab === "summary" && (
-        <div style={{ display: "grid", gap: "1.5rem" }}>
+        <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "1.5rem" }}>
           {/* Period Controls & Quick Export Bar */}
           <section
             style={{
@@ -1195,6 +1231,7 @@ export function ReportsCenter() {
                     </h2>
                     <p style={{ margin: 0, fontSize: "0.9rem", color: "var(--ink-600)" }}>
                       ดูว่าความชื้นดินและอากาศเปลี่ยนไปอย่างไรในช่วงที่เลือก
+                      {trendChart && trendChart.gaps.length > 0 && " แถบสีเทาคือช่วงที่ไม่มีข้อมูล"}
                     </p>
                   </div>
                   <div style={{ display: "flex", gap: "1rem", fontSize: "0.86rem", fontWeight: 700 }}>
@@ -1229,6 +1266,20 @@ export function ReportsCenter() {
                       role="img"
                       aria-label="กราฟแนวโน้มความชื้นดินและอุณหภูมิอากาศ"
                     >
+                      {/* Periods without data */}
+                      {trendChart.gaps.map((gap) => (
+                        <g key={gap.x}>
+                          <rect x={gap.x} y={trendChart.padTop} width={gap.width} height={trendChart.innerH} fill="#e9eeeb">
+                            <title>{`ไม่มีข้อมูล: ${gap.label}`}</title>
+                          </rect>
+                          {gap.width >= 72 && (
+                            <text x={gap.x + gap.width / 2} y={trendChart.padTop + 18} textAnchor="middle" fontSize="12" fill="#405149" pointerEvents="none">
+                              ไม่มีข้อมูล
+                            </text>
+                          )}
+                        </g>
+                      ))}
+
                       {/* Horizontal Grid Lines */}
                       {[0, 0.25, 0.5, 0.75, 1].map((ratio) => {
                         const y = trendChart.padTop + trendChart.innerH * ratio;
@@ -1267,7 +1318,7 @@ export function ReportsCenter() {
                       )}
                       {trendChart.moistPoints.map((pt, idx) => (
                         <circle key={`m-${idx}`} cx={pt.x} cy={pt.y} r="4" fill="#2563eb">
-                          <title>{`${pt.b.bucket_label}: ความชื้นดินเฉลี่ย ${pt.b.avg_soil_moisture}%`}</title>
+                          <title>{`${pt.label}: ความชื้นดินเฉลี่ย ${pt.value}%`}</title>
                         </circle>
                       ))}
 
@@ -1277,28 +1328,16 @@ export function ReportsCenter() {
                       )}
                       {trendChart.tempPoints.map((pt, idx) => (
                         <circle key={`t-${idx}`} cx={pt.x} cy={pt.y} r="3.5" fill="#e0633b">
-                          <title>{`${pt.b.bucket_label}: อุณหภูมิอากาศเฉลี่ย ${pt.b.avg_air_temp}°C`}</title>
+                          <title>{`${pt.label}: อุณหภูมิอากาศเฉลี่ย ${pt.value}°C`}</title>
                         </circle>
                       ))}
 
                       {/* X-Axis Labels */}
-                      {trendChart.buckets.map((b, idx) => {
-                        const step = Math.max(1, Math.ceil(trendChart.buckets.length / 7));
-                        if (idx % step !== 0 && idx !== trendChart.buckets.length - 1) return null;
-                        const x = trendChart.xFor(idx);
-                        return (
-                          <text
-                            key={b.bucket_start}
-                            x={x}
-                            y={trendChart.height - 12}
-                            textAnchor="middle"
-                            fontSize="11"
-                            fill="#405149"
-                          >
-                            {b.bucket_label}
-                          </text>
-                        );
-                      })}
+                      {trendChart.ticks.map((tick) => (
+                        <text key={tick.x} x={tick.x} y={trendChart.height - 12} textAnchor="middle" fontSize="11" fill="#405149">
+                          {tick.label}
+                        </text>
+                      ))}
                     </svg>
                   </div>
                 )}
@@ -1631,7 +1670,7 @@ export function ReportsCenter() {
       {/* TAB 2: CUSTOM CSV / XLSX EXPORT BUILDER & EXPORT JOBS HISTORY          */}
       {/* ===================================================================== */}
       {activeTab === "export" && (
-        <div style={{ display: "grid", gap: "1.5rem" }}>
+        <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "1.5rem" }}>
           {/* Export Builder Form */}
           <form
             onSubmit={handleCreateExportJob}
