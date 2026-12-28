@@ -56,7 +56,7 @@ first-party web application และ Admin ต้อง revoke session ได�
 **สถานะ:** Accepted
 
 - Broker: Eclipse Mosquitto 2.x ที่ pin version หลังทดสอบ
-- External MQTT: TLS `8883/TCP` เท่านั้น
+- External MQTT: TLS `8883/TCP` เท่านั้น; API และ Ingestor ใช้ TLS `8884/TCP` ภายใน Docker
 - Credential และ ACL แยกตาม Weather Station/Gateway
 - Schema หลัก: per-device `2.0`
 - Batch `2.0-batch`: ใช้ช่วงเปลี่ยนผ่าน

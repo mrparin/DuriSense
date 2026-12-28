@@ -1,5 +1,6 @@
 from datetime import date
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -24,7 +25,13 @@ class Settings(BaseSettings):
     verification_minutes: int = 1440
     reset_minutes: int = 30
     mqtt_host: str = "mosquitto"
-    mqtt_port: int = 1883
+    mqtt_port: int = 8884
+    mqtt_username: str | None = None
+    mqtt_password_file: Path | None = None
+    mqtt_ca_file: Path | None = None
+    # Where weather stations connect; shown when a password is created for one.
+    mqtt_public_host: str = "localhost"
+    mqtt_public_port: int = 8883
     public_app_url: str = "http://127.0.0.1:4173"
     smtp_host: str | None = None
     smtp_port: int = 587
@@ -49,6 +56,8 @@ class Settings(BaseSettings):
             raise ValueError("production requires a unique secret key")
         if self.environment == "production" and not (self.smtp_host and self.smtp_from_email):
             raise ValueError("production requires SMTP host and sender")
+        if self.environment == "production" and not (self.mqtt_username and self.mqtt_password_file and self.mqtt_ca_file):
+            raise ValueError("production requires an MQTT account and the broker's CA certificate")
         return self
 
 

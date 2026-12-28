@@ -1,4 +1,4 @@
-from datetime import timezone
+from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -8,7 +8,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.dependencies import AuthContext, csrf_protected, current_auth
 from app.api.errors import APIError
 from app.core.config import Settings, get_settings
-from app.core.security import random_token, token_hash
 from app.db.session import get_db
 from app.domains.identity.models import AccountStatus, Membership, User
 from app.domains.identity.schemas import GenericResponse
@@ -50,6 +49,7 @@ from app.domains.registry.schemas import (
     SoilSensorCreate,
     WeatherStationCreate,
 )
+from app.domains.registry.station_credentials import issue_station_credential, lock_station, revoke_station_credential
 
 router = APIRouter(tags=["Farm and Device Registry"])
 MANAGER_ROLES = {FarmRole.OWNER, FarmRole.MANAGER}
@@ -149,7 +149,18 @@ def ensure_membership_change_allowed(
             raise APIError(403, "FARM_OWNER_REQUIRED", "Only a farm owner can grant this role")
 
 
-def device_response(device: Device) -> DeviceResponse:
+async def credential_dates(device_ids: list[UUID], db: AsyncSession) -> dict[UUID, datetime]:
+    """When the password now in use was created. The simulator's own passwords are not counted."""
+    return dict((await db.execute(
+        select(DeviceCredential.device_id, DeviceCredential.created_at).where(
+            DeviceCredential.device_id.in_(device_ids),
+            DeviceCredential.revoked_at.is_(None),
+            DeviceCredential.issued_by.is_not(None),
+        )
+    )).all())
+
+
+def device_response(device: Device, credential_created_at: datetime | None = None) -> DeviceResponse:
     station = device.weather_station if device.kind == DeviceKind.WEATHER_STATION else None
     sensor = device.soil_sensor if device.kind == DeviceKind.SOIL_SENSOR else None
     return DeviceResponse(
@@ -160,6 +171,7 @@ def device_response(device: Device) -> DeviceResponse:
         modbus_address=sensor.modbus_address if sensor else None,
         model=station.model if station else None,
         serial_number=station.serial_number if station else None,
+        credential_created_at=credential_created_at,
         created_at=device.created_at,
     )
 
@@ -437,7 +449,9 @@ async def list_devices(farm_id: UUID, kind: DeviceKind | None = None, include_de
         query = query.where(Device.kind == kind)
     if not include_decommissioned:
         query = query.where(Device.status == DeviceStatus.ACTIVE)
-    return [device_response(item) for item in (await db.scalars(query)).unique().all()]
+    devices = (await db.scalars(query)).unique().all()
+    created = await credential_dates([item.id for item in devices], db)
+    return [device_response(item, created.get(item.id)) for item in devices]
 
 
 @router.post("/weather-stations", response_model=DeviceResponse, status_code=201)
@@ -477,7 +491,7 @@ async def create_soil_sensor(payload: SoilSensorCreate, request: Request, auth: 
 @router.get("/devices/{device_id}", response_model=DeviceResponse)
 async def read_device(device_id: UUID, auth: AuthContext = Depends(current_auth), db: AsyncSession = Depends(get_db)):
     device, _ = await device_access(device_id, auth.user.id, db)
-    return device_response(device)
+    return device_response(device, (await credential_dates([device.id], db)).get(device.id))
 
 
 @router.patch("/devices/{device_id}", response_model=DeviceResponse)
@@ -494,7 +508,7 @@ async def update_device(device_id: UUID, payload: DeviceUpdate, request: Request
         setattr(device, field, value)
     await audit(db, request.state.request_id, "registry.device_updated", "device", device.id, actor_id=auth.user.id, tenant_id=farm.tenant_id, detail={"fields": list(changes)})
     await db.commit()
-    return device_response(device)
+    return device_response(device, (await credential_dates([device.id], db)).get(device.id))
 
 
 @router.post("/sensor-assignments", response_model=AssignmentResponse, status_code=201)
@@ -538,14 +552,34 @@ async def rotate_station_credential(device_id: UUID, request: Request, auth: Aut
     device, farm = await device_access(device_id, auth.user.id, db, manage=True)
     if device.kind != DeviceKind.WEATHER_STATION or device.status != DeviceStatus.ACTIVE:
         raise APIError(409, "CREDENTIAL_UNAVAILABLE", "Credential can only be issued to an active weather station")
-    await db.execute(update(DeviceCredential).where(DeviceCredential.device_id == device.id, DeviceCredential.revoked_at.is_(None)).values(revoked_at=now_utc()))
-    secret = random_token()
-    credential = DeviceCredential(device_id=device.id, secret_hash=token_hash(secret, settings.secret_key), issued_by=auth.user.id, created_at=now_utc())
-    db.add(credential)
-    await db.flush()
+    credential, secret = await issue_station_credential(db, device.id, issued_by=auth.user.id)
     await audit(db, request.state.request_id, "registry.device_credential_rotated", "device", device.id, actor_id=auth.user.id, tenant_id=farm.tenant_id)
     await db.commit()
-    return CredentialResponse(credential_id=credential.id, device_id=device.id, secret=secret, message="Copy this credential now; it will not be shown again")
+    ca_file = settings.mqtt_ca_file
+    return CredentialResponse(
+        credential_id=credential.id,
+        device_id=device.id,
+        host=settings.mqtt_public_host,
+        port=settings.mqtt_public_port,
+        username=str(device.id),
+        secret=secret,
+        topic_prefix=f"durian/{device.tenant_id}/{device.farm_id}/{device.plot_id or 'unassigned'}/{device.device_code}",
+        ca_certificate=ca_file.read_text() if ca_file and ca_file.exists() else None,
+        created_at=credential.created_at,
+        message="Copy this credential now; it will not be shown again",
+    )
+
+
+@router.delete("/weather-stations/{device_id}/credentials", response_model=GenericResponse)
+async def revoke_credential(device_id: UUID, request: Request, auth: AuthContext = Depends(csrf_protected), db: AsyncSession = Depends(get_db)):
+    device, farm = await device_access(device_id, auth.user.id, db, manage=True)
+    await lock_station(db, device.id)
+    if not await credential_dates([device.id], db):
+        raise APIError(409, "CREDENTIAL_NOT_FOUND", "This station has no credential in use")
+    await revoke_station_credential(db, device.id)
+    await audit(db, request.state.request_id, "registry.device_credential_revoked", "device", device.id, actor_id=auth.user.id, tenant_id=farm.tenant_id)
+    await db.commit()
+    return GenericResponse(message="Credential revoked")
 
 
 @router.delete("/devices/{device_id}", response_model=GenericResponse)
@@ -555,7 +589,8 @@ async def decommission_device(device_id: UUID, payload: DecommissionRequest, req
         raise APIError(409, "DEVICE_ALREADY_DECOMMISSIONED", "Device is already decommissioned")
     timestamp = now_utc()
     device.status = DeviceStatus.DECOMMISSIONED
-    await db.execute(update(DeviceCredential).where(DeviceCredential.device_id == device.id, DeviceCredential.revoked_at.is_(None)).values(revoked_at=timestamp))
+    await lock_station(db, device.id)
+    await revoke_station_credential(db, device.id)
     if device.kind == DeviceKind.SOIL_SENSOR:
         await db.execute(update(SensorAssignment).where(SensorAssignment.sensor_id == device.id, SensorAssignment.valid_to.is_(None)).values(valid_to=timestamp))
     else:

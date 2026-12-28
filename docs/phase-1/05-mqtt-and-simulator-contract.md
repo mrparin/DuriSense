@@ -15,12 +15,16 @@ durian/{tenant_id}/{farm_id}/{plot_id}/{station_id}/relay/state
 ## Broker Policy
 
 - MQTT over TLS ที่ `8883/TCP`; ปิด anonymous และไม่เปิด `1883`
-- Weather Station/Gateway มี credential แยกรายอุปกรณ์
+- Weather Station/Gateway มี credential แยกรายอุปกรณ์: ชื่อผู้ใช้คือ device ID (UUID) เพราะรหัสอุปกรณ์ซ้ำกันได้ต่างองค์กร
+- หนึ่งชื่อผู้ใช้มีได้หนึ่งการเชื่อมต่อ; broker ใช้ชื่อผู้ใช้เป็น client ID เสมอ
 - Publish ได้เฉพาะ weather, soil, status, event, ACK และ state ภายใต้ station prefix ของตน
 - Subscribe ได้เฉพาะ relay command/config ที่อนุญาตภายใต้ station prefix ของตน
 - QoS 1 สำหรับ telemetry/command/ACK; retained ใช้กับ status/state snapshot ตามที่กำหนด
 - LWT ใช้ประกาศสถานะ offline
-- กำหนด message size, rate, connection และ inflight limits
+- ข้อความเกิน 16 KB ถูกทิ้ง; รับได้ 500 สถานี และข้อความค้างส่ง 20 ข้อความต่อการเชื่อมต่อ; Mosquitto ไม่มีตัวจำกัดจำนวนข้อความต่อวินาที
+- ส่วน `{plot_id}` ใน topic เป็นค่าใดก็ได้ในสิทธิ์ของสถานี เพื่อให้ย้ายแปลงได้โดยไม่ต้องออกรหัสใหม่ สถานีจึงควร subscribe ด้วย `durian/{tenant_id}/{farm_id}/+/{station_id}/relay/command`
+
+วิธีทำงานจริงอยู่ใน [services/mqtt-access](../../services/mqtt-access/README.md) และ [infrastructure](../../infrastructure/README.md)
 
 ## Production Weather Payload 2.0
 

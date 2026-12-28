@@ -7,7 +7,7 @@ import math
 import os
 import random
 import time
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from paho.mqtt import client as mqtt_client
 from pydantic import ValidationError
@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 # Ensure identity models are loaded in SQLAlchemy metadata
 from app.domains.identity import models as identity_models  # noqa: F401
 from app.domains.registry.models import CalibrationRecord, Device, DeviceKind, DeviceStatus, Farm, Plot, SensorAssignment, SoilSensor, SoilSensorType, WeatherStation
+from app.domains.registry.station_credentials import active_credential, issue_station_credential, lock_station
 from app.domains.telemetry import models as telemetry_models  # noqa: F401
 from packages.contracts.relay import RelayCommandMessage
 
@@ -25,9 +26,9 @@ logger = logging.getLogger("durisense-simulator")
 
 DATABASE_URL = os.environ.get("DURISENSE_DATABASE_URL", "postgresql+asyncpg://durisense:change-me@db:5432/durisense")
 MQTT_HOST = os.environ.get("DURISENSE_MQTT_HOST", "mosquitto")
-MQTT_PORT = int(os.environ.get("DURISENSE_MQTT_PORT", "1883"))
+MQTT_PORT = int(os.environ.get("DURISENSE_MQTT_PORT", "8883"))
+MQTT_CA_FILE = os.environ.get("DURISENSE_MQTT_CA_FILE")
 PUBLISH_INTERVAL_SECONDS = int(os.environ.get("DURISENSE_SIMULATOR_INTERVAL", "10"))
-RELAY_COMMAND_TOPIC = "durian/+/+/+/+/relay/command"
 RELAY_HEARTBEAT_ITERATIONS = 6
 # ack: normal device, reject: refuses commands, no_ack: never answers, mismatch: relay does not move
 RELAY_SCENARIOS = ("ack", "reject", "no_ack", "mismatch")
@@ -183,7 +184,7 @@ async def ensure_demo_devices(db: AsyncSession):
 
 
 class RelaySimulator:
-    """Four-channel relay board for every simulated station. All relays start OFF, as on a real boot.
+    """Four-channel relay board of a simulated station. All relays start OFF, as on a real boot.
 
     Methods run on the asyncio loop; `on_message` only hands the message over from the MQTT thread.
     """
@@ -267,7 +268,56 @@ class RelaySimulator:
             self.send_state(prefix)
 
 
-async def simulate_iteration(client: mqtt_client.Client, relays: RelaySimulator, sequence: int):
+class SimulatedStation:
+    """A station with its own password and connection, so it is held to the same permissions as a real board."""
+
+    def __init__(self, station: Device, credential_id: UUID, password: str):
+        self.credential_id = credential_id
+        self.client = mqtt_client.Client(mqtt_client.CallbackAPIVersion.VERSION2, client_id=str(station.id))
+        self.client.username_pw_set(str(station.id), password)
+        if MQTT_CA_FILE:
+            self.client.tls_set(ca_certs=MQTT_CA_FILE)
+        self.client.reconnect_delay_set(min_delay=1, max_delay=30)  # the broker learns a new password within seconds
+        self.relays = RelaySimulator(self.client, asyncio.get_running_loop(), RELAY_SCENARIO)
+        commands = f"durian/{station.tenant_id}/{station.farm_id}/+/{station.device_code}/relay/command"
+        self.client.on_connect = lambda client, _userdata, _flags, reason, _properties: (
+            client.subscribe(commands, qos=1) if reason == 0 else None
+        )
+        self.client.on_message = self.relays.on_message
+        self.client.connect_async(MQTT_HOST, MQTT_PORT, keepalive=60)
+        self.client.loop_start()
+
+    def close(self):
+        self.client.disconnect()
+        self.client.loop_stop()
+
+
+async def connect_station(
+    db: AsyncSession, station: Device, connected: dict[UUID, SimulatedStation | None]
+) -> SimulatedStation | None:
+    """None when a person has created a password for this station: then a real board speaks for it."""
+    credential = await active_credential(db, station.id)
+    current = connected.get(station.id)
+    if current and credential and credential.id == current.credential_id:
+        return current
+    if current:
+        current.close()
+    if credential is None or credential.issued_by is None:
+        await lock_station(db, station.id)
+        credential = await active_credential(db, station.id)
+    if credential and credential.issued_by:
+        if station.id not in connected or current:
+            logger.info(f"{station.device_code} has a password for a real board, so it is not simulated")
+        connected[station.id] = None
+        await db.commit()
+        return None
+    credential, password = await issue_station_credential(db, station.id, issued_by=None)
+    await db.commit()
+    connected[station.id] = SimulatedStation(station, credential.id, password)
+    return connected[station.id]
+
+
+async def simulate_iteration(connected: dict[UUID, SimulatedStation | None], sequence: int):
     now = now_utc()
     hour = now.hour + (now.minute / 60.0)
 
@@ -281,7 +331,15 @@ async def simulate_iteration(client: mqtt_client.Client, relays: RelaySimulator,
             )
         )).all()
 
+        for station_id in set(connected) - {st.id for st in stations}:  # no longer in use
+            if board := connected.pop(station_id):
+                board.close()
+
         for st in stations:
+            board = await connect_station(db, st, connected)
+            if board is None:
+                continue
+            client, relays = board.client, board.relays
             tenant_id = str(st.tenant_id)
             farm_id = str(st.farm_id)
             plot_id = str(st.plot_id) if st.plot_id else "unassigned"
@@ -345,28 +403,17 @@ async def simulate_iteration(client: mqtt_client.Client, relays: RelaySimulator,
                 soil_topic = f"durian/{tenant_id}/{farm_id}/{plot_id}/{station_code}/soil/{sensor_code}"
                 client.publish(soil_topic, json.dumps(soil_payload), qos=1)
 
-        logger.info(f"Published live telemetry for {len(stations)} station(s) [sequence={sequence}]")
+        simulated = sum(board is not None for board in connected.values())
+        logger.info(f"Published live telemetry for {simulated} station(s) [sequence={sequence}]")
 
 
 async def main():
-    client = mqtt_client.Client(mqtt_client.CallbackAPIVersion.VERSION2, client_id="durisense_device_simulator")
-    relays = RelaySimulator(client, asyncio.get_running_loop(), RELAY_SCENARIO)
-    client.on_connect = lambda c, *_: c.subscribe(RELAY_COMMAND_TOPIC, qos=1)
-    client.on_message = relays.on_message
-    while True:
-        try:
-            logger.info(f"Simulator connecting to MQTT broker at {MQTT_HOST}:{MQTT_PORT}...")
-            client.connect(MQTT_HOST, MQTT_PORT, keepalive=60)
-            client.loop_start()
-            break
-        except Exception as e:
-            logger.warning(f"MQTT connect retry in 3s: {e}")
-            await asyncio.sleep(3)
-
+    logger.info(f"Simulating stations on MQTT broker {MQTT_HOST}:{MQTT_PORT}")
+    connected: dict[UUID, SimulatedStation | None] = {}
     sequence = 1
     while True:
         try:
-            await simulate_iteration(client, relays, sequence)
+            await simulate_iteration(connected, sequence)
             sequence += 1
         except Exception as err:
             logger.error(f"Simulator iteration error: {err}")

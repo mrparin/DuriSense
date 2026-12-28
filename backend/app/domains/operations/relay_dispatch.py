@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.core.mqtt import broker_login, broker_tls
 from app.domains.operations.models import RelayChannel, RelayCommand, RelayCommandEvent, RelayCommandState
 from app.domains.operations.relay_reports import expire_pending_commands
 from app.domains.registry.models import Device
@@ -106,6 +107,8 @@ async def publish_relay_message(topic: str, payload: dict) -> None:
             hostname=settings.mqtt_host,
             port=settings.mqtt_port,
             qos=1,
+            auth=broker_login(settings),
+            tls=broker_tls(settings),
         ),
         timeout=MQTT_PUBLISH_TIMEOUT_SECONDS,
     )

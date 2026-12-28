@@ -68,6 +68,7 @@ async def test_farm_plot_device_assignment_and_decommission_lifecycle(client):
         stored = await db.scalar(select(DeviceCredential).where(DeviceCredential.id == UUID(credential.json()["credential_id"])))
         assert stored is not None
         assert stored.secret_hash != credential.json()["secret"]
+        assert stored.secret_hash.startswith("$7$")
 
     assignment = await client.post("/api/v1/sensor-assignments", json={
         "sensor_id": sensor_id, "station_id": station.json()["id"], "plot_id": plot_id,

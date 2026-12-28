@@ -15,6 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from app.domains.identity import models as identity_models  # noqa: F401
 from app.domains.registry import models as registry_models  # noqa: F401
 from app.domains.telemetry import models as telemetry_models  # noqa: F401
+from app.core.config import get_settings
+from app.core.mqtt import broker_login, broker_tls
 from app.domains.alerts.service import UNTRUSTED_QUALITIES, evaluate_readings
 from app.domains.operations.relay_dispatch import send_issued_command
 from app.domains.operations.relay_reports import apply_relay_ack, apply_relay_state, expire_pending_commands
@@ -28,8 +30,6 @@ logger = logging.getLogger("durisense-ingestor")
 
 # Database setup
 DATABASE_URL = os.environ.get("DURISENSE_DATABASE_URL", "postgresql+asyncpg://durisense:change-me@db:5432/durisense")
-MQTT_HOST = os.environ.get("DURISENSE_MQTT_HOST", "mosquitto")
-MQTT_PORT = int(os.environ.get("DURISENSE_MQTT_PORT", "1883"))
 MQTT_TOPIC_ROOT = os.environ.get("DURISENSE_MQTT_TOPIC", "durian/#")
 
 MAINTENANCE_INTERVAL_SECONDS = 30
@@ -196,7 +196,8 @@ async def process_mqtt_message(topic: str, payload_raw: bytes):
             await process_relay_report(topic, payload, received_at)
         return  # relay/command is our own outgoing message
     message_id = payload.get("message_id")
-    station_code = payload.get("station_id") or parts[4]
+    # The broker lets a station write only under its own code, so the topic says who sent this.
+    station_code = parts[4]
 
     async with SessionLocal() as db:
         from app.domains.registry.models import CalibrationRecord, DeviceKind, SensorAssignment
@@ -213,10 +214,18 @@ async def process_mqtt_message(topic: str, payload_raw: bytes):
 
         # Find Weather Station
         station = await find_device(db, parse_uuid(parts[1]), station_code, DeviceKind.WEATHER_STATION)
-        if not station:
+        if station is not None and station.farm_id != parse_uuid(parts[2]):
+            station = None
+        quarantine_reason = None
+        if station is None:
             quarantine_reason = f"Weather Station '{station_code}' not found in registry"
+        elif payload.get("station_id") not in (None, station_code):
+            quarantine_reason = f"station_id '{payload['station_id']}' does not match the topic"
+        if quarantine_reason:
             logger.warning(quarantine_reason)
             db.add(RawMqttMessage(
+                tenant_id=station.tenant_id if station else None,
+                station_id=station.id if station else None,
                 topic=topic,
                 message_id=message_id,
                 payload=payload,
@@ -330,6 +339,8 @@ async def process_mqtt_message(topic: str, payload_raw: bytes):
         if msg_type == "soil" or len(parts) >= 7 and parts[5] == "soil":
             sensor_code = payload.get("sensor_id") or (parts[6] if len(parts) >= 7 else None)
             sensor = await find_device(db, tenant_id, sensor_code, DeviceKind.SOIL_SENSOR)
+            if sensor is not None and sensor.farm_id != farm_id:
+                sensor = None
 
             if not sensor:
                 quarantine_reason = f"Soil Sensor '{sensor_code}' not found in registry"
@@ -505,14 +516,20 @@ async def run_schedules():
 class MqttIngestorWorker:
     def __init__(self, loop: asyncio.AbstractEventLoop):
         self.loop = loop
+        self.settings = get_settings()
+        self.broker = f"{self.settings.mqtt_host}:{self.settings.mqtt_port}"
         self.client = mqtt_client.Client(mqtt_client.CallbackAPIVersion.VERSION2, client_id="durisense_ingestor_worker")
+        if login := broker_login(self.settings):
+            self.client.username_pw_set(**login)
+        if tls := broker_tls(self.settings):
+            self.client.tls_set(**tls)
         self.client.on_connect = self.on_connect
         self.client.on_message = self.on_message
         self.client.on_disconnect = self.on_disconnect
 
     def on_connect(self, client, userdata, flags, reason_code, properties=None):
         if reason_code == 0:
-            logger.info(f"Connected to Mosquitto Broker at {MQTT_HOST}:{MQTT_PORT}")
+            logger.info(f"Connected to Mosquitto Broker at {self.broker}")
             client.subscribe(MQTT_TOPIC_ROOT, qos=1)
             logger.info(f"Subscribed to topic pattern: {MQTT_TOPIC_ROOT}")
         else:
@@ -529,8 +546,8 @@ class MqttIngestorWorker:
     def start(self):
         while True:
             try:
-                logger.info(f"Connecting to MQTT broker at {MQTT_HOST}:{MQTT_PORT}...")
-                self.client.connect(MQTT_HOST, MQTT_PORT, keepalive=60)
+                logger.info(f"Connecting to MQTT broker at {self.broker}...")
+                self.client.connect(self.settings.mqtt_host, self.settings.mqtt_port, keepalive=60)
                 self.client.loop_start()
                 break
             except Exception as e:

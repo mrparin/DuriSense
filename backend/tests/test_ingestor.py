@@ -243,3 +243,33 @@ async def test_relay_ack_and_state_topics_update_the_channel(client, ingestor, s
         statuses = (await db.scalars(select(RawMqttMessage.validation_status))).all()
         assert sorted(statuses) == ["QUARANTINED", "QUARANTINED", "VALID", "VALID"]
         assert await db.scalar(select(AlertEvent)) is None
+
+
+async def test_station_cannot_report_for_another_station_or_farm(client, ingestor):
+    farm, headers = await set_up_farm(client)
+    mine = await add_station(client, headers, farm, "Mine", "A")
+    other = await add_station(client, headers, farm, "Other", "B")
+    second = (await client.post("/api/v1/farms", json={"tenant_id": farm["tenant_id"], "name": "สวนที่สอง"}, headers=headers)).json()
+    far = await add_station(client, headers, second, "Far", "C")
+
+    def weather(station_id):
+        return {
+            "message_id": uuid4().hex, "observed_at": datetime.now(timezone.utc).isoformat(),
+            "readings": {"air_temperature": {"value": 30.0, "unit": "degC"}},
+            **({"station_id": station_id} if station_id else {}),
+        }
+
+    # The broker checks the topic, so the topic decides who is speaking.
+    await publish(ingestor, f"{mine['topic']}/weather", weather(other["station"]["device_code"]))
+    await publish(ingestor, f"{mine['topic'].replace(farm['id'], second['id'])}/weather", weather("WS-A"))
+    await publish(ingestor, f"{mine['topic']}/soil/SOIL-C", {
+        **weather("WS-A"), "sensor_id": far["sensor"]["device_code"],
+        "readings": {"soil_moisture": {"value": 1.0, "unit": "%"}},
+    })
+    async with SessionLocal() as db:
+        assert (await db.scalars(select(SensorReading))).all() == []
+        assert set(await db.scalars(select(RawMqttMessage.validation_status))) == {"QUARANTINED"}
+
+    await publish(ingestor, f"{mine['topic']}/weather", weather(None))
+    async with SessionLocal() as db:
+        assert str(await db.scalar(select(SensorReading.station_id))) == mine["station"]["id"]

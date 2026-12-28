@@ -127,6 +127,7 @@ class DeviceResponse(BaseModel):
     modbus_address: int | None = None
     model: str | None = None
     serial_number: str | None = None
+    credential_created_at: datetime | None = None
     created_at: datetime
 
 
@@ -156,7 +157,13 @@ class AssignmentResponse(ORMModel):
 class CredentialResponse(BaseModel):
     credential_id: UUID
     device_id: UUID
+    host: str
+    port: int
+    username: str
     secret: str
+    topic_prefix: str
+    ca_certificate: str | None
+    created_at: datetime
     message: str
 
 

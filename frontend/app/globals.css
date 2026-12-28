@@ -2282,6 +2282,11 @@ h3 {
 .credential-result > svg { width: 28px; color: var(--success); }
 .credential-result p { margin: 2px 0 var(--space-2); color: var(--ink-700); }
 .credential-result code { display: block; padding: var(--space-2); background: #fff; overflow-wrap: anywhere; }
+.credential-result dl { display: grid; gap: var(--space-2); margin: 0; }
+.credential-result dl > div { display: grid; grid-template-columns: minmax(150px, 230px) minmax(0, 1fr); gap: var(--space-3); align-items: center; }
+.credential-result dt { color: var(--ink-700); font-size: 14px; }
+.credential-result dd { margin: 0; }
+.credential-result__actions { display: grid; gap: var(--space-2); }
 .device-section { margin-top: var(--space-8); border-top: 2px solid var(--brand-800); background: #fff; }
 .device-section__heading { min-height: 92px; display: flex; align-items: center; justify-content: space-between; gap: var(--space-5); padding: var(--space-5); border-bottom: 1px solid var(--line); }
 .device-section__heading h2 { margin: var(--space-1) 0 0; font-size: 26px; }
@@ -3020,7 +3025,8 @@ h3 {
   .registry-toolbar span { margin-left: 0; }
   .registry-history-toggle { width: 100%; }
   .credential-result { grid-template-columns: 30px minmax(0, 1fr); }
-  .credential-result .button { grid-column: 2; }
+  .credential-result__actions { grid-column: 2; }
+  .credential-result dl > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

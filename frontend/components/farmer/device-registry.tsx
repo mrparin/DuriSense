@@ -10,6 +10,7 @@ import {
   CloudSun,
   Copy,
   Cpu,
+  Download,
   ExternalLink,
   History,
   Info,
@@ -47,6 +48,7 @@ type Device = {
   modbus_address?: number | null;
   model?: string | null;
   serial_number?: string | null;
+  credential_created_at?: string | null;
 };
 
 type Assignment = {
@@ -71,7 +73,16 @@ type Calibration = {
   notes?: string | null;
 };
 
-type Credential = { device_id: string; secret: string; message: string };
+type Credential = {
+  device_id: string;
+  host: string;
+  port: number;
+  username: string;
+  secret: string;
+  topic_prefix: string;
+  ca_certificate: string | null;
+  created_at: string;
+};
 type ViewState = "loading" | "ready" | "unauthorized" | "error";
 
 export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => void } = {}) {
@@ -260,12 +271,33 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
     }
   }
 
+  function setCredentialDate(deviceId: string, date: string | null) {
+    setDevices((current) => current.map((item) => item.id === deviceId ? { ...item, credential_created_at: date } : item));
+  }
+
   async function issueCredential(device: Device) {
+    if (device.credential_created_at && !window.confirm(`สร้างรหัสใหม่ให้ “${device.display_name}” หรือไม่ รหัสเดิมจะใช้ไม่ได้ทันที และสถานีจะหยุดส่งข้อมูลจนกว่าจะใส่รหัสใหม่`)) return;
     setWorkingId(device.id);
     setCredential(null);
+    setError("");
     try {
-      setCredential(await apiFetch<Credential>(`/weather-stations/${device.id}/credentials`, { method: "POST" }));
+      const created = await apiFetch<Credential>(`/weather-stations/${device.id}/credentials`, { method: "POST" });
+      setCredential(created);
+      setCredentialDate(device.id, created.created_at);
     } catch (reason) { setError(reason instanceof ApiError ? reason.body.message : "สร้างรหัสเชื่อมต่อไม่สำเร็จ"); }
+    finally { setWorkingId(null); }
+  }
+
+  async function revokeCredential(device: Device) {
+    if (!window.confirm(`ยกเลิกรหัสเชื่อมต่อของ “${device.display_name}” หรือไม่ สถานีจะส่งข้อมูลและรับคำสั่งไม่ได้จนกว่าจะสร้างรหัสใหม่`)) return;
+    setWorkingId(device.id);
+    setError("");
+    try {
+      await apiFetch(`/weather-stations/${device.id}/credentials`, { method: "DELETE" });
+      setCredential((current) => current?.device_id === device.id ? null : current);
+      setCredentialDate(device.id, null);
+      setNotice(`ยกเลิกรหัสเชื่อมต่อของ “${device.display_name}” แล้ว`);
+    } catch (reason) { setError(reason instanceof ApiError ? reason.body.message : "ยกเลิกรหัสเชื่อมต่อไม่สำเร็จ"); }
     finally { setWorkingId(null); }
   }
 
@@ -472,17 +504,7 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
         </section>
       )}
 
-      {credential && (
-        <div className="credential-result" role="status">
-          <KeyRound />
-          <div>
-            <strong>คัดลอกรหัสเชื่อมต่อเก็บไว้ตอนนี้</strong>
-            <p>ระบบแสดงรหัสนี้เพียงครั้งเดียว ถ้าทำหายต้องสร้างใหม่ ส่วนรหัสเดิมของสถานีนี้ใช้ไม่ได้แล้ว</p>
-            <code>{credential.secret}</code>
-          </div>
-          <button className="button button--secondary" onClick={() => navigator.clipboard.writeText(credential.secret)}><Copy />คัดลอก</button>
-        </div>
-      )}
+      {credential && <CredentialDetails credential={credential} station={devices.find((item) => item.id === credential.device_id)?.display_name ?? "สถานี"} />}
 
       <section className="device-section" aria-labelledby="stations-title">
         <div className="device-section__heading"><div><h2 id="stations-title">สถานีตรวจอากาศ</h2></div></div>
@@ -491,6 +513,7 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
           plots={plots}
           workingId={workingId}
           onCredential={issueCredential}
+          onRevokeCredential={revokeCredential}
           onDecommission={decommission}
           onEdit={(dev) => { setEditingDevice(dev); setCalibrationSensor(null); setHistorySensor(null); }}
           emptyTitle="ยังไม่มีสถานีตรวจอากาศ"
@@ -549,11 +572,44 @@ function DeviceForm({ kind, plots, onSubmit, onCancel }: { kind: "station" | "se
   </form>;
 }
 
+function CredentialDetails({ credential, station }: { credential: Credential; station: string }) {
+  const settings = [
+    ["เซิร์ฟเวอร์", credential.host],
+    ["พอร์ต (เชื่อมต่อแบบเข้ารหัส TLS)", String(credential.port)],
+    ["ชื่อผู้ใช้", credential.username],
+    ["รหัสผ่าน", credential.secret],
+    ["หัวข้อขึ้นต้น (MQTT topic)", credential.topic_prefix],
+  ];
+  function downloadCertificate() {
+    const url = URL.createObjectURL(new Blob([credential.ca_certificate ?? ""], { type: "application/x-pem-file" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "durisense-ca.crt";
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+  return (
+    <div className="credential-result" role="status">
+      <KeyRound />
+      <div>
+        <strong>ค่าที่ต้องใส่ในบอร์ดของ “{station}”</strong>
+        <p>คัดลอกเก็บไว้ตอนนี้ ระบบแสดงรหัสผ่านเพียงครั้งเดียว ถ้าทำหายต้องสร้างใหม่ รหัสนี้เริ่มใช้ได้ภายในไม่กี่วินาที</p>
+        <dl>{settings.map(([label, value]) => <div key={label}><dt>{label}</dt><dd><code>{value}</code></dd></div>)}</dl>
+      </div>
+      <div className="credential-result__actions">
+        <button className="button button--secondary" type="button" onClick={() => navigator.clipboard.writeText(settings.map(([label, value]) => `${label}: ${value}`).join("\n"))}><Copy />คัดลอกทั้งหมด</button>
+        {credential.ca_certificate && <button className="button button--secondary" type="button" onClick={downloadCertificate}><Download />ดาวน์โหลดใบรับรองเซิร์ฟเวอร์</button>}
+      </div>
+    </div>
+  );
+}
+
 function DeviceList({
   devices,
   plots,
   workingId,
   onCredential,
+  onRevokeCredential,
   onDecommission,
   onEdit,
   onCalibrate,
@@ -564,6 +620,7 @@ function DeviceList({
   plots: Plot[];
   workingId: string | null;
   onCredential: (device: Device) => void;
+  onRevokeCredential?: (device: Device) => void;
   onDecommission: (device: Device) => void;
   onEdit?: (device: Device) => void;
   onCalibrate?: (device: Device) => void;
@@ -590,6 +647,9 @@ function DeviceList({
             <div>
               <span className="device-row__label">รายละเอียด</span>
               <strong>{device.kind === "SOIL_SENSOR" ? `${SENSOR_TYPE_LABELS[device.sensor_type ?? ""] ?? "ไม่ระบุชนิด"}${device.modbus_address ? ` · Modbus ${device.modbus_address}` : ""}` : device.model || "ไม่ระบุรุ่น"}</strong>
+              {device.kind === "WEATHER_STATION" && device.status === "ACTIVE" && (
+                <span className="device-row__label">{device.credential_created_at ? `สร้างรหัสเชื่อมต่อเมื่อ ${new Date(device.credential_created_at).toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "numeric" })}` : "ยังไม่ได้สร้างรหัสเชื่อมต่อ"}</span>
+              )}
             </div>
             <span className={`registry-status${device.status === "ACTIVE" ? " registry-status--active" : " registry-status--off"}`}>{device.status === "ACTIVE" ? "ใช้งานอยู่" : "เลิกใช้แล้ว"}</span>
             <div className="device-row__actions" style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
@@ -610,8 +670,11 @@ function DeviceList({
               )}
               {device.kind === "WEATHER_STATION" && device.status === "ACTIVE" && (
                 <button className="button button--secondary" disabled={workingId === device.id} onClick={() => onCredential(device)}>
-                  <KeyRound />สร้างรหัสเชื่อมต่อใหม่
+                  <KeyRound />{device.credential_created_at ? "สร้างรหัสเชื่อมต่อใหม่" : "สร้างรหัสเชื่อมต่อ"}
                 </button>
+              )}
+              {device.credential_created_at && onRevokeCredential && (
+                <button className="button button--secondary" disabled={workingId === device.id} onClick={() => onRevokeCredential(device)}>ยกเลิกรหัส</button>
               )}
               {device.status === "ACTIVE" && (
                 <button className="button button--danger" disabled={workingId === device.id} onClick={() => onDecommission(device)}>
