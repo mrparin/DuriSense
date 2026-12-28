@@ -8,12 +8,19 @@
 
 ## สถานะปัจจุบัน
 
-วันที่ตรวจสถานะ: 28 ธันวาคม 2026 งานทั้งหมดอยู่ใน branch `02_phase1`
+วันที่ตรวจสถานะ: 29 ธันวาคม 2026 งานทั้งหมดอยู่ใน branch `02_phase1`
+
+รายงานงานรอบล่าสุดและรายการที่รอตัดสินใจ: [29 ธันวาคม 2026](./reports/2026-12-29.md)
 
 งานล่าสุด:
 
 | วันที่ | งาน | รายละเอียด |
 | --- | --- | --- |
+| 29 ธ.ค. 2026 | หน้าอากาศและดินแสดง VPD และจุดน้ำค้างพร้อมสูตร และแก้ VPD ต่อช่วงเวลาในไฟล์รายงานที่เคยต่ำกว่าจริง | [Phase 3B ขั้นที่ 1](./phase-3/02-phase-3b-derived-metrics.md) |
+| 29 ธ.ค. 2026 | ไม่สั่งเปิดปั๊มเมื่อสถานีขาดการติดต่อ แต่ยังสั่งปิดได้ | [Phase 1E ข้อ 2.4](./phase-1/11-phase-1e-delivery.md) |
+| 29 ธ.ค. 2026 | ส่งอีเมลแจ้งเตือน และใช้ระดับกับช่วงเวลาห้ามรบกวนที่ผู้ใช้ตั้งไว้จริง | [Phase 2A ข้อ 4](./phase-2/01-phase-2a-alerts-delivery.md) |
+| 29 ธ.ค. 2026 | ติดตั้งระบบใหม่จากฐานข้อมูลเปล่าได้ | `backend/migrations/versions` |
+| 29 ธ.ค. 2026 | การรับส่งข้อมูลของอุปกรณ์เข้ารหัสและใช้รหัสผ่านแยกรายสถานี แต่ละสถานีส่งและรับได้เฉพาะหัวข้อของตัวเอง | [Phase 1D ข้อ 4](./phase-1/10-phase-1d-delivery.md) |
 | 28 ธ.ค. 2026 | ค่าเฉลี่ยรายวันในรายงาน ไฟล์ และกราฟ นับตั้งแต่เที่ยงคืนตามเวลาของสวน | [Phase 2C ข้อ 6](./phase-2/03-phase-2c-reports-and-export.md) |
 | 28 ธ.ค. 2026 | กราฟในหน้าอากาศและดินวางจุดตามเวลาจริง และเว้นช่วงที่ไม่มีข้อมูล | [Phase 2C ข้อ 6](./phase-2/03-phase-2c-reports-and-export.md) |
 | 28 ธ.ค. 2026 | หน้าการแจ้งเตือนพอดีกับจอมือถือ และแท็บที่เปิดอยู่มีเส้นใต้ | `frontend/components/farmer/alerts-manager.tsx` |
@@ -42,7 +49,7 @@
 | Phase 2B: Device Health & Data Gap | เสร็จ | ตรวจจับสถานีออฟไลน์, รายงานข้อมูลขาดช่วง (Data gap report), data quality, battery/RSSI health |
 | Phase 2C: Export & Summary Reports | เสร็จ | ส่งออกข้อมูล CSV/XLSX แบบหลายชีต, รายงานสรุปภาพรวมรายวัน/สัปดาห์/เดือน, ค่า VPD และประวัติการส่งออก |
 | Phase 3A: Research Data | เสร็จในระบบ local | ความยินยอมของเจ้าของสวน, คำขอและการอนุมัติ, รหัสแทนชื่อ และที่มาของข้อมูล; ข้อความขอความยินยอมยังเป็นฉบับร่าง |
-| Phase 3B เป็นต้นไป: Analytics, Recommendation and Automation | ถัดไป | Analytics, forecast/recommendation และ automation ที่ผ่าน risk assessment |
+| Phase 3B: Analytics, Recommendation and Automation | ขั้นที่ 1 เสร็จในระบบ local | ค่าที่คำนวณจากข้อมูลวัดเสร็จแล้ว; forecast/recommendation รอข้อมูลจากเซนเซอร์จริง และ automation ต้องผ่าน risk assessment |
 
 ## Phase 1: Foundation and Vertical Slice
 
@@ -96,7 +103,7 @@ Phase 1 จะถือว่าเสร็จเมื่อ vertical slice �
 
 ส่งมอบแล้ว:
 
-- Eclipse Mosquitto 2.0 MQTT/TLS Broker (พอร์ต 1883/8883) พร้อม Docker Compose Integration
+- Eclipse Mosquitto 2.0 MQTT/TLS Broker (`8883` สำหรับสถานี, `8884` ภายใน) พร้อมรหัสผ่านและสิทธิ์รายสถานี และ Docker Compose Integration
 - Data Contracts สำหรับ WeatherPayloadV2, SoilPayloadV2 (7-in-1 NPK), DeviceStatusPayload และ Range Limits
 - TimescaleDB Hypertables & Alembic migration `20260822_09_telemetry_hypertables` สำหรับ `sensor_readings`, `device_health_history`, `raw_mqtt_messages`
 - MQTT Ingestor Engine พร้อม deduplication, validation, hardware calibration formula offset ($y = ax + b$), quarantine queue และ DB logging
@@ -167,13 +174,10 @@ Phase 1 จะถือว่าเสร็จเมื่อ vertical slice �
 
 ต้องปิดก่อนเชื่อมอุปกรณ์จริงหรือเริ่ม automation ใน Phase 3:
 
-- Mosquitto ยังเปิด anonymous และพอร์ต 8883 ยังไม่มี TLS จึงปลอม telemetry, ACK และคำสั่งรีเลย์ได้ถ้าเข้าถึง broker; credential รายสถานีที่ออกไว้ยังไม่ถูกใช้ตรวจ
+- พอร์ต `8883` ของ Mosquitto เปิดเฉพาะในเครื่องนี้ ต้องตั้งค่าตาม [infrastructure](../infrastructure/README.md) ก่อนต่อบอร์ดจริง และ Mosquitto ไม่มีตัวจำกัดจำนวนข้อความต่อวินาที
 - ฐานข้อมูลยังเป็น PostgreSQL ปกติ ยังไม่มี TimescaleDB hypertable; ค่าสรุปทุก 5 นาทีอยู่ในตาราง `reading_summaries`
 - ยังไม่ได้กำหนดความถี่ในการส่งข้อมูลของอุปกรณ์จริงและอายุการเก็บค่าดิบ (ทุก 10 วินาที 8 สถานี ใช้ราว 25 GB ต่อเดือน)
-- ตัวเลือกแจ้งเตือนทางอีเมล, quiet hours และระดับความรุนแรงขั้นต่ำบันทึกค่าได้ แต่ยังไม่มีการส่งหรือกรองจริง
-- `alembic upgrade head` บนฐานข้อมูลเปล่าล้มเหลวที่ `20260816_03` เพราะ `20260816_01` สร้างตารางจากโมเดลปัจจุบันทั้งหมด; ฐานข้อมูลที่มีอยู่แล้วอัปเกรดได้ปกติ
-- ยังไม่ตรวจว่าสถานีออนไลน์ก่อนส่งคำสั่งรีเลย์ คำสั่งถึงสถานีที่ออฟไลน์จะจบที่ `TIMEOUT`
-- อุปกรณ์ 8 รายการในฐานข้อมูล local ยังใช้รหัสภาษาไทยที่ฟอร์มลงทะเบียนไม่รับ ต้องเปลี่ยนก่อนตั้งค่าบอร์ดจริง
+- ยังไม่มีการสำรองฐานข้อมูลตามรอบเวลา และยังไม่เคยทดสอบกู้คืนบนเครื่องอื่น
 - ข้อมูลก่อน 25 ธันวาคม 2026 ของอุปกรณ์ที่รหัสซ้ำกันต่าง tenant อาจปนกัน; ชุดข้อมูลวิจัยจึงตัดข้อมูลก่อน 26 ธันวาคม 2026 ออกทั้งหมด
 - ข้อความขอความยินยอมใช้ข้อมูลวิจัยยังเป็นฉบับร่าง ต้องผ่านการตรวจด้าน PDPA และจริยธรรมก่อนใช้กับเกษตรกรจริง
 
@@ -188,10 +192,16 @@ Phase 1 จะถือว่าเสร็จเมื่อ vertical slice �
 
 รายละเอียด: [Phase 3A ข้อมูลเพื่องานวิจัย](./phase-3/01-phase-3a-research-data.md)
 
+### Phase 3B ขั้นที่ 1: Derived Metrics — Complete (local)
+
+- VPD และอุณหภูมิจุดน้ำค้าง คำนวณที่ backend พร้อมสูตร หน่วย และรุ่นของสูตร
+- แสดงเป็นค่าปัจจุบัน กราฟย้อนหลัง รายงาน และไฟล์
+
+รายละเอียด: [Phase 3B ค่าที่คำนวณจากข้อมูลวัด](./phase-3/02-phase-3b-derived-metrics.md)
+
 ### ถัดไป
 
-- Derived metrics และ analytics ขั้นสูง
-- Forecast/recommendation พร้อม confidence และเหตุผล
+- Forecast/recommendation พร้อม confidence และเหตุผล เมื่อมีข้อมูลจากเซนเซอร์จริงอย่างน้อย 2-4 สัปดาห์
 - Safe automation/scheduling หลังผ่าน risk assessment, interlock, maximum runtime,
   manual override และ feedback sensor
 
