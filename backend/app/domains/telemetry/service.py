@@ -8,8 +8,18 @@ from app.domains.alerts.models import AlertEvent, AlertRule, AlertSeverity, Aler
 from app.domains.identity.models import RoleCode, User
 from app.domains.registry.access import check_farm_access
 from app.domains.registry.models import Device, DeviceKind, DeviceStatus, Farm, Plot, SensorAssignment
-from app.domains.telemetry.models import DeviceHealthHistory, RawMqttMessage, SensorReading
-from app.domains.telemetry.queries import TooManyReadingsError, latest_readings, period_start, reading_value, summed_readings
+from app.domains.telemetry.models import SUMMARY_SECONDS, DeviceHealthHistory, RawMqttMessage, SensorReading
+from app.domains.telemetry.queries import (
+    TooManyReadingsError,
+    as_utc,
+    last_reading_times,
+    latest_health,
+    latest_readings,
+    period_start,
+    reading_value,
+    station_spans,
+    summed_readings,
+)
 from app.domains.telemetry.schemas import (
     AdminTelemetryOverview,
     DataGapItem,
@@ -40,10 +50,6 @@ MAX_RAW_POINTS = 20_000
 
 def now_utc() -> datetime:
     return datetime.now(timezone.utc)
-
-
-def as_utc(value: datetime) -> datetime:
-    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 
 
 def get_battery_status(battery_pct: float | None) -> str:
@@ -143,6 +149,7 @@ async def get_latest_telemetry(db: AsyncSession, farm_id: UUID, user: User) -> L
     since = now_utc() - timedelta(days=7)
     of_stations = await latest_readings(db, farm.tenant_id, farm_id, [st.id for st in stations], since, weather=True)
     of_sensors = await latest_readings(db, farm.tenant_id, farm_id, [s.id for s in sensors], since, weather=False)
+    health_of = await latest_health(db, [st.id for st in stations])
 
     # Build station summaries
     station_summaries: list[StationTelemetrySummary] = []
@@ -150,14 +157,7 @@ async def get_latest_telemetry(db: AsyncSession, farm_id: UUID, user: User) -> L
         readings = of_stations.get(st.id, [])
         last_seen = max((as_utc(r.observed_at) for r in readings), default=None)
 
-        # Health status
-        health = await db.scalar(
-            select(DeviceHealthHistory).where(
-                DeviceHealthHistory.tenant_id == farm.tenant_id,
-                DeviceHealthHistory.station_id == st.id,
-            ).order_by(desc(DeviceHealthHistory.recorded_at)).limit(1)
-        )
-
+        health = health_of.get(st.id)
         batt_pct = health.battery_pct if health else None
         rssi = health.rssi_dbm if health else None
         st_status = determine_device_health_status(last_seen, batt_pct, rssi)
@@ -282,17 +282,8 @@ async def get_device_health(db: AsyncSession, device_id: UUID, user: User) -> De
     if not farm:
         return None
 
-    health = await db.scalar(
-        select(DeviceHealthHistory).where(
-            DeviceHealthHistory.station_id == device_id,
-        ).order_by(desc(DeviceHealthHistory.recorded_at)).limit(1)
-    )
-
-    last_reading = await db.scalar(
-        select(SensorReading.observed_at).where(
-            (SensorReading.station_id == device_id) | (SensorReading.sensor_id == device_id)
-        ).order_by(desc(SensorReading.observed_at)).limit(1)
-    )
+    health = (await latest_health(db, [device_id])).get(device_id)
+    last_reading = (await last_reading_times(db, [device_id])).get(device_id)
 
     return DeviceHealthResponse(
         device_id=device.id,
@@ -405,6 +396,9 @@ async def get_farm_health_summary(
         plot_items = (await db.scalars(select(Plot).where(Plot.id.in_(plot_ids)))).all()
         plots = {p.id: p.name for p in plot_items}
 
+    last_readings = await last_reading_times(db, [device.id for device in (*stations, *sensors)])
+    health_of = await latest_health(db, [st.id for st in stations])
+
     # Station health summaries
     station_summaries: list[StationHealthSummary] = []
     online_count = 0
@@ -414,18 +408,8 @@ async def get_farm_health_summary(
     weak_signal_count = 0
 
     for st in stations:
-        health = await db.scalar(
-            select(DeviceHealthHistory).where(
-                DeviceHealthHistory.station_id == st.id,
-            ).order_by(desc(DeviceHealthHistory.recorded_at)).limit(1)
-        )
-        last_reading = await db.scalar(
-            select(SensorReading.observed_at).where(
-                (SensorReading.station_id == st.id) | (SensorReading.sensor_id == st.id)
-            ).order_by(desc(SensorReading.observed_at)).limit(1)
-        )
-
-        last_seen = last_reading or (health.recorded_at if health else None)
+        health = health_of.get(st.id)
+        last_seen = last_readings.get(st.id) or (as_utc(health.recorded_at) if health else None)
         batt_pct = health.battery_pct if health else None
         rssi = health.rssi_dbm if health else None
 
@@ -470,11 +454,7 @@ async def get_farm_health_summary(
     # Sensor health summaries
     sensor_summaries: list[SensorHealthSummary] = []
     for s in sensors:
-        last_s_reading = await db.scalar(
-            select(SensorReading.observed_at).where(
-                SensorReading.sensor_id == s.id
-            ).order_by(desc(SensorReading.observed_at)).limit(1)
-        )
+        last_s_reading = last_readings.get(s.id)
         s_status = determine_device_health_status(last_s_reading)
         sensor_type_val = s.soil_sensor.sensor_type.value if (s.soil_sensor and hasattr(s.soil_sensor.sensor_type, 'value')) else (s.soil_sensor.sensor_type if s.soil_sensor else "SOIL_7_IN_1")
         sensor_summaries.append(SensorHealthSummary(
@@ -519,25 +499,16 @@ async def get_device_health_detail(
     if device.plot_id:
         plot = await db.scalar(select(Plot).where(Plot.id == device.plot_id))
 
-    health = await db.scalar(
-        select(DeviceHealthHistory).where(
-            DeviceHealthHistory.station_id == device_id,
-        ).order_by(desc(DeviceHealthHistory.recorded_at)).limit(1)
-    )
-
     history_records = (await db.scalars(
         select(DeviceHealthHistory).where(
+            DeviceHealthHistory.tenant_id == device.tenant_id,
             DeviceHealthHistory.station_id == device_id,
         ).order_by(desc(DeviceHealthHistory.recorded_at)).limit(50)
     )).all()
+    health = history_records[0] if history_records else None
 
-    last_reading = await db.scalar(
-        select(SensorReading.observed_at).where(
-            (SensorReading.station_id == device_id) | (SensorReading.sensor_id == device_id)
-        ).order_by(desc(SensorReading.observed_at)).limit(1)
-    )
-
-    last_seen = last_reading or (health.recorded_at if health else None)
+    last_reading = (await last_reading_times(db, [device_id])).get(device_id)
+    last_seen = last_reading or (as_utc(health.recorded_at) if health else None)
     batt_pct = health.battery_pct if health else None
     rssi = health.rssi_dbm if health else None
     status = determine_device_health_status(last_seen, batt_pct, rssi)
@@ -620,113 +591,46 @@ async def get_farm_data_gaps(
 
     threshold_seconds = threshold_minutes * 60
     total_window_seconds = max((end_date - start_date).total_seconds(), 1.0)
-    now = now_utc()
-    effective_end = min(end_date, now)
+    effective_end = min(end_date, now_utc())
+
+    summed = summed_readings(start_date, end_date, lambda row: (row.farm_id == farm_id,))
+    spans_of = await station_spans(db, summed, [st.id for st in stations], SUMMARY_SECONDS)
 
     all_gaps: list[DataGapItem] = []
     stations_summary: list[StationGapSummary] = []
-    gap_counter = 1
 
     for st in stations:
-        timestamps = (await db.scalars(
-            select(func.distinct(SensorReading.observed_at))
-            .where(
-                SensorReading.station_id == st.id,
-                SensorReading.observed_at >= start_date,
-                SensorReading.observed_at <= end_date,
-            )
-            .order_by(SensorReading.observed_at.asc())
-        )).all()
+        spans = spans_of.get(st.id)
+        if spans:
+            silences = [
+                (start_date, spans[0][0], "ยังไม่มีข้อมูลในช่วงแรกของเวลาที่เลือก"),
+                *((before[1], after[0], None) for before, after in zip(spans, spans[1:])),
+                (spans[-1][1], effective_end, "สถานีหยุดส่งข้อมูลและยังไม่กลับมา"),
+            ]
+        else:
+            silences = [(start_date, effective_end, "ไม่มีข้อมูลส่งเข้ามาเลยในช่วงที่เลือก")]
 
         st_gaps: list[DataGapItem] = []
-        st_gap_seconds = 0.0
-
-        if not timestamps:
-            window_sec = (effective_end - start_date).total_seconds()
-            if window_sec >= threshold_seconds:
-                severity = "CRITICAL" if window_sec >= 21600 else ("MODERATE" if window_sec >= 7200 else "MINOR")
-                gap_item = DataGapItem(
-                    id=f"gap-{st.device_code}-{gap_counter}",
-                    station_id=st.id,
-                    station_code=st.device_code,
-                    station_name=st.display_name,
-                    plot_name=plots.get(st.plot_id) if st.plot_id else None,
-                    gap_start=start_date,
-                    gap_end=effective_end,
-                    duration_seconds=window_sec,
-                    duration_formatted=format_duration_th(window_sec),
-                    severity=severity,
-                    probable_cause="ไม่มีข้อมูลส่งเข้ามาเลยในช่วงที่เลือก",
-                )
-                gap_counter += 1
-                st_gaps.append(gap_item)
-                st_gap_seconds += window_sec
-        else:
-            first_pt = timestamps[0]
-            start_gap_sec = (first_pt - start_date).total_seconds()
-            if start_gap_sec >= threshold_seconds:
-                sev = "CRITICAL" if start_gap_sec >= 21600 else ("MODERATE" if start_gap_sec >= 7200 else "MINOR")
-                gap_item = DataGapItem(
-                    id=f"gap-{st.device_code}-{gap_counter}",
-                    station_id=st.id,
-                    station_code=st.device_code,
-                    station_name=st.display_name,
-                    plot_name=plots.get(st.plot_id) if st.plot_id else None,
-                    gap_start=start_date,
-                    gap_end=first_pt,
-                    duration_seconds=start_gap_sec,
-                    duration_formatted=format_duration_th(start_gap_sec),
-                    severity=sev,
-                    probable_cause="ยังไม่มีข้อมูลในช่วงแรกของเวลาที่เลือก",
-                )
-                gap_counter += 1
-                st_gaps.append(gap_item)
-                st_gap_seconds += start_gap_sec
-
-            for i in range(len(timestamps) - 1):
-                t1 = timestamps[i]
-                t2 = timestamps[i + 1]
-                diff_sec = (t2 - t1).total_seconds()
-                if diff_sec >= threshold_seconds:
-                    sev = "CRITICAL" if diff_sec >= 21600 else ("MODERATE" if diff_sec >= 7200 else "MINOR")
-                    cause = "สถานีหยุดส่งข้อมูลชั่วคราว" if diff_sec < 7200 else "สถานีหยุดส่งข้อมูลเป็นเวลานาน"
-                    gap_item = DataGapItem(
-                        id=f"gap-{st.device_code}-{gap_counter}",
-                        station_id=st.id,
-                        station_code=st.device_code,
-                        station_name=st.display_name,
-                        plot_name=plots.get(st.plot_id) if st.plot_id else None,
-                        gap_start=t1,
-                        gap_end=t2,
-                        duration_seconds=diff_sec,
-                        duration_formatted=format_duration_th(diff_sec),
-                        severity=sev,
-                        probable_cause=cause,
-                    )
-                    gap_counter += 1
-                    st_gaps.append(gap_item)
-                    st_gap_seconds += diff_sec
-
-            last_pt = timestamps[-1]
-            end_gap_sec = (effective_end - last_pt).total_seconds()
-            if end_gap_sec >= threshold_seconds:
-                sev = "CRITICAL" if end_gap_sec >= 21600 else ("MODERATE" if end_gap_sec >= 7200 else "MINOR")
-                gap_item = DataGapItem(
-                    id=f"gap-{st.device_code}-{gap_counter}",
-                    station_id=st.id,
-                    station_code=st.device_code,
-                    station_name=st.display_name,
-                    plot_name=plots.get(st.plot_id) if st.plot_id else None,
-                    gap_start=last_pt,
-                    gap_end=effective_end,
-                    duration_seconds=end_gap_sec,
-                    duration_formatted=format_duration_th(end_gap_sec),
-                    severity=sev,
-                    probable_cause="สถานีหยุดส่งข้อมูลและยังไม่กลับมา",
-                )
-                gap_counter += 1
-                st_gaps.append(gap_item)
-                st_gap_seconds += end_gap_sec
+        for gap_start, gap_end, cause in silences:
+            seconds = (gap_end - gap_start).total_seconds()
+            if seconds < threshold_seconds:
+                continue
+            if cause is None:
+                cause = "สถานีหยุดส่งข้อมูลชั่วคราว" if seconds < 7200 else "สถานีหยุดส่งข้อมูลเป็นเวลานาน"
+            st_gaps.append(DataGapItem(
+                id=f"gap-{st.device_code}-{len(all_gaps) + len(st_gaps) + 1}",
+                station_id=st.id,
+                station_code=st.device_code,
+                station_name=st.display_name,
+                plot_name=plots.get(st.plot_id) if st.plot_id else None,
+                gap_start=gap_start,
+                gap_end=gap_end,
+                duration_seconds=seconds,
+                duration_formatted=format_duration_th(seconds),
+                severity="CRITICAL" if seconds >= 21600 else "MODERATE" if seconds >= 7200 else "MINOR",
+                probable_cause=cause,
+            ))
+        st_gap_seconds = sum((gap.duration_seconds for gap in st_gaps), 0.0)
 
         st_completeness = max(0.0, min(100.0, round(((total_window_seconds - st_gap_seconds) / total_window_seconds) * 100.0, 1)))
         stations_summary.append(StationGapSummary(
@@ -764,19 +668,6 @@ async def farms_with_offline_rules(db: AsyncSession) -> list[UUID]:
     return list(await db.scalars(
         select(AlertRule.farm_id).where(AlertRule.is_active.is_(True), is_offline_rule()).distinct()
     ))
-
-
-async def _station_last_seen(db: AsyncSession, station_id: UUID) -> datetime | None:
-    last_reading = await db.scalar(
-        select(SensorReading.observed_at).where(SensorReading.station_id == station_id)
-        .order_by(desc(SensorReading.observed_at)).limit(1)
-    )
-    last_health = await db.scalar(
-        select(DeviceHealthHistory.recorded_at).where(DeviceHealthHistory.station_id == station_id)
-        .order_by(desc(DeviceHealthHistory.recorded_at)).limit(1)
-    )
-    seen = [as_utc(value) for value in (last_reading, last_health) if value is not None]
-    return max(seen, default=None)
 
 
 async def check_farm_offline_devices(
@@ -819,10 +710,15 @@ async def check_farm_offline_devices(
         )).all()
     }
 
+    last_readings = await last_reading_times(db, [st.id for st in stations])
+    health_of = await latest_health(db, [st.id for st in stations])
+
     offline_codes: list[str] = []
     alerts_triggered = 0
     for st in stations:
-        last_seen = await _station_last_seen(db, st.id)
+        health = health_of.get(st.id)
+        seen = [last_readings.get(st.id), as_utc(health.recorded_at) if health else None]
+        last_seen = max((at for at in seen if at is not None), default=None)
         if last_seen is None or (now - last_seen).total_seconds() > timeout_seconds:
             offline_codes.append(st.device_code)
 

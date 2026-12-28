@@ -12,7 +12,9 @@ from app.domains.identity.models import User
 from app.domains.reports import service as reports
 from app.domains.reports.models import ExportDatasetType, ExportFileFormat, ExportJob
 from app.domains.telemetry import service as telemetry
-from app.domains.telemetry.models import NORMAL_QUALITIES, UNTRUSTED_QUALITIES, ReadingSummary, SensorReading
+from app.domains.telemetry.models import (
+    NORMAL_QUALITIES, UNTRUSTED_QUALITIES, DeviceHealthHistory, ReadingSummary, SensorReading,
+)
 from tests.test_auth import login, register_and_activate
 from tests.test_registry import mutation_headers
 
@@ -307,6 +309,75 @@ async def test_latest_values_are_the_newest_of_each_device(orchard, client):
                 assert (value["value"], value["raw_value"], value["quality"]) == (value_of(newest), newest.raw_value, newest.quality)
             newest_at = max(r.observed_at for r in own)
             assert datetime.fromisoformat(device["last_seen"]).replace(tzinfo=timezone.utc) == newest_at
+
+
+async def add_station_that_never_reported(orchard, client) -> str:
+    response = await client.post("/api/v1/weather-stations", headers=orchard["headers"], json={
+        "farm_id": str(orchard["farm"]), "plot_id": str(orchard["plots"][0]), "device_code": "WS-SUM-NEW",
+        "display_name": "สถานีใหม่", "model": "WS",
+    })
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+async def test_the_device_page_shows_when_each_device_last_reported(orchard, client):
+    farm, (first, second), sensors = orchard["farm"], orchard["stations"], orchard["sensors"]
+    unused = await add_station_that_never_reported(orchard, client)
+    # A sensor that nobody has heard for two weeks.
+    silent = (await client.post("/api/v1/soil-sensors", headers=orchard["headers"], json={
+        "farm_id": str(farm), "plot_id": str(orchard["plots"][0]), "device_code": "SOIL-SUM-OLD",
+        "display_name": "ดินเก่า", "sensor_type": "SOIL_7_IN_1", "modbus_address": 9,
+    })).json()["id"]
+    tenant, long_ago = orchard["rows"][0].tenant_id, NOW - timedelta(days=14)
+    async with SessionLocal() as db:
+        db.add(SensorReading(
+            tenant_id=tenant, farm_id=farm, station_id=second, sensor_id=UUID(silent), publisher_type="SOIL_SENSOR",
+            metric_key="soil_ph", unit="pH", quality="valid", raw_value=6.0, observed_at=long_ago, received_at=long_ago,
+        ))
+        for minutes, battery in ((30, 61.0), (5, 60.0), (90, 62.0)):
+            db.add(DeviceHealthHistory(
+                tenant_id=tenant, station_id=first, battery_pct=battery, recorded_at=NOW - timedelta(minutes=minutes),
+            ))
+        await db.commit()
+
+    newest = {
+        **{str(s): max(r.observed_at for r in orchard["rows"] if r.station_id == s) for s in (first, second)},
+        **{str(s): max(r.observed_at for r in orchard["rows"] if r.sensor_id == s) for s in sensors},
+        silent: long_ago, unused: None,
+    }
+    page = (await client.get(f"/api/v1/farms/{farm}/health/summary")).json()
+    shown = {item.get("station_id") or item["sensor_id"]: item for item in (*page["stations"], *page["sensors"])}
+    assert shown.keys() == newest.keys()
+    for device_id, at in newest.items():
+        seen = shown[device_id]["last_seen"]
+        assert (seen and datetime.fromisoformat(seen)) == at
+        assert shown[device_id]["status"] == ("ONLINE" if at and at > NOW - timedelta(days=1) else "OFFLINE")
+        detail = (await client.get(f"/api/v1/devices/{device_id}/health/detail")).json()
+        assert detail["last_seen"] == seen
+    assert (shown[str(first)]["battery_pct"], shown[str(second)]["battery_pct"]) == (60.0, None)
+
+
+async def test_data_gaps_match_the_single_readings(orchard, client):
+    unused = await add_station_that_never_reported(orchard, client)
+    start, end = NOW - timedelta(days=4, minutes=7), NOW - timedelta(minutes=13)
+    for minutes in (5, 30, 240):
+        report = (await client.get(f"/api/v1/farms/{orchard['farm']}/health/data-gaps", params={
+            "start_date": start.isoformat(), "end_date": end.isoformat(), "threshold_minutes": minutes,
+        })).json()
+        total = 0
+        for station in (*orchard["stations"], UUID(unused)):
+            times = sorted({
+                r.observed_at for r in orchard["rows"] if r.station_id == station and start <= r.observed_at <= end
+            })
+            limits = [start, *times, end]
+            expected = [pair for pair in zip(limits, limits[1:]) if pair[1] - pair[0] >= timedelta(minutes=minutes)]
+            shown = sorted(
+                (datetime.fromisoformat(gap["gap_start"]), datetime.fromisoformat(gap["gap_end"]))
+                for gap in report["gaps"] if gap["station_id"] == str(station)
+            )
+            assert shown == expected
+            total += len(expected)
+        assert report["total_gaps_count"] == total == len({gap["id"] for gap in report["gaps"]}) > 1
 
 
 async def test_too_many_single_readings_are_refused_with_a_reason(orchard, client, monkeypatch):

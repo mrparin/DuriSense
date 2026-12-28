@@ -3,26 +3,31 @@
 A farm that reports all day stores millions of readings a week, so they must never be loaded one by one.
 Everything here runs on PostgreSQL and on SQLite, which the tests use.
 """
+from collections import defaultdict
 from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime, timezone
 import math
 from uuid import UUID
 
 from sqlalchemy import (
-    BigInteger, ColumnElement, Integer, Select, Subquery, and_, case, cast, extract, func, literal_column, select,
-    union_all,
+    BigInteger, ColumnElement, Integer, ScalarSelect, Select, Subquery, and_, case, cast, extract, func,
+    literal_column, select, union_all,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from app.domains.registry.models import Device
+from app.domains.registry.models import Device, DeviceKind
 from app.domains.telemetry.models import (
-    NORMAL_QUALITIES, SUMMARY_SECONDS, UNTRUSTED_QUALITIES, ReadingSummary, SensorReading,
+    NORMAL_QUALITIES, SUMMARY_SECONDS, UNTRUSTED_QUALITIES, DeviceHealthHistory, ReadingSummary, SensorReading,
 )
 
 
 class TooManyReadingsError(Exception):
     """The request asks for more single readings than one answer or file can hold."""
+
+
+def as_utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 
 
 # The calibrated value if there is one.
@@ -93,6 +98,76 @@ def period_start(summed: Subquery, seconds: int) -> ColumnElement[int]:
     """Epoch second at which the UTC-aligned period of a row begins; seconds is a multiple of SUMMARY_SECONDS."""
     # The length is inlined so that SELECT and GROUP BY hold the same expression.
     return summed.c.bucket - summed.c.bucket % literal_column(str(int(seconds)))
+
+
+async def station_spans(
+    db: AsyncSession, summed: Subquery, station_ids: Sequence[UUID], seconds: int
+) -> dict[UUID, list[tuple[datetime, datetime]]]:
+    """First and last reading of each station per period of this length (a multiple of SUMMARY_SECONDS).
+
+    Two readings within one period are always closer together than its length, so a silence of at least that
+    long can only lie between two spans.
+    """
+    spans: dict[UUID, list[tuple[datetime, datetime]]] = defaultdict(list)
+    if not station_ids:
+        return spans
+    start = period_start(summed, seconds)
+    rows = await db.execute(
+        select(summed.c.station_id, func.min(summed.c.first_at), func.max(summed.c.last_at))
+        .where(summed.c.station_id.in_(list(station_ids)))
+        .group_by(summed.c.station_id, start)
+        .order_by(summed.c.station_id, start)
+    )
+    for station_id, first, last in rows:
+        spans[station_id].append((as_utc(first), as_utc(last)))
+    return spans
+
+
+def _newest_reading_at(device_column: str) -> ScalarSelect[datetime | None]:
+    """Looks at the last summary of a device only, so a device that has been silent for months costs no more."""
+    summary, any_summary = aliased(ReadingSummary), aliased(ReadingSummary)
+    last_bucket = (
+        select(func.max(any_summary.bucket)).where(getattr(any_summary, device_column) == Device.id)
+        .correlate(Device).scalar_subquery()
+    )
+    return (
+        select(func.max(summary.last_at))
+        .where(getattr(summary, device_column) == Device.id, summary.bucket == last_bucket)
+        .correlate(Device).scalar_subquery()
+    )
+
+
+async def last_reading_times(db: AsyncSession, device_ids: Sequence[UUID]) -> dict[UUID, datetime]:
+    """When each device last measured something. Devices that never did are left out.
+
+    For a station this includes the readings of soil sensors that it passed on.
+    """
+    if not device_ids:
+        return {}
+    newest = case(
+        (Device.kind == DeviceKind.SOIL_SENSOR, _newest_reading_at("sensor_id")),
+        else_=_newest_reading_at("station_id"),
+    )
+    rows = await db.execute(select(Device.id, newest).where(Device.id.in_(list(device_ids))))
+    return {device_id: as_utc(at) for device_id, at in rows if at is not None}
+
+
+async def latest_health(db: AsyncSession, station_ids: Sequence[UUID]) -> dict[UUID, DeviceHealthHistory]:
+    """The last battery and signal report of each station."""
+    if not station_ids:
+        return {}
+    report = aliased(DeviceHealthHistory)
+    newest_id = (
+        select(report.id).where(report.tenant_id == Device.tenant_id, report.station_id == Device.id)
+        .order_by(report.recorded_at.desc()).limit(1)
+        .correlate(Device).scalar_subquery()
+    )
+    rows = await db.scalars(
+        select(DeviceHealthHistory).select_from(Device)
+        .join(DeviceHealthHistory, DeviceHealthHistory.id == newest_id)
+        .where(Device.id.in_(list(station_ids)))
+    )
+    return {row.station_id: row for row in rows}
 
 
 async def latest_readings(

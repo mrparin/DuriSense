@@ -66,7 +66,7 @@ class ReadingSummary(IdMixin, Base):
 
     tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
     farm_id: Mapped[UUID] = mapped_column(ForeignKey("farms.id", ondelete="CASCADE"))
-    station_id: Mapped[UUID] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"), index=True)
+    station_id: Mapped[UUID] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"))
     # No foreign keys: clearing one of these on delete could make two rows of a bucket collide.
     plot_id: Mapped[UUID | None]
     sensor_id: Mapped[UUID | None]
@@ -96,6 +96,9 @@ class ReadingSummary(IdMixin, Base):
             "uq_reading_summaries_bucket", *SUMMARY_KEY, unique=True, postgresql_nulls_not_distinct=True,
         ),
         Index("ix_reading_summaries_metric", "farm_id", "metric_key", "bucket"),
+        # To find out when a device last sent something.
+        Index("ix_reading_summaries_station_time", "station_id", "bucket"),
+        Index("ix_reading_summaries_sensor_time", "sensor_id", "bucket"),
     )
 
 

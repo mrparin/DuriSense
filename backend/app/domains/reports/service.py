@@ -42,6 +42,7 @@ from app.domains.telemetry.queries import (
     TooManyReadingsError,
     period_start,
     reading_value,
+    station_spans,
     summed_readings,
     usable_value,
 )
@@ -263,31 +264,9 @@ async def _vpd_values(db: AsyncSession, summed: Subquery) -> list[float]:
     return [calculate_vpd_kpa(air_temp, air_rh) for air_temp, air_rh in rows]
 
 
-async def _station_spans(
-    db: AsyncSession, summed: Subquery, station_ids: Sequence[UUID]
-) -> dict[UUID, list[tuple[datetime, datetime]]]:
-    """First and last reading of each station per period of GAP_SECONDS.
-
-    Two readings within one such period are never a gap apart, so a gap can only lie between two spans.
-    """
-    spans: dict[UUID, list[tuple[datetime, datetime]]] = defaultdict(list)
-    if not station_ids:
-        return spans
-    start = period_start(summed, GAP_SECONDS)
-    rows = await db.execute(
-        select(summed.c.station_id, func.min(summed.c.first_at), func.max(summed.c.last_at))
-        .where(summed.c.station_id.in_(list(station_ids)))
-        .group_by(summed.c.station_id, start)
-        .order_by(summed.c.station_id, start)
-    )
-    for station_id, first, last in rows:
-        spans[station_id].append((ensure_utc(first), ensure_utc(last)))
-    return spans
-
-
 def _compute_station_completeness(
     station_ids: Sequence[UUID],
-    station_spans: dict[UUID, list[tuple[datetime, datetime]]],
+    spans_by_station: dict[UUID, list[tuple[datetime, datetime]]],
     start_dt: datetime,
     end_dt: datetime,
 ) -> tuple[float, int]:
@@ -299,7 +278,7 @@ def _compute_station_completeness(
     total_gaps = 0
 
     for st_id in station_ids:
-        spans = station_spans.get(st_id)
+        spans = spans_by_station.get(st_id)
         if not spans:
             total_gaps += 1
             completeness_scores.append(0.0)
@@ -403,7 +382,7 @@ async def get_farm_summary_report(
     station_ids = [st.id for st in scoped_stations]
     completeness_pct, total_gaps = _compute_station_completeness(
         station_ids,
-        await _station_spans(db, summed, station_ids),
+        await station_spans(db, summed, station_ids, GAP_SECONDS),
         s_dt,
         e_dt,
     )
