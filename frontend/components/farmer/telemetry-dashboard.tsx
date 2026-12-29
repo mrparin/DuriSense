@@ -20,10 +20,12 @@ import {
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, apiFetch } from "@/lib/api";
+import { farmLabel, farmToOpen, rememberFarm } from "@/lib/farms";
 import { DEVICE_STATUS_LABELS } from "./device-labels";
+import { SimulatedNotice } from "./simulated-notice";
 import { acidityLevel, SoilForecast } from "./soil-forecast";
 
-type Farm = { id: string; name: string; timezone: string };
+type Farm = { id: string; name: string; timezone: string; simulated: boolean };
 type Plot = { id: string; name: string; water_below_pct: number | null };
 
 type MetricValue = {
@@ -173,7 +175,7 @@ export function TelemetryDashboard() {
       .then((items) => {
         if (cancelled) return;
         setFarms(items);
-        setFarmId(items[0]?.id || "");
+        setFarmId(farmToOpen(items));
       })
       .catch(() => {
         if (!cancelled) setError("โหลดข้อมูลสวนไม่สำเร็จ");
@@ -411,10 +413,10 @@ export function TelemetryDashboard() {
           <select
             id="farm-select"
             value={farmId}
-            onChange={(e) => { setFarmId(e.target.value); setSelectedPlotId("all"); }}
+            onChange={(e) => { setFarmId(e.target.value); rememberFarm(e.target.value); setSelectedPlotId("all"); }}
             style={{ fontWeight: 600 }}
           >
-            {farms.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+            {farms.map((f) => <option key={f.id} value={f.id}>{farmLabel(f)}</option>)}
           </select>
         </div>
 
@@ -436,6 +438,7 @@ export function TelemetryDashboard() {
       </div>
 
       {error && <div className="form-status form-status--danger">{error}</div>}
+      <SimulatedNotice farms={farms} farmId={farmId} />
 
       {loading ? (
         <div className="workspace-state"><LoaderCircle className="is-spinning" /><h2>กำลังโหลดข้อมูล...</h2></div>

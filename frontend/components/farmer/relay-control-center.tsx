@@ -16,8 +16,9 @@ import {
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RelaySchedules, type RelaySchedule } from "@/components/farmer/relay-schedules";
 import { ApiError, apiFetch } from "@/lib/api";
+import { farmLabel, farmToOpen, rememberFarm } from "@/lib/farms";
 
-type Farm = { id: string; name: string; timezone: string };
+type Farm = { id: string; name: string; timezone: string; simulated: boolean };
 
 type RelayState = "ON" | "OFF";
 
@@ -287,7 +288,7 @@ export function RelayControlCenter() {
         if (cancelled) return;
         setFarms(items);
         if (items.length > 0) {
-          setFarmId(items[0].id);
+          setFarmId(farmToOpen(items));
         } else {
           setLoading(false);
         }
@@ -526,10 +527,10 @@ export function RelayControlCenter() {
           <select
             id="farm-select"
             value={farmId}
-            onChange={(e) => setFarmId(e.target.value)}
+            onChange={(e) => { setFarmId(e.target.value); rememberFarm(e.target.value); }}
             style={{ fontWeight: 600 }}
           >
-            {farms.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+            {farms.map((f) => <option key={f.id} value={f.id}>{farmLabel(f)}</option>)}
           </select>
         </div>
 

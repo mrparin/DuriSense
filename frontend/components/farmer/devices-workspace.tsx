@@ -3,6 +3,7 @@
 import { Activity, Cpu, LoaderCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import { farmToOpen, rememberFarm } from "@/lib/farms";
 import { DeviceHealthCenter, Farm } from "./device-health-center";
 import { DeviceRegistry } from "./device-registry";
 
@@ -18,7 +19,7 @@ export function DevicesWorkspace() {
       .then((items) => {
         if (cancelled) return;
         setFarms(items);
-        if (items.length > 0) setFarmId(items[0].id);
+        setFarmId(farmToOpen(items));
       })
       .catch(() => {})
       .finally(() => {
@@ -28,6 +29,12 @@ export function DevicesWorkspace() {
       cancelled = true;
     };
   }, []);
+
+  // The other view has a selector of its own.
+  function openHealth() {
+    setFarmId(farmToOpen(farms));
+    setActiveView("health");
+  }
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
@@ -48,7 +55,7 @@ export function DevicesWorkspace() {
       >
         <div style={{ display: "flex", gap: "0.5rem" }}>
           <button
-            onClick={() => setActiveView("health")}
+            onClick={openHealth}
             style={{
               display: "flex",
               alignItems: "center",
@@ -103,11 +110,11 @@ export function DevicesWorkspace() {
         <DeviceHealthCenter
           farms={farms}
           selectedFarmId={farmId}
-          onFarmChange={setFarmId}
+          onFarmChange={(id) => { setFarmId(id); rememberFarm(id); }}
           onSwitchToRegistry={() => setActiveView("registry")}
         />
       ) : (
-        <DeviceRegistry onSwitchToHealth={() => setActiveView("health")} />
+        <DeviceRegistry onSwitchToHealth={openHealth} />
       )}
     </div>
   );

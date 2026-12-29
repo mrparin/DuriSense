@@ -37,6 +37,8 @@ class FarmResponse(ORMModel):
     subdistrict: str | None
     status: FarmStatus
     membership_role: FarmRole
+    # The simulator speaks for its stations, so none of the values come from an orchard.
+    simulated: bool = False
     created_at: datetime
 
 

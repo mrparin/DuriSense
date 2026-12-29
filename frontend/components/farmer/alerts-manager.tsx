@@ -19,9 +19,10 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import { farmLabel, farmToOpen, rememberFarm } from "@/lib/farms";
 import { ALERT_SEVERITY_LABELS, ALERT_STATE_LABELS } from "./alert-labels";
 
-type Farm = { id: string; name: string };
+type Farm = { id: string; name: string; simulated: boolean };
 
 type AlertSeverity = "INFO" | "WARNING" | "CRITICAL";
 type AlertState = "OPEN" | "ACKNOWLEDGED" | "RESOLVED";
@@ -185,7 +186,7 @@ export function AlertsManager() {
         if (cancelled) return;
         setFarms(items);
         if (items.length > 0) {
-          setFarmId(items[0].id);
+          setFarmId(farmToOpen(items));
         } else {
           setLoading(false);
         }
@@ -442,7 +443,7 @@ export function AlertsManager() {
             <select
               id="farm-select"
               value={farmId}
-              onChange={(e) => setFarmId(e.target.value)}
+              onChange={(e) => { setFarmId(e.target.value); rememberFarm(e.target.value); }}
               style={{
                 padding: "0.5rem 1rem",
                 borderRadius: "8px",
@@ -456,7 +457,7 @@ export function AlertsManager() {
             >
               {farms.map((f) => (
                 <option key={f.id} value={f.id}>
-                  {f.name}
+                  {farmLabel(f)}
                 </option>
               ))}
             </select>

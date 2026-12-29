@@ -19,9 +19,10 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import { farmLabel } from "@/lib/farms";
 import { DEVICE_STATUS_LABELS, SENSOR_TYPE_LABELS, statusColors } from "./device-labels";
 
-export type Farm = { id: string; name: string };
+export type Farm = { id: string; name: string; simulated: boolean };
 
 export type StationHealthSummary = {
   station_id: string;
@@ -383,7 +384,7 @@ export function DeviceHealthCenter({
             >
               {farms.map((f) => (
                 <option key={f.id} value={f.id}>
-                  {f.name}
+                  {farmLabel(f)}
                 </option>
               ))}
             </select>

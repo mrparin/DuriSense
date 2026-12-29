@@ -14,8 +14,9 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, apiFetch } from "@/lib/api";
+import { farmLabel, farmToOpen, rememberFarm } from "@/lib/farms";
 
-type Farm = { id: string; name: string };
+type Farm = { id: string; name: string; simulated: boolean };
 type Plot = { id: string; name: string };
 
 type ActivityType = "IRRIGATION" | "FERTILIZATION" | "PESTICIDE" | "PRUNING" | "HARVEST" | "OTHER";
@@ -94,7 +95,7 @@ export function ActivityTracker() {
         if (cancelled) return;
         setFarms(items);
         if (items.length > 0) {
-          setFarmId(items[0].id);
+          setFarmId(farmToOpen(items));
         } else {
           setLoading(false);
         }
@@ -235,10 +236,10 @@ export function ActivityTracker() {
           <select
             id="farm-select"
             value={farmId}
-            onChange={(e) => { setFarmId(e.target.value); setSelectedPlotFilter("all"); }}
+            onChange={(e) => { setFarmId(e.target.value); rememberFarm(e.target.value); setSelectedPlotFilter("all"); }}
             style={{ fontWeight: 600 }}
           >
-            {farms.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+            {farms.map((f) => <option key={f.id} value={f.id}>{farmLabel(f)}</option>)}
           </select>
         </div>
 

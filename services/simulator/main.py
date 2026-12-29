@@ -11,14 +11,17 @@ from uuid import UUID, uuid4
 
 from paho.mqtt import client as mqtt_client
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import BigInteger, cast, exists, extract, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 # Ensure identity models are loaded in SQLAlchemy metadata
 from app.domains.identity import models as identity_models  # noqa: F401
-from app.domains.registry.models import CalibrationRecord, Device, DeviceKind, DeviceStatus, Farm, Plot, SensorAssignment, SoilSensor, SoilSensorType, WeatherStation
+from app.domains.registry.models import (
+    CalibrationRecord, Device, DeviceCredential, DeviceKind, DeviceStatus, Farm, Plot, SensorAssignment, SoilSensor,
+    SoilSensorType, WeatherStation,
+)
 from app.domains.registry.station_credentials import active_credential, issue_station_credential, lock_station
-from app.domains.telemetry import models as telemetry_models  # noqa: F401
+from app.domains.telemetry.models import ReadingSummary
 from packages.contracts.relay import RelayCommandMessage
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -117,8 +120,39 @@ async def next_device_code(db: AsyncSession, tenant_id, prefix: str) -> str:
     return next(code for number in count(1) if (code := f"{prefix}-{number:03d}") not in taken)
 
 
-async def ensure_demo_devices(db: AsyncSession):
-    farms = (await db.scalars(select(Farm))).all()
+async def farms_with_real_boards(db: AsyncSession) -> set[UUID]:
+    """Farms to leave alone, so that made-up values never end up among those of a real sensor.
+
+    A real board uses a password made by a person. One that sent readings counts after its password has ended as well:
+    otherwise the farm would fill with made-up values while a station is being replaced.
+    """
+    has_reported = exists().where(
+        ReadingSummary.station_id == DeviceCredential.device_id,
+        ReadingSummary.bucket >= cast(extract("epoch", DeviceCredential.created_at), BigInteger),
+        ReadingSummary.bucket < cast(extract("epoch", DeviceCredential.revoked_at), BigInteger),
+    )
+    return set(await db.scalars(
+        select(Device.farm_id).join(DeviceCredential, DeviceCredential.device_id == Device.id)
+        .where(DeviceCredential.issued_by.is_not(None), or_(DeviceCredential.revoked_at.is_(None), has_reported))
+    ))
+
+
+async def leave_farms(db: AsyncSession, farm_ids: set[UUID]) -> None:
+    """End our own passwords there. They are what marks the data of a farm as simulated."""
+    await db.execute(
+        update(DeviceCredential)
+        .where(
+            DeviceCredential.issued_by.is_(None), DeviceCredential.revoked_at.is_(None),
+            DeviceCredential.device_id.in_(select(Device.id).where(Device.farm_id.in_(farm_ids))),
+        )
+        .values(revoked_at=now_utc())
+        .execution_options(synchronize_session=False)
+    )
+    await db.commit()
+
+
+async def ensure_demo_devices(db: AsyncSession, skip_farms: set[UUID] = frozenset()):
+    farms = (await db.scalars(select(Farm).where(Farm.id.not_in(skip_farms)))).all()
     user = await db.scalar(select(identity_models.User).limit(1))
     user_id = user.id if user else None
 
@@ -346,16 +380,19 @@ async def simulate_iteration(connected: dict[UUID, SimulatedStation | None], seq
     hour = thai_hour(now)
 
     async with SessionLocal() as db:
-        await ensure_demo_devices(db)
+        real_farms = await farms_with_real_boards(db)
+        await leave_farms(db, real_farms)
+        await ensure_demo_devices(db, real_farms)
 
         stations = (await db.scalars(
             select(Device).where(
+                Device.farm_id.not_in(real_farms),
                 Device.kind == DeviceKind.WEATHER_STATION,
                 Device.status == DeviceStatus.ACTIVE,
             )
         )).all()
 
-        for station_id in set(connected) - {st.id for st in stations}:  # no longer in use
+        for station_id in set(connected) - {st.id for st in stations}:  # no longer in use, or in a farm with a real board
             if board := connected.pop(station_id):
                 board.close()
 

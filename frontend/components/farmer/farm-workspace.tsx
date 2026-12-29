@@ -17,6 +17,7 @@ import {
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { ApiError, apiFetch } from "@/lib/api";
+import { farmToOpen, rememberFarm } from "@/lib/farms";
 import { GROWTH_STAGES, type GrowthStage } from "@/lib/growth-stages";
 import { FarmMembershipPanel } from "@/components/farmer/farm-membership-panel";
 import { ResearchConsentPanel } from "@/components/farmer/research-consent-panel";
@@ -26,6 +27,7 @@ type Farm = {
   id: string;
   tenant_id: string;
   name: string;
+  simulated: boolean;
   timezone: string;
   province?: string | null;
   district?: string | null;
@@ -76,7 +78,7 @@ export function FarmWorkspace() {
       setFarms(items);
       setTenantId(session.tenants[0]?.id ?? "");
       setCurrentUserId(session.id);
-      setSelectedFarmId((current) => current && items.some((farm) => farm.id === current) ? current : items[0]?.id ?? "");
+      setSelectedFarmId((current) => current && items.some((farm) => farm.id === current) ? current : farmToOpen(items));
       setState("ready");
     } catch (reason) {
       setState(reason instanceof ApiError && reason.status === 401 ? "unauthorized" : "error");
@@ -91,7 +93,7 @@ export function FarmWorkspace() {
         setFarms(items);
         setTenantId(session.tenants[0]?.id ?? "");
         setCurrentUserId(session.id);
-        setSelectedFarmId(items[0]?.id ?? "");
+        setSelectedFarmId(farmToOpen(items));
         setState("ready");
       })
       .catch((reason) => {
@@ -128,6 +130,7 @@ export function FarmWorkspace() {
       }) });
       setFarms((current) => [...current, farm]);
       setSelectedFarmId(farm.id);
+      rememberFarm(farm.id);
       setShowFarmForm(false);
       setNotice(`เพิ่มสวน “${farm.name}” แล้ว`);
       formElement.reset();
@@ -274,10 +277,12 @@ export function FarmWorkspace() {
                   setShowPlotForm(false);
                   setEditingPlot(null);
                   setSelectedFarmId(farm.id);
+                  rememberFarm(farm.id);
                 }}
               >
                 <span>
                   <strong>{farm.name}</strong>
+                  {farm.simulated && <em>ข้อมูลจำลอง</em>}
                   <small>{[farm.subdistrict, farm.district, farm.province].filter(Boolean).join(" · ") || "ยังไม่ระบุที่ตั้ง"}</small>
                 </span>
                 <ChevronRight />

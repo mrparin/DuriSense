@@ -22,12 +22,15 @@ import {
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ApiError, apiDownload, apiFetch } from "@/lib/api";
+import { farmLabel, farmToOpen, rememberFarm } from "@/lib/farms";
 import { ALERT_SEVERITY_LABELS, ALERT_STATE_LABELS } from "./alert-labels";
+import { SimulatedNotice } from "./simulated-notice";
 
 type Farm = {
   id: string;
   name: string;
   timezone: string;
+  simulated: boolean;
 };
 
 type Plot = {
@@ -308,7 +311,7 @@ export function ReportsCenter() {
         if (!active) return;
         setFarms(list);
         if (list.length > 0) {
-          setFarmId(list[0].id);
+          setFarmId(farmToOpen(list));
         } else {
           setReportLoading(false);
         }
@@ -771,6 +774,7 @@ export function ReportsCenter() {
                 value={farmId}
                 onChange={(e) => {
                   setFarmId(e.target.value);
+                  rememberFarm(e.target.value);
                   setSelectedPlotId("all");
                   setExportDeviceId("all");
                 }}
@@ -786,7 +790,7 @@ export function ReportsCenter() {
               >
                 {farms.map((f) => (
                   <option key={f.id} value={f.id}>
-                    {f.name}
+                    {farmLabel(f)}
                   </option>
                 ))}
               </select>
@@ -911,6 +915,8 @@ export function ReportsCenter() {
       {/* ===================================================================== */}
       {activeTab === "summary" && (
         <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "1.5rem" }}>
+          <SimulatedNotice farms={farms} farmId={farmId} />
+
           {/* Period Controls & Quick Export Bar */}
           <section
             style={{

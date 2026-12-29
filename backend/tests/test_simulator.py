@@ -1,14 +1,15 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import importlib.util
 import re
+from uuid import UUID
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.db.session import SessionLocal
-from app.domains.registry.models import Device
+from app.domains.registry.models import Device, DeviceCredential
 
-from .test_ingestor import SERVICES_DIR, set_up_farm
+from .test_ingestor import SERVICES_DIR, add_station, ingestor, report_moisture, set_up_farm  # noqa: F401
 
 
 @pytest.fixture(scope="module")
@@ -40,6 +41,70 @@ async def test_simulated_devices_get_valid_unique_codes(client, simulator):
         codes = sorted(await db.scalars(select(Device.device_code)))
     assert codes == ["SOIL-001", "SOIL-002", "WS-002", "WS-003", "ws-001"]
     assert all(re.fullmatch(r"[A-Za-z0-9._-]+", code) for code in codes)
+
+
+async def test_made_up_values_never_enter_a_farm_with_a_real_board(client, simulator, ingestor, monkeypatch):  # noqa: F811
+    sent = []
+
+    class Board:
+        def __init__(self, station, credential_id, password):
+            self.credential_id, self.client, self.relays = credential_id, self, self
+
+        def publish(self, topic, payload, qos):
+            sent.append(topic)
+
+        def heartbeat(self, prefix, sequence):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(simulator, "SimulatedStation", Board)
+    orchard, headers = await set_up_farm(client)
+    demo = (await client.post("/api/v1/farms", json={"tenant_id": orchard["tenant_id"], "name": "สวนทดลอง"}, headers=headers)).json()
+    site = await add_station(client, headers, orchard, "A", "A")
+    await add_station(client, headers, demo, "B", "B")
+    connected = {}
+
+    async def simulate():
+        """The farms that got made-up values, and those shown as simulated."""
+        sent.clear()
+        await simulator.simulate_iteration(connected, 1)
+        farms = (await client.get("/api/v1/farms")).json()
+        assert [(await client.get(f"/api/v1/farms/{farm['id']}")).json()["simulated"] for farm in farms] == [f["simulated"] for f in farms]
+        return {topic.split("/")[2] for topic in sent}, {farm["id"] for farm in farms if farm["simulated"]}
+
+    async def devices():
+        async with SessionLocal() as db:
+            return len((await db.scalars(select(Device.id).where(Device.farm_id == UUID(orchard["id"])))).all())
+
+    both, only_demo = {orchard["id"], demo["id"]}, {demo["id"]}
+    assert await simulate() == (both, both)
+
+    credentials = f"/api/v1/weather-stations/{site['station']['id']}/credentials"
+    assert (await client.post(credentials, headers=headers)).status_code == 201
+    # A new plot would get a made-up station, and that would speak for every soil sensor of the farm.
+    await client.post(f"/api/v1/farms/{orchard['id']}/plots", json={"name": "แปลงใหม่", "area_rai": 5.0}, headers=headers)
+    before = await devices()
+    assert await simulate() == (only_demo, only_demo) and await devices() == before
+
+    # A password that no board ever used was only an attempt.
+    assert (await client.delete(credentials, headers=headers)).status_code == 200
+    assert await simulate() == (both, both)
+
+    assert (await client.post(credentials, headers=headers)).status_code == 201
+    async with SessionLocal() as db:
+        await db.execute(update(DeviceCredential).where(DeviceCredential.issued_by.is_not(None), DeviceCredential.revoked_at.is_(None))
+                         .values(created_at=datetime.now(timezone.utc) - timedelta(hours=1)))
+        await db.commit()
+    await report_moisture(ingestor, site, 48.0, datetime.now(timezone.utc) - timedelta(minutes=10))
+    before = await devices()
+    removed = await client.request(
+        "DELETE", f"/api/v1/devices/{site['station']['id']}", json={"reason": "เปลี่ยนสถานีใหม่"}, headers=headers,
+    )
+    assert removed.status_code == 200, removed.text
+    # Also while the station is being replaced.
+    assert await simulate() == (only_demo, only_demo) and await devices() == before
 
 
 @pytest.mark.parametrize("utc_hour, light", [

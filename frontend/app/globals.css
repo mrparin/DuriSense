@@ -2231,6 +2231,7 @@ h3 {
 .farm-selector__item[aria-pressed="true"] { box-shadow: inset 4px 0 var(--durian-500); background: var(--brand-50); color: var(--brand-900); }
 .farm-selector__item span { min-width: 0; display: grid; }
 .farm-selector__item strong { font-size: 17px; }
+.farm-selector__item em { width: fit-content; padding: 0 8px; border-radius: 999px; background: var(--warning-soft); color: var(--warning); font-size: 12px; font-style: normal; font-weight: 700; }
 .farm-selector__item small { color: var(--ink-600); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .farm-selector__item svg { width: 18px; }
 .registry-surface { min-width: 0; }

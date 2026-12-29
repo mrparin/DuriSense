@@ -107,11 +107,21 @@ async def device_access(device_id: UUID, user_id: UUID, db: AsyncSession, *, man
     return device, farm
 
 
-def farm_response(farm: Farm, membership: FarmMembership) -> FarmResponse:
+async def simulated_farms(farm_ids: list[UUID], db: AsyncSession) -> set[UUID]:
+    """Farms with a station whose password the simulator made for itself."""
+    return set(await db.scalars(
+        select(Device.farm_id).join(DeviceCredential, DeviceCredential.device_id == Device.id).where(
+            Device.farm_id.in_(farm_ids), Device.status == DeviceStatus.ACTIVE,
+            DeviceCredential.revoked_at.is_(None), DeviceCredential.issued_by.is_(None),
+        )
+    ))
+
+
+def farm_response(farm: Farm, membership: FarmMembership, simulated: bool = False) -> FarmResponse:
     return FarmResponse(
         id=farm.id, tenant_id=farm.tenant_id, name=farm.name, timezone=farm.timezone,
         province=farm.province, district=farm.district, subdistrict=farm.subdistrict,
-        status=farm.status, membership_role=membership.role, created_at=farm.created_at,
+        status=farm.status, membership_role=membership.role, simulated=simulated, created_at=farm.created_at,
     )
 
 
@@ -184,7 +194,8 @@ async def list_farms(auth: AuthContext = Depends(current_auth), db: AsyncSession
         .where(FarmMembership.user_id == auth.user.id, FarmMembership.active.is_(True))
         .order_by(Farm.name)
     )).all()
-    return [farm_response(farm, membership) for farm, membership in rows]
+    simulated = await simulated_farms([farm.id for farm, _ in rows], db)
+    return [farm_response(farm, membership, farm.id in simulated) for farm, membership in rows]
 
 
 @router.post("/farms", response_model=FarmResponse, status_code=201)
@@ -209,7 +220,7 @@ async def create_farm(payload: FarmCreate, request: Request, auth: AuthContext =
 @router.get("/farms/{farm_id}", response_model=FarmResponse)
 async def read_farm(farm_id: UUID, auth: AuthContext = Depends(current_auth), db: AsyncSession = Depends(get_db)):
     farm, membership = await farm_access(farm_id, auth.user.id, db)
-    return farm_response(farm, membership)
+    return farm_response(farm, membership, farm.id in await simulated_farms([farm.id], db))
 
 
 @router.get("/farms/{farm_id}/memberships", response_model=list[FarmMembershipResponse])
@@ -368,7 +379,7 @@ async def update_farm(farm_id: UUID, payload: FarmUpdate, request: Request, auth
         setattr(farm, field, value)
     await audit(db, request.state.request_id, "registry.farm_updated", "farm", farm.id, actor_id=auth.user.id, tenant_id=farm.tenant_id, detail={"fields": list(changes)})
     await db.commit()
-    return farm_response(farm, membership)
+    return farm_response(farm, membership, farm.id in await simulated_farms([farm.id], db))
 
 
 @router.delete("/farms/{farm_id}", response_model=GenericResponse)

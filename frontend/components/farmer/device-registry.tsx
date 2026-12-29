@@ -25,6 +25,7 @@ import {
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { ApiError, apiFetch } from "@/lib/api";
+import { farmLabel, farmToOpen, rememberFarm } from "@/lib/farms";
 import { SENSOR_TYPE_LABELS } from "./device-labels";
 
 const CALIBRATED_METRICS: Record<string, string> = {
@@ -39,7 +40,7 @@ const CALIBRATION_LABELS: Record<string, string> = {
   POLYNOMIAL: "พหุนาม",
 };
 
-type Farm = { id: string; name: string };
+type Farm = { id: string; name: string; simulated: boolean };
 type Plot = { id: string; name: string };
 type Device = {
   id: string;
@@ -119,7 +120,7 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
     try {
       const items = await apiFetch<Farm[]>("/farms");
       setFarms(items);
-      setFarmId((current) => current && items.some((farm) => farm.id === current) ? current : items[0]?.id ?? "");
+      setFarmId((current) => current && items.some((farm) => farm.id === current) ? current : farmToOpen(items));
       setState("ready");
     } catch (reason) { setState(reason instanceof ApiError && reason.status === 401 ? "unauthorized" : "error"); }
   }, []);
@@ -142,7 +143,7 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
       .then((items) => {
         if (cancelled) return;
         setFarms(items);
-        setFarmId(items[0]?.id ?? "");
+        setFarmId(farmToOpen(items));
         setState("ready");
       })
       .catch((reason) => {
@@ -348,8 +349,8 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
 
       <div className="registry-toolbar">
         <label htmlFor="device-farm">สวน</label>
-        <select id="device-farm" value={farmId} onChange={(event) => { setFarmId(event.target.value); setShowDecommissioned(false); setCredential(null); setEditingDevice(null); setCalibrationSensor(null); setHistorySensor(null); }}>
-          {farms.map((farm) => <option value={farm.id} key={farm.id}>{farm.name}</option>)}
+        <select id="device-farm" value={farmId} onChange={(event) => { setFarmId(event.target.value); rememberFarm(event.target.value); setShowDecommissioned(false); setCredential(null); setEditingDevice(null); setCalibrationSensor(null); setHistorySensor(null); }}>
+          {farms.map((farm) => <option value={farm.id} key={farm.id}>{farmLabel(farm)}</option>)}
         </select>
         <span>{activeStations.length} สถานี · {activeSensors.length} เซนเซอร์</span>
         {decommissionedDevices.length > 0 && (
