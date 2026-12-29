@@ -25,4 +25,4 @@ docker compose exec mqtt-access sh -c 'rm /mqtt/services/*.password'
 docker compose restart mqtt-ingestor
 ```
 
-สำรอง volume `mqtt_ca` ไว้นอกเครื่องก่อนติดตั้งบอร์ดจริง ถ้ากุญแจหาย ระบบจะสร้าง CA ใหม่ และต้องเปลี่ยน `ca.crt` ในบอร์ดทุกตัว
+volume `mqtt_ca` อยู่ใน[ข้อมูลสำรองประจำวัน](../../infrastructure/README.md#สำรองและกู้คืนข้อมูล)แล้ว ก่อนติดตั้งบอร์ดจริงให้มีสำเนาอยู่นอกเครื่องด้วย ถ้ากุญแจหาย ระบบจะสร้าง CA ใหม่ และต้องเปลี่ยน `ca.crt` ในบอร์ดทุกตัว

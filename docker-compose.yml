@@ -24,6 +24,48 @@ services:
       retries: 10
     security_opt: ["no-new-privileges:true"]
 
+  # A backup of the database and the broker's certificate authority every day, tested every week.
+  db-backup: &db-backup
+    image: postgres:17.6-alpine
+    entrypoint: ["bash", "/backup.sh"]
+    command: ["run"]
+    environment:
+      PGHOST: db
+      PGDATABASE: ${POSTGRES_DB:-durisense}
+      PGUSER: ${POSTGRES_USER:-durisense}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-change-me}
+      BACKUP_HOUR: ${DURISENSE_BACKUP_HOUR:-2}
+      TZ: Asia/Bangkok
+    volumes:
+      - ./infrastructure/backup/backup.sh:/backup.sh:ro
+      - ${DURISENSE_BACKUP_DIR:-../durisense_backup}:/backups
+      - mqtt_ca:/mqtt/ca:ro
+      - backup_test:/var/lib/postgresql/data
+    networks: [data_net]
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "bash", "/backup.sh", "healthy"]
+      interval: 1m
+      timeout: 5s
+      start_period: 1h
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+
+  # Only for filling a new, empty installation from a backup. See infrastructure/README.md.
+  db-restore:
+    <<: *db-backup
+    profiles: ["restore"]
+    command: ["list"]
+    volumes:
+      - ./infrastructure/backup/backup.sh:/backup.sh:ro
+      - ${DURISENSE_BACKUP_DIR:-../durisense_backup}:/backups:ro
+      - mqtt_ca:/mqtt/ca
+    healthcheck:
+      disable: true
+    restart: "no"
+
   # Writes the broker's accounts, permissions and certificates from the database.
   mqtt-access:
     build:
@@ -194,3 +236,4 @@ volumes:
   mqtt_ca:
   mqtt_broker:
   mqtt_services:
+  backup_test:
