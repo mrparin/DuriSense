@@ -49,9 +49,11 @@ class AirLevel:
     earlier: float
 
 
-# By the average VPD of the daytime hours below. Provisional: 1.5 and 2.5 kPa are where macadamia trees in orchards
-# started to close their stomata and clearly did so; the shares are our own choice. A durian study from Chanthaburi has
-# zones for hourly values (https://doi.org/10.1007/s43621-025-02538-2), still to be read in full before they come in here.
+# By the average VPD of the daytime hours below. The levels say how dry the air is, not what durian can stand: no study
+# was found that measured this. They follow the regimes of the air in Chanthaburi, about 0-0.5, 0.5-1.5, 1.5-3 and 2-5 kPa
+# (https://www.mdpi.com/2673-4834/7/3/90, table 1), and macadamia trees in orchards limit their stomata from 1.5 to 2.5 kPa
+# on. The shares are our own choice. The 0.8-1.6 kPa of the Department of Agriculture is for the temperature of the leaf,
+# which no sensor here measures.
 # Trees with half-closed stomata do not drink more, so dry air is a reason to water earlier, never to give more water.
 AIR_LEVELS = (
     AirLevel(AirPull.LOW, 0.0, 0.0),
