@@ -1,0 +1,200 @@
+[
+  {
+    "id": "d5e0000000000101",
+    "type": "tab",
+    "label": "ส่งอากาศและดินเข้า DuriSense",
+    "disabled": false,
+    "info": "วิธีตั้งค่าอยู่ใน services/node-red/README.md ของโปรเจกต์ DuriSense",
+    "env": [
+      {
+        "name": "DURISENSE_TOPIC",
+        "value": "",
+        "type": "str"
+      },
+      {
+        "name": "DURISENSE_SOIL_SENSOR",
+        "value": "",
+        "type": "str"
+      }
+    ]
+  },
+  {
+    "id": "d5e0000000000102",
+    "type": "mqtt in",
+    "z": "d5e0000000000101",
+    "name": "ค่าจากเซนเซอร์ในสวน",
+    "topic": "farm/node_sensor",
+    "qos": "0",
+    "datatype": "auto-detect",
+    "broker": "d5e00000000001a1",
+    "nl": false,
+    "rap": true,
+    "rh": 0,
+    "inputs": 0,
+    "x": 130,
+    "y": 120,
+    "wires": [
+      [
+        "d5e0000000000104"
+      ]
+    ]
+  },
+  {
+    "id": "d5e0000000000103",
+    "type": "inject",
+    "z": "d5e0000000000101",
+    "name": "ทุก 15 วินาที",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "15",
+    "crontab": "",
+    "once": true,
+    "onceDelay": 5,
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 140,
+    "y": 180,
+    "wires": [
+      [
+        "d5e0000000000104"
+      ]
+    ]
+  },
+  {
+    "id": "d5e0000000000104",
+    "type": "function",
+    "z": "d5e0000000000101",
+    "name": "แปลงค่าและจัดคิวส่ง",
+    "func": "// The function node of durisense-node-sensor.json. Change it here, then run: node services/node-red/build.mjs\n//\n// For a node that sends air and soil together, about every ten minutes, with its own Thai clock:\n// { time: \"29/12/2026 18:51:15\", env: { Air_temp, Air_humi, lux, ... }, npk: { Soil_temp, Soil_humi, ec, ph, n, p, k } }\nconst MESSAGES_PER_TIME = 2;\nconst OLDEST_MS = 7 * 24 * 60 * 60 * 1000;\nconst FAST_CLOCK_MS = 5 * 60 * 1000;\n\nfunction collect(msg, now) {\n    const sensor = String(env.get(\"DURISENSE_SOIL_SENSOR\") || \"\").trim();\n    if (!/^[A-Za-z0-9._-]+$/.test(sensor)) return { fresh: [], problem: \"ยังไม่ได้ใส่ DURISENSE_SOIL_SENSOR ให้ถูกต้อง\" };\n\n    const data = msg.payload;\n    if (!msg.durisense_id && data && typeof data === \"object\") {\n        const at = thaiTime(data.time);\n        // A broker hands out its stored message at every new connection, and that can be months old.\n        // The time is part of the measurement: a value with a wrong time would pass for a current one.\n        let problem = \"\";\n        if (at === null || at > now + FAST_CLOCK_MS) problem = `ไม่ได้ส่ง เวลาจากเซนเซอร์ไม่ถูกต้อง: ${data.time}`;\n        else if (at < now - OLDEST_MS) problem = `ข้ามค่าเก่าของ ${data.time}`;\n        context.set(\"problem\", problem);\n        if (!problem && at !== context.get(\"lastAt\")) {\n            context.set(\"lastAt\", at);\n            context.set(\"lastTime\", data.time);\n            return { fresh: messages(data, sensor, at), note: `ค่าล่าสุดวัดเมื่อ ${data.time}` };\n        }\n    }\n    const last = context.get(\"lastTime\");\n    return { fresh: [], problem: context.get(\"problem\"), note: last ? `ค่าล่าสุดวัดเมื่อ ${last}` : \"รอค่าจากเซนเซอร์\" };\n}\n\nfunction messages(data, sensor, at) {\n    const observed_at = new Date(at).toISOString();\n    // Made from the time of the measurement, so that DuriSense recognises the same one if it comes again.\n    // The place is in it as well: two farms can use the same sensor code and measure in the same second.\n    const id = (kind) => `node-${fingerprint(`${prefix}/${sensor}`)}-${at}-${kind}`;\n    const { env: air = {}, npk: soil = {} } = data;\n    const fresh = [];\n\n    const weather = {\n        ...reading(air, \"Air_temp\", \"air_temperature\", \"degC\"),\n        ...reading(air, \"Air_humi\", \"air_relative_humidity\", \"%RH\"),\n        ...reading(air, \"wind_speed_avg5m\", \"wind_speed_avg_5m\", \"m/s\"),\n        ...reading(air, \"wind_dir_deg\", \"wind_direction_deg\", \"degree\"),\n        ...reading(air, \"lux\", \"illuminance\", \"lux\"),\n    };\n    if (Object.keys(weather).length) fresh.push({ path: \"weather\", message: { message_id: id(\"air\"), observed_at, readings: weather } });\n\n    const chemistry = {\n        ...reading(soil, \"ec\", \"soil_ec\", \"uS/cm\"),\n        ...reading(soil, \"ph\", \"soil_ph\", \"pH\"),\n        ...reading(soil, \"n\", \"soil_n\", \"mg/kg\"),\n        ...reading(soil, \"p\", \"soil_p\", \"mg/kg\"),\n        ...reading(soil, \"k\", \"soil_k\", \"mg/kg\"),\n    };\n    const ground = {\n        ...reading(soil, \"Soil_temp\", \"soil_temperature\", \"degC\"),\n        ...reading(soil, \"Soil_humi\", \"soil_moisture\", \"%\"),\n        ...chemistry,\n    };\n    const items = Object.values(ground);\n    if (items.length && items.every((item) => item.value === 0)) {\n        // The node sends zeros when the probe does not answer.\n        for (const item of items) Object.assign(item, { value: null, quality: \"error\" });\n    } else if (chemistry.soil_ec?.value === 0) {\n        // Moist soil always conducts a little, so the values that come with it are doubtful as well.\n        for (const item of Object.values(chemistry)) item.quality = \"suspect\";\n    }\n    if (items.length) {\n        fresh.push({ path: `soil/${sensor}`, message: { message_id: id(\"soil\"), sensor_id: sensor, sensor_type: \"SOIL_7_IN_1\", observed_at, readings: ground } });\n    }\n    return fresh;\n}\n\n// A value that the node did not send is left out.\nfunction reading(from, name, key, unit) {\n    const value = from[name];\n    return typeof value === \"number\" && Number.isFinite(value) ? { [key]: { value, unit, quality: \"valid\" } } : {};\n}\n\n// A short text for a long one (cyrb53). Function nodes have no crypto module by default.\nfunction fingerprint(text) {\n    let a = 0xdeadbeef;\n    let b = 0x41c6ce57;\n    for (const letter of text) {\n        const code = letter.codePointAt(0);\n        a = Math.imul(a ^ code, 2654435761);\n        b = Math.imul(b ^ code, 1597334677);\n    }\n    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);\n    b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);\n    return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);\n}\n\nfunction thaiTime(text) {\n    const parts = /^(\\d{1,2})\\/(\\d{1,2})\\/(\\d{4}) (\\d{1,2}):(\\d{2}):(\\d{2})$/.exec(String(text).trim());\n    if (!parts) return null;\n    const [day, month, year, hour, minute, second] = parts.slice(1).map(Number);\n    return Date.UTC(year, month - 1, day, hour - 7, minute, second);\n}\n\n// ---- The waiting list. build.mjs puts this part behind the part that knows the station. ----\n// A message stays in the list until the \"ส่งถึง DuriSense แล้ว\" node confirms it, so an interrupted\n// connection loses nothing. DuriSense ignores a message that arrives twice.\nconst RETRY_MS = 60 * 1000;\nconst LONGEST_LIST = 7 * 24 * 6 * MESSAGES_PER_TIME; // one week\n\nconst prefix = String(env.get(\"DURISENSE_TOPIC\") || \"\").trim().replace(/\\/+$/, \"\");\nconst place = prefix.split(\"/\");\nif (place.length !== 5 || place[0] !== \"durian\" || place.some((part) => !part || /[+#\\s]/.test(part))) {\n    node.status({ fill: \"red\", shape: \"ring\", text: \"ยังไม่ได้ใส่ DURISENSE_TOPIC ให้ถูกต้อง\" });\n    return null;\n}\n\nconst now = Date.now();\nconst waiting = context.get(\"waiting\") || [];\nlet sentAt = context.get(\"sentAt\") || 0;\n\nconst { fresh, note, problem } = collect(msg, now);\nfor (const { path, message } of fresh) {\n    waiting.push({ path, message: { schema_version: \"2.0\", station_id: place[4], plot_id: place[3], ...message } });\n}\nwhile (waiting.length > LONGEST_LIST) waiting.shift();\n\nif (msg.durisense_id) {\n    // DuriSense has received this one.\n    const index = waiting.findIndex(({ message }) => message.message_id === msg.durisense_id);\n    if (index >= 0) {\n        waiting.splice(index, 1);\n        sentAt = 0;\n    }\n}\n\n// One at a time, the oldest first.\nconst next = waiting[0];\nlet out = null;\nif (next && now - sentAt >= RETRY_MS) {\n    sentAt = now;\n    out = { topic: `${prefix}/${next.path}`, payload: JSON.stringify(next.message), qos: 1, retain: false, durisense_id: next.message.message_id };\n}\n\ncontext.set(\"waiting\", waiting);\ncontext.set(\"sentAt\", sentAt);\nif (problem) node.status({ fill: \"red\", shape: \"ring\", text: problem });\nelse if (waiting.length) node.status({ fill: \"yellow\", shape: \"dot\", text: `รอส่ง ${waiting.length} ข้อความ` });\nelse node.status({ fill: \"green\", shape: \"dot\", text: `ส่งครบแล้ว ${note}` });\nreturn out;\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 390,
+    "y": 120,
+    "wires": [
+      [
+        "d5e0000000000105"
+      ]
+    ]
+  },
+  {
+    "id": "d5e0000000000105",
+    "type": "mqtt out",
+    "z": "d5e0000000000101",
+    "name": "ส่งเข้า DuriSense",
+    "topic": "",
+    "qos": "1",
+    "retain": "false",
+    "respTopic": "",
+    "contentType": "",
+    "userProps": "",
+    "correl": "",
+    "expiry": "",
+    "broker": "d5e00000000001a2",
+    "x": 650,
+    "y": 120,
+    "wires": []
+  },
+  {
+    "id": "d5e0000000000106",
+    "type": "complete",
+    "z": "d5e0000000000101",
+    "name": "ส่งถึง DuriSense แล้ว",
+    "scope": [
+      "d5e0000000000105"
+    ],
+    "uncaught": false,
+    "x": 160,
+    "y": 240,
+    "wires": [
+      [
+        "d5e0000000000104"
+      ]
+    ]
+  },
+  {
+    "id": "d5e00000000001a1",
+    "type": "mqtt-broker",
+    "name": "MQTT ของสถานี",
+    "broker": "localhost",
+    "port": "1883",
+    "tls": "",
+    "clientid": "",
+    "autoConnect": true,
+    "usetls": false,
+    "protocolVersion": "4",
+    "keepalive": "60",
+    "cleansession": true,
+    "autoUnsubscribe": true,
+    "birthTopic": "",
+    "birthQos": "0",
+    "birthRetain": "false",
+    "birthPayload": "",
+    "birthMsg": {},
+    "closeTopic": "",
+    "closeQos": "0",
+    "closeRetain": "false",
+    "closePayload": "",
+    "closeMsg": {},
+    "willTopic": "",
+    "willQos": "0",
+    "willRetain": "false",
+    "willPayload": "",
+    "willMsg": {},
+    "userProps": "",
+    "sessionExpiry": ""
+  },
+  {
+    "id": "d5e00000000001a2",
+    "type": "mqtt-broker",
+    "name": "DuriSense",
+    "broker": "",
+    "port": "8883",
+    "tls": "d5e00000000001a3",
+    "clientid": "",
+    "autoConnect": true,
+    "usetls": true,
+    "protocolVersion": "4",
+    "keepalive": "60",
+    "cleansession": true,
+    "autoUnsubscribe": true,
+    "birthTopic": "",
+    "birthQos": "0",
+    "birthRetain": "false",
+    "birthPayload": "",
+    "birthMsg": {},
+    "closeTopic": "",
+    "closeQos": "0",
+    "closeRetain": "false",
+    "closePayload": "",
+    "closeMsg": {},
+    "willTopic": "",
+    "willQos": "0",
+    "willRetain": "false",
+    "willPayload": "",
+    "willMsg": {},
+    "userProps": "",
+    "sessionExpiry": ""
+  },
+  {
+    "id": "d5e00000000001a3",
+    "type": "tls-config",
+    "name": "ใบรับรอง DuriSense",
+    "cert": "",
+    "key": "",
+    "ca": "",
+    "certname": "",
+    "keyname": "",
+    "caname": "",
+    "servername": "",
+    "verifyservercert": true,
+    "alpnprotocol": ""
+  }
+]

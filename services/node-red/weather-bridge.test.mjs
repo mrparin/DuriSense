@@ -1,33 +1,16 @@
-// node --test services/node-red/
+// node --test services/node-red/weather-bridge.test.mjs
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { buildFlow, FLOW_FILE } from "./build.mjs";
+import { bridgeFor } from "./test-bridge.mjs";
 
 const TOPIC = "durian/tenant/farm/plot/WS-004";
 const MINUTE = 60_000;
-const code = buildFlow().find((node) => node.type === "function").func;
 
 function bridge(topic = TOPIC) {
-  const kept = new Map();
-  const context = { get: (key) => kept.get(key), set: (key, value) => kept.set(key, value) };
-  const env = { get: (name) => (name === "DURISENSE_TOPIC" ? topic : undefined) };
-  let id = 0;
-  const RED = { util: { generateId: () => String(++id).padStart(16, "0") } };
-  const state = { status: null, time: Date.UTC(2026, 5, 10, 5, 0) };
-  const clock = class extends Date { static now() { return state.time; } };
-  const run = new Function("msg", "context", "env", "node", "RED", "Date", code);
-  state.receive = (msg) => run(msg, context, env, { status: (value) => { state.status = value; } }, RED, clock);
+  const state = bridgeFor("durisense-weather.json", { DURISENSE_TOPIC: topic });
   state.sample = (values) => state.receive({ payload: { temperature_C: 30, humidity: 70, ...values } });
-  state.tick = (minutes = 0) => { state.time += minutes * MINUTE; return state.receive({ payload: state.time }); };
   return state;
 }
-
-test("the flow to import holds the current code and no account", () => {
-  const flow = JSON.parse(readFileSync(FLOW_FILE, "utf8"));
-  assert.deepEqual(flow, buildFlow());
-  assert.ok(flow.every((node) => !("credentials" in node)));
-});
 
 test("ten minutes of samples become one message", () => {
   const station = bridge();

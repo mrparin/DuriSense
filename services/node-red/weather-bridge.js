@@ -1,62 +1,24 @@
 // The function node of durisense-weather.json. Change it here, then run: node services/node-red/build.mjs
 //
 // Collects what the station sends about every 30 seconds and hands one message to DuriSense every ten minutes.
-// A message stays in the waiting list until the "ส่งถึง DuriSense แล้ว" node confirms it, so an interrupted
-// connection loses nothing. DuriSense ignores a message that arrives twice.
 const EVERY_MS = 10 * 60 * 1000;
 const WIND_MS = 5 * 60 * 1000;
-const RETRY_MS = 60 * 1000;
-const LONGEST_LIST = 7 * 24 * 6; // one week
+const MESSAGES_PER_TIME = 1;
 
-const prefix = String(env.get("DURISENSE_TOPIC") || "").trim().replace(/\/+$/, "");
-const place = prefix.split("/");
-if (place.length !== 5 || place[0] !== "durian" || place.some((part) => !part || /[+#\s]/.test(part))) {
-    node.status({ fill: "red", shape: "ring", text: "ยังไม่ได้ใส่ DURISENSE_TOPIC ให้ถูกต้อง" });
-    return null;
-}
-
-const now = Date.now();
-const samples = context.get("samples") || [];
-const waiting = context.get("waiting") || [];
-let sentAt = context.get("sentAt") || 0;
-let period = context.get("period");
-if (period === undefined) period = Math.floor(now / EVERY_MS);
-
-if (Math.floor(now / EVERY_MS) !== period) {
-    const message = summarize(samples);
-    if (message) waiting.push(message);
-    while (waiting.length > LONGEST_LIST) waiting.shift();
-    samples.length = 0;
-    period = Math.floor(now / EVERY_MS);
-}
-
-if (msg.durisense_id) {
-    // DuriSense has received this one.
-    const index = waiting.findIndex((message) => message.message_id === msg.durisense_id);
-    if (index >= 0) {
-        waiting.splice(index, 1);
-        sentAt = 0;
+function collect(msg, now) {
+    const samples = context.get("samples") || [];
+    const current = Math.floor(now / EVERY_MS);
+    const fresh = [];
+    if (current !== (context.get("period") ?? current)) {
+        const message = summarize(samples);
+        if (message) fresh.push({ path: "weather", message });
+        samples.length = 0;
     }
-} else if (msg.payload && typeof msg.payload === "object") {
-    samples.push({ at: now, ...msg.payload });
+    if (!msg.durisense_id && msg.payload && typeof msg.payload === "object") samples.push({ at: now, ...msg.payload });
+    context.set("samples", samples);
+    context.set("period", current);
+    return { fresh, note: `เก็บค่ารอบใหม่ ${samples.length} ครั้ง` };
 }
-
-// One at a time, the oldest first.
-const next = waiting[0];
-let out = null;
-if (next && now - sentAt >= RETRY_MS) {
-    sentAt = now;
-    out = { topic: `${prefix}/weather`, payload: JSON.stringify(next), qos: 1, retain: false, durisense_id: next.message_id };
-}
-
-context.set("samples", samples);
-context.set("waiting", waiting);
-context.set("sentAt", sentAt);
-context.set("period", period);
-node.status(waiting.length
-    ? { fill: "yellow", shape: "dot", text: `รอส่ง ${waiting.length} ข้อความ` }
-    : { fill: "green", shape: "dot", text: `ส่งครบแล้ว เก็บค่ารอบใหม่ ${samples.length} ครั้ง` });
-return out;
 
 function summarize(all) {
     if (all.length === 0) return null;
@@ -82,15 +44,7 @@ function summarize(all) {
     // The running total since the gauge was new. DuriSense works out the rain of each hour and day from it.
     add("rain_accumulation", values(all, "rain_total_mm").pop(), "mm", 2);
     if (Object.keys(readings).length === 0) return null;
-
-    return {
-        schema_version: "2.0",
-        message_id: `rpi-${RED.util.generateId()}`,
-        station_id: place[4],
-        plot_id: place[3],
-        observed_at: new Date(last.at).toISOString(),
-        readings,
-    };
+    return { message_id: `rpi-${RED.util.generateId()}`, observed_at: new Date(last.at).toISOString(), readings };
 }
 
 // The average of 350 and 10 degrees is 0, not 180.
