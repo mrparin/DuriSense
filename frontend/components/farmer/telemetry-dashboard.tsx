@@ -339,6 +339,14 @@ export function TelemetryDashboard() {
   const acidity = Object.fromEntries(filteredSensors.flatMap(({ sensor_id: id, metrics: { soil_ph: ph } }) => (
     ph?.value != null && NORMAL_QUALITIES.includes(ph.quality) ? [[id, { ph: ph.value, at: ph.observed_at }]] : []
   )));
+  // As in the watering advice: the air of the same plot, or else of the whole farm.
+  const airNow = Object.fromEntries(filteredSensors.flatMap(({ sensor_id: id, plot_id: plotId }) => {
+    const measured = (telemetry?.stations ?? []).flatMap((station) => {
+      const vpd = station.calculated?.vpd_kpa;
+      return vpd?.value != null ? [{ kpa: vpd.value, at: vpd.observed_at, here: plotId !== null && station.plot_id === plotId }] : [];
+    }).sort((a, b) => Number(b.here) - Number(a.here) || Date.parse(b.at) - Date.parse(a.at));
+    return measured.length > 0 ? [[id, measured[0]]] : [];
+  }));
   const chartedPlotId = filteredSensors.find((sensor) => sensor.sensor_id === chartDeviceId)?.plot_id;
   const metricDesc = selectedMetric === "soil_moisture"
     ? `ช่วงเหมาะสม ${driestAllowed(chartedPlotId)}-${SOIL_MOISTURE_RANGE.max}%`
@@ -670,7 +678,7 @@ export function TelemetryDashboard() {
             )}
           </section>
 
-          <SoilForecast farmId={farmId} plotId={selectedPlotId} reloads={forecastReloads} acidity={acidity} />
+          <SoilForecast farmId={farmId} plotId={selectedPlotId} reloads={forecastReloads} acidity={acidity} airNow={airNow} />
 
           {/* Section 3: Interactive Time-Series Charts */}
           <section ref={chartRef} className="registry-surface" style={{ padding: "var(--space-5)" }}>

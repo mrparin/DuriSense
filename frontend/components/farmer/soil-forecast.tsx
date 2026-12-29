@@ -96,6 +96,7 @@ export function acidityLevel(ph: number): { name: string; tone: Tone; meaning: s
 }
 
 export type Acidity = { ph: number; at: string };
+export type AirNow = { kpa: number; at: string };
 
 const CONFIDENCE_LABELS = { HIGH: "สูง", MEDIUM: "ปานกลาง", LOW: "ต่ำ" };
 
@@ -117,7 +118,9 @@ function formatDay(time: number): string {
 
 const formatMoment = (at: string) => `${formatDay(Date.parse(at))} ${formatTime(Date.parse(at))}`;
 
-export function SoilForecast({ farmId, plotId, reloads, acidity }: { farmId: string; plotId: string; reloads: number; acidity: Record<string, Acidity> }) {
+export function SoilForecast({ farmId, plotId, reloads, acidity, airNow }: {
+  farmId: string; plotId: string; reloads: number; acidity: Record<string, Acidity>; airNow: Record<string, AirNow>;
+}) {
   const [data, setData] = useState<ForecastData | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -152,7 +155,7 @@ export function SoilForecast({ farmId, plotId, reloads, acidity }: { farmId: str
         </div>
       ) : (
         <>
-          {sensors.map((sensor) => <SensorCard key={sensor.sensor_id} sensor={sensor} acidity={acidity[sensor.sensor_id]} airHours={`${shown.air_from_hour}:00-${shown.air_until_hour}:00 น.`} />)}
+          {sensors.map((sensor) => <SensorCard key={sensor.sensor_id} sensor={sensor} acidity={acidity[sensor.sensor_id]} airNow={airNow[sensor.sensor_id]} airHours={`${shown.air_from_hour}:00-${shown.air_until_hour}:00 น.`} />)}
           <AirLevels data={shown} newest={new Set(sensors.flatMap((sensor) => sensor.air?.level ?? []))} />
         </>
       )}
@@ -306,8 +309,10 @@ function LevelCard({ about, title, level, value, tone, children }: { about: stri
   );
 }
 
-function SensorCard({ sensor, acidity, airHours }: { sensor: SensorForecast; acidity?: Acidity; airHours: string }) {
+function SensorCard({ sensor, acidity, airNow, airHours }: { sensor: SensorForecast; acidity?: Acidity; airNow?: AirNow; airHours: string }) {
   const { air } = sensor;
+  // Without a level: the levels are for the average of the daytime, and at night every value would look harmless.
+  const latestAir = airNow && `ล่าสุด ${airNow.kpa.toFixed(2)} kPa · วัด${formatMoment(airNow.at)}`;
   const withheld = sensor.growth_stage === "FLOWER_INDUCTION";
   const soil = acidity && acidityLevel(acidity.ph);
   const advice = sensor.advice && ADVICE[sensor.advice];
@@ -351,8 +356,17 @@ function SensorCard({ sensor, acidity, airHours }: { sensor: SensorForecast; aci
       </div>
 
       <div className="level-cards">
-        <LevelCard about="อากาศรอบพุ่มใบ" title="คำแนะนำจาก VPD" level={air ? AIR_LABELS[air.level].name : "ยังไม่มีค่า"} value={air ? `${air.vpd_kpa.toFixed(2)} kPa · เฉลี่ยช่วง ${airHours}` : undefined} tone={air ? AIR_TONES[air.level] : undefined}>
-          {air ? (withheld ? AIR_LABELS[air.level].meaning : AIR_MEANS[air.level]) : `ค่าอากาศช่วง ${airHours} ใน 24 ชั่วโมงล่าสุดมีไม่พอ จึงยังบอกระดับไม่ได้`}
+        <LevelCard
+          about="อากาศรอบพุ่มใบ"
+          title="คำแนะนำจาก VPD"
+          level={air ? AIR_LABELS[air.level].name : latestAir ? "รอค่าช่วงกลางวัน" : "ยังไม่มีค่า"}
+          value={air ? `${air.vpd_kpa.toFixed(2)} kPa · เฉลี่ยช่วง ${airHours}` : latestAir}
+          tone={air ? AIR_TONES[air.level] : undefined}
+        >
+          {air
+            ? withheld ? AIR_LABELS[air.level].meaning : AIR_MEANS[air.level]
+            : `คำแนะนำดูจาก VPD เฉลี่ยช่วง ${airHours} ที่ต้นเสียน้ำมาก แต่ใน 24 ชั่วโมงล่าสุดมีค่าช่วงนั้นไม่พอ จึงยังบอกระดับไม่ได้`}
+          {air && latestAir && <span className="level-card__latest">{latestAir}</span>}
         </LevelCard>
         <LevelCard about="ดินรอบราก" title="คำแนะนำจาก pH" level={soil?.name ?? "ยังไม่มีค่า"} value={acidity && `pH ${acidity.ph.toFixed(1)} · วัด${formatMoment(acidity.at)}`} tone={soil?.tone}>
           {soil?.meaning ?? "เซนเซอร์ตัวนี้ยังไม่ส่งค่า pH ที่เชื่อถือได้"}
