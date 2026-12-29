@@ -69,6 +69,7 @@ class PlotCreate(BaseModel):
     emitters_per_tree: int | None = Field(default=None, ge=1, le=50)
     emitter_lph: float | None = Field(default=None, ge=1, le=5000)
     watering_minutes: int | None = Field(default=None, ge=1, le=1440)
+    watering_every_days: int | None = Field(default=None, ge=1, le=30)
     notes: str | None = Field(default=None, max_length=2000)
 
 
@@ -81,6 +82,7 @@ class PlotUpdate(BaseModel):
     emitters_per_tree: int | None = Field(default=None, ge=1, le=50)
     emitter_lph: float | None = Field(default=None, ge=1, le=5000)
     watering_minutes: int | None = Field(default=None, ge=1, le=1440)
+    watering_every_days: int | None = Field(default=None, ge=1, le=30)
     notes: str | None = Field(default=None, max_length=2000)
 
 
@@ -96,6 +98,7 @@ class PlotResponse(ORMModel):
     emitters_per_tree: int | None
     emitter_lph: float | None
     watering_minutes: int | None
+    watering_every_days: int | None
     notes: str | None
     active: bool
     created_at: datetime

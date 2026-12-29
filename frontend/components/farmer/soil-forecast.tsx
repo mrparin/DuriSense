@@ -34,7 +34,8 @@ type SensorForecast = {
     minutes: number | null;
     litres: number | null;
     lasts_days: number | null;
-    needs_minutes_a_day: number | null;
+    every_days: number | null;
+    should_take_minutes: number | null;
   } | null;
   hours_measured: number;
   hours_needed: number;
@@ -72,6 +73,28 @@ const AIR_LABELS: Record<AirPull, { name: string; meaning: string }> = {
   VERY_HIGH: { name: "อากาศแห้งมาก", meaning: "ใบมักหรี่ปากใบเพื่อกันน้ำออก ต้นไม้จึงดูดน้ำไม่ได้มากขึ้นตามอากาศ" },
 };
 
+// How dry the air is, not what to do: the advice has its own colour.
+type Tone = "info" | "success" | "warning" | "danger";
+const AIR_TONES: Record<AirPull, Tone> = { LOW: "info", NORMAL: "success", HIGH: "warning", VERY_HIGH: "danger" };
+
+const AIR_MEANS: Record<AirPull, string> = {
+  LOW: "ใบเสียน้ำน้อย ให้น้ำตามเกณฑ์ความชื้นดินที่ตั้งไว้",
+  NORMAL: "ใบเสียน้ำตามปกติ ให้น้ำตามเกณฑ์ความชื้นดินที่ตั้งไว้",
+  HIGH: "ใบเสียน้ำเร็วและอาจเริ่มหรี่ปากใบ ระบบจะเตือนให้น้ำเร็วขึ้น แต่ไม่ต้องเพิ่มน้ำต่อครั้ง",
+  VERY_HIGH: "ใบมักหรี่ปากใบเพื่อกันน้ำออก ระบบจะเตือนให้น้ำเร็วขึ้น แต่ไม่ต้องเพิ่มน้ำต่อครั้ง",
+};
+
+// 5.5-6.5 is the provisional range for durian used on this page; 7.3 is where the USDA calls soil alkaline.
+export function acidityLevel(ph: number): { name: string; tone: Tone; meaning: string } {
+  const check = "ก่อนใส่อะไรเพื่อปรับดิน ควรส่งดินตรวจยืนยัน";
+  if (ph < 5.5) return { name: "ดินเป็นกรดจัด", tone: "danger", meaning: `ต่ำกว่าช่วงที่เหมาะสม 5.5-6.5 ${check}` };
+  if (ph <= 6.5) return { name: "เหมาะสม", tone: "success", meaning: "อยู่ในช่วงที่เหมาะสม 5.5-6.5" };
+  if (ph <= 7.3) return { name: "ดินใกล้กลาง", tone: "warning", meaning: `สูงกว่าช่วงที่เหมาะสม 5.5-6.5 ${check}` };
+  return { name: "ดินเป็นด่าง", tone: "danger", meaning: `สูงกว่าช่วงที่เหมาะสม 5.5-6.5 มาก ${check}` };
+}
+
+export type Acidity = { ph: number; at: string };
+
 const CONFIDENCE_LABELS = { HIGH: "สูง", MEDIUM: "ปานกลาง", LOW: "ต่ำ" };
 
 const percent = (value: number) => `${value.toFixed(1)}%`;
@@ -92,7 +115,7 @@ function formatDay(time: number): string {
 
 const formatMoment = (at: string) => `${formatDay(Date.parse(at))} ${formatTime(Date.parse(at))}`;
 
-export function SoilForecast({ farmId, plotId, reloads }: { farmId: string; plotId: string; reloads: number }) {
+export function SoilForecast({ farmId, plotId, reloads, acidity }: { farmId: string; plotId: string; reloads: number; acidity: Record<string, Acidity> }) {
   const [data, setData] = useState<ForecastData | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -127,8 +150,8 @@ export function SoilForecast({ farmId, plotId, reloads }: { farmId: string; plot
         </div>
       ) : (
         <>
-          {sensors.map((sensor) => <SensorCard key={sensor.sensor_id} sensor={sensor} />)}
-          <AirLevels data={shown} />
+          {sensors.map((sensor) => <SensorCard key={sensor.sensor_id} sensor={sensor} acidity={acidity[sensor.sensor_id]} airHours={`${shown.air_from_hour}:00-${shown.air_until_hour}:00 น.`} />)}
+          <AirLevels data={shown} newest={new Set(sensors.flatMap((sensor) => sensor.air?.level ?? []))} />
           <WaterMethod />
           <p className="soil-forecast__method">
             วิธีคำนวณ: {shown.method} รุ่น {shown.version} · เป็นคำแนะนำจากค่าที่วัดได้เท่านั้น ระบบไม่ได้สั่งปั๊ม
@@ -149,7 +172,7 @@ const ADVICE: Record<Advice, { title: string; tone: "danger" | "warning" | "succ
   CHECK_SENSOR: { title: "ไม่มีค่าใหม่จากเซนเซอร์", tone: "danger", icon: WifiOff },
 };
 
-function AirLevels({ data }: { data: ForecastData }) {
+function AirLevels({ data, newest }: { data: ForecastData; newest: Set<AirPull> }) {
   const { air_levels: levels } = data;
   return (
     <details className="soil-forecast__levels">
@@ -162,9 +185,12 @@ function AirLevels({ data }: { data: ForecastData }) {
           {levels.map(({ level, from_kpa: from, default_limit_becomes: limit }, idx) => {
             const until = levels[idx + 1]?.from_kpa;
             return (
-              <tr key={level}>
+              <tr key={level} className={`air-tone--${AIR_TONES[level]}`}>
                 <td>{idx === 0 ? `ต่ำกว่า ${until} kPa` : until === undefined ? `ตั้งแต่ ${from} kPa` : `${from} ถึงต่ำกว่า ${until} kPa`}</td>
-                <td><strong>{AIR_LABELS[level].name}</strong> {AIR_LABELS[level].meaning}</td>
+                <td>
+                  <strong>{AIR_LABELS[level].name}</strong> {AIR_LABELS[level].meaning}
+                  {newest.has(level) && <span className="air-newest">ล่าสุดอยู่ระดับนี้</span>}
+                </td>
                 <td>{limit > levels[0].default_limit_becomes ? `เตือนเร็วขึ้น เช่น เกณฑ์ ${limitText(levels[0].default_limit_becomes)} จะเตือนที่ ${limitText(limit)}` : "ใช้เกณฑ์ที่ตั้งไว้"}</td>
               </tr>
             );
@@ -186,13 +212,14 @@ function WaterMethod() {
       <summary>วิธีคิดปริมาณน้ำต่อต้น</summary>
       <p>
         น้ำที่ต้นหนึ่งได้คิดจากจำนวนหัวจ่ายน้ำ น้ำที่ออกต่อหัว และเวลาที่เปิด ตามที่กรอกไว้ของแต่ละแปลง
-        ส่วนน้ำที่ต้นไม้ใช้คิดจากพื้นที่ทรงพุ่ม กับค่าเฉลี่ยรายเดือนของจังหวัดจันทบุรีจาก{" "}
+        ส่วนน้ำที่ต้นไม้ใช้คิดจากพื้นที่พุ่มใบ กับค่าเฉลี่ยรายเดือนของจังหวัดจันทบุรีจาก{" "}
         <a href="https://buuir.buu.ac.th/handle/1234567890/3948" target="_blank" rel="noreferrer">รายงานวิจัยของมหาวิทยาลัยบูรพาเรื่องความต้องการน้ำของทุเรียนหมอนทอง</a>{" "}
         สวนในจังหวัดอื่นจึงอาจต่างไปบ้าง
+        เวลาที่ควรเปิดคือเวลาที่หัวจ่ายให้น้ำได้เท่ากับที่ต้นไม้ใช้ไปจนถึงรอบถัดไป
       </p>
       <p>
         ตัวเลขนี้เป็นค่าประมาณสำหรับวางแผน ยังไม่ได้หักน้ำฝน น้ำที่ระเหยระหว่างทาง หรือน้ำที่ซึมลึกเกินราก
-        ถ้าความชื้นดินลดลงถึงเกณฑ์เร็วหรือช้ากว่านี้ ให้เชื่อความชื้นดินที่วัดได้
+        ถ้าเปลี่ยนเวลาเปิดน้ำ ให้ค่อย ๆ ปรับแล้วดูความชื้นดินก่อนให้น้ำรอบถัดไป ถ้าต่ำลงเรื่อย ๆ แปลว่าน้ำยังไม่พอ
       </p>
     </details>
   );
@@ -201,22 +228,52 @@ function WaterMethod() {
 const litresText = (value: number) => `${Math.round(value).toLocaleString("th-TH")} ลิตร`;
 const daysText = (days: number) => (days < 1 ? "ใช้ได้ไม่ถึง 1 วัน" : `พอใช้ราว ${days < 10 ? Number(days.toFixed(1)) : Math.round(days)} วัน`);
 
+const everyText = (days: number) => (days === 1 ? "ทุกวัน" : `ทุก ${days} วัน`);
+
+function durationText(minutes: number): string {
+  if (minutes > 24 * 60) return "เกิน 24 ชั่วโมง";
+  return minutes < 120 ? `ราว ${Math.max(1, Math.round(minutes))} นาที` : `ราว ${Number((minutes / 60).toFixed(1))} ชั่วโมง`;
+}
+
 function WaterNumbers({ watering }: { watering: NonNullable<SensorForecast["watering"]> }) {
-  const { litres, minutes, lasts_days: days, needs_litres_a_day: needs, needs_minutes_a_day: needsMinutes } = watering;
+  const { litres, minutes, lasts_days: days, needs_litres_a_day: needs, every_days: every, should_take_minutes: should } = watering;
+  const missing = every === null ? "กรอกว่าให้น้ำทุกกี่วัน" : needs === null ? "กรอกความกว้างของพุ่มใบ" : "กรอกสเปกหัวจ่ายน้ำ";
   return (
     <dl className="soil-forecast__numbers">
       <div>
-        <dt>น้ำต่อต้นต่อครั้ง</dt>
-        <dd>{litres !== null ? litresText(litres) : "ยังไม่รู้"}</dd>
-        <dd>{litres !== null ? `เปิด ${minutes} นาที${days !== null ? ` · ${daysText(days)}` : ""}` : <Link href="/farms">กรอกสเปกหัวจ่ายน้ำและเวลาที่เปิด</Link>}</dd>
-      </div>
-      <div>
         <dt>ต้นไม้ใช้น้ำต่อวัน</dt>
         <dd>{needs !== null ? litresText(needs) : "ยังไม่รู้"}</dd>
-        <dd>{needs !== null ? `ค่าประมาณของเดือนนี้${needsMinutes !== null ? ` · เท่ากับเปิด ${Math.max(1, Math.round(needsMinutes))} นาที` : ""}` : <Link href="/farms">กรอกความกว้างทรงพุ่ม</Link>}</dd>
+        <dd>{needs !== null ? "ค่าประมาณต่อต้นของเดือนนี้" : <Link href="/farms">กรอกความกว้างของพุ่มใบ</Link>}</dd>
+      </div>
+      <div>
+        <dt>ควรเปิดน้ำครั้งละ</dt>
+        <dd>{should !== null ? durationText(should) : "ยังไม่รู้"}</dd>
+        <dd>
+          {should === null || every === null
+            ? <Link href="/farms">{missing}</Link>
+            : should > 24 * 60
+              ? <Link href="/farms">ตรวจตัวเลขของหัวจ่ายน้ำอีกครั้ง</Link>
+              : `ถ้าให้น้ำ${everyText(every)}${minutes !== null ? ` · ตอนนี้ตั้งไว้ ${minutes} นาที` : ""}`}
+        </dd>
+      </div>
+      <div>
+        <dt>น้ำที่หัวจ่ายให้ต่อครั้ง</dt>
+        <dd>{litres !== null ? litresText(litres) : "ยังไม่รู้"}</dd>
+        <dd>{litres !== null ? `ต่อต้น เมื่อเปิด ${minutes} นาที${days !== null ? ` · ${daysText(days)}` : ""}` : <Link href="/farms">กรอกสเปกหัวจ่ายน้ำและเวลาที่เปิด</Link>}</dd>
       </div>
     </dl>
   );
+}
+
+// How long to water, for the days on which the advice is to water.
+function howLongFor(watering: SensorForecast["watering"]): string {
+  if (!watering) return "";
+  const { litres, minutes, lasts_days: days, every_days: every, should_take_minutes: should } = watering;
+  if (should !== null && every !== null && should <= 24 * 60) {
+    return `ถ้าให้น้ำ${everyText(every)} ควรเปิดครั้งละ${durationText(should)}${minutes !== null ? ` ตอนนี้ตั้งไว้ ${minutes} นาที` : ""}`;
+  }
+  if (litres === null) return "";
+  return `เปิดน้ำครั้งละ ${minutes} นาทีตามที่ตั้งไว้ ต้นหนึ่งได้น้ำราว ${litresText(litres)}${days !== null ? ` ${daysText(days)}` : ""}`;
 }
 
 // What the air adds to the reason; nothing when it changes nothing.
@@ -247,11 +304,25 @@ function reasonFor(sensor: SensorForecast): string {
   }
 }
 
-function SensorCard({ sensor }: { sensor: SensorForecast }) {
+function LevelCard({ about, title, level, value, tone, children }: { about: string; title: string; level: string; value?: string; tone?: Tone; children: React.ReactNode }) {
+  return (
+    <section className={`level-card air-tone--${tone ?? "unknown"}`}>
+      <p className="level-card__about">{about}</p>
+      <h3>{title}</h3>
+      <p className="level-card__level"><strong>{level}</strong>{value && <span>{value}</span>}</p>
+      <p>{children}</p>
+    </section>
+  );
+}
+
+function SensorCard({ sensor, acidity, airHours }: { sensor: SensorForecast; acidity?: Acidity; airHours: string }) {
+  const { air } = sensor;
+  const soil = acidity && acidityLevel(acidity.ph);
   const advice = sensor.advice && ADVICE[sensor.advice];
   const { expected, track_record: record } = sensor;
   const AdviceIcon = advice?.icon ?? Clock3;
   const airReason = airReasonFor(sensor);
+  const howLong = sensor.advice === "WATER_NOW" || sensor.advice === "WATER_BY_TOMORROW" ? howLongFor(sensor.watering) : "";
   const raised = sensor.water_below_today > sensor.water_below;
   // Red is for soil that really is below the limit of the plot.
   const tone = sensor.advice === "WATER_NOW" && sensor.advice_by_soil_alone !== "WATER_NOW"
@@ -279,11 +350,18 @@ function SensorCard({ sensor }: { sensor: SensorForecast }) {
                 : "มีข้อมูลนานพอแล้ว แต่ยังมีวันที่ไม่มีฝนน้อยเกินไป ระบบจึงยังไม่รู้ว่าดินตรงนี้แห้งเร็วแค่ไหน"}
           </span>
           {airReason && <span>{airReason}</span>}
-          {(sensor.advice === "WATER_NOW" || sensor.advice === "WATER_BY_TOMORROW") && sensor.watering?.litres != null && (
-            <span>เปิดน้ำครั้งละ {sensor.watering.minutes} นาทีตามที่ตั้งไว้ ต้นหนึ่งได้น้ำราว {litresText(sensor.watering.litres)}{sensor.watering.lasts_days !== null && ` ${daysText(sensor.watering.lasts_days)}`}</span>
-          )}
+          {howLong && <span>{howLong}</span>}
           {sensor.confidence === "LOW" && <span>ที่ผ่านมาพยากรณ์ของเซนเซอร์ตัวนี้ยังไม่แม่น ควรตรวจดินจริงประกอบ</span>}
         </div>
+      </div>
+
+      <div className="level-cards">
+        <LevelCard about="อากาศรอบพุ่มใบ" title="คำแนะนำจาก VPD" level={air ? AIR_LABELS[air.level].name : "ยังไม่มีค่า"} value={air ? `${air.vpd_kpa.toFixed(2)} kPa · เฉลี่ยช่วง ${airHours}` : undefined} tone={air ? AIR_TONES[air.level] : undefined}>
+          {air ? AIR_MEANS[air.level] : `ค่าอากาศช่วง ${airHours} ใน 24 ชั่วโมงล่าสุดมีไม่พอ จึงยังบอกระดับไม่ได้`}
+        </LevelCard>
+        <LevelCard about="ดินรอบราก" title="คำแนะนำจาก pH" level={soil?.name ?? "ยังไม่มีค่า"} value={acidity && `pH ${acidity.ph.toFixed(1)} · วัด${formatMoment(acidity.at)}`} tone={soil?.tone}>
+          {soil?.meaning ?? "เซนเซอร์ตัวนี้ยังไม่ส่งค่า pH ที่เชื่อถือได้"}
+        </LevelCard>
       </div>
 
       <dl className="soil-forecast__numbers">
@@ -310,13 +388,6 @@ function SensorCard({ sensor }: { sensor: SensorForecast }) {
             <Link href="/farms">{sensor.water_below_is_default ? "ตั้งให้ตรงกับแปลง" : "เปลี่ยน"}</Link>
           </dd>
         </div>
-        {sensor.air && (
-          <div>
-            <dt>VPD กลางวัน</dt>
-            <dd>{sensor.air.vpd_kpa.toFixed(2)} kPa</dd>
-            <dd>{AIR_LABELS[sensor.air.level].name}</dd>
-          </div>
-        )}
         {sensor.confidence && (
           <div>
             <dt>ความมั่นใจ</dt>

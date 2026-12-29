@@ -338,11 +338,15 @@ async def test_history_starts_again_after_moving_or_calibrating(orchard):
 
 def test_water_per_tree_and_how_long_it_lasts():
     # December in the table: 118 mm and 0.75. A canopy of 6 m is 28.27 m2.
-    plan = watering.plan_watering(date(2026, 12, 29), 6, 2, 120, 30)
+    plan = watering.plan_watering(date(2026, 12, 29), 6, 2, 120, 30, 3)
     assert plan.litres == pytest.approx(120)
     assert plan.needs_litres_a_day == pytest.approx(118 * 0.75 / 31 * 28.274, abs=0.05)
     assert plan.lasts_days == pytest.approx(120 / 80.72, abs=0.01)
-    assert plan.needs_minutes_a_day == pytest.approx(80.72 / 4, abs=0.02)
+    # Three days of use at 4 litres a minute.
+    assert plan.should_take_minutes == pytest.approx(3 * 80.72 / 4, abs=0.05)
+    wider = watering.plan_watering(date(2026, 12, 29), 7, 2, 120, 30, 3)
+    assert wider.litres == plan.litres  # the sprinklers do not care about the tree
+    assert wider.should_take_minutes > plan.should_take_minutes
     # Four times the canopy at twice the width.
     assert watering.litres_a_day(12, date(2026, 12, 1)) == pytest.approx(4 * plan.needs_litres_a_day)
 
@@ -358,7 +362,10 @@ def test_water_table_covers_the_year():
     ({"canopy_width_m": 6}, {"needs_litres_a_day"}),
     ({"emitters_per_tree": 2, "emitter_lph": 120}, set()),
     ({"emitters_per_tree": 2, "emitter_lph": 120, "watering_minutes": 30}, {"minutes", "litres"}),
-    ({"canopy_width_m": 6, "emitters_per_tree": 2, "emitter_lph": 120}, {"needs_litres_a_day", "needs_minutes_a_day"}),
+    ({"canopy_width_m": 6, "emitters_per_tree": 2, "emitter_lph": 120}, {"needs_litres_a_day"}),
+    ({"emitters_per_tree": 2, "emitter_lph": 120, "watering_every_days": 3}, {"every_days"}),
+    ({"canopy_width_m": 6, "emitters_per_tree": 2, "emitter_lph": 120, "watering_every_days": 3},
+     {"needs_litres_a_day", "every_days", "should_take_minutes"}),
     ({"canopy_width_m": 6, "emitters_per_tree": 2, "watering_minutes": 30}, {"needs_litres_a_day", "minutes"}),
 ])
 @pytest.mark.asyncio
@@ -372,7 +379,7 @@ async def test_each_plot_waters_in_its_own_way(orchard, known, filled):
 
 @pytest.mark.asyncio
 async def test_plot_is_created_with_its_emitters(orchard):
-    details = {"canopy_width_m": 5.5, "emitters_per_tree": 2, "emitter_lph": 8.0, "watering_minutes": 90}
+    details = {"canopy_width_m": 5.5, "emitters_per_tree": 2, "emitter_lph": 8.0, "watering_minutes": 90, "watering_every_days": 2}
     created = await orchard.post(f"farms/{orchard.farm_id}/plots", name="แปลงน้ำหยด", area_rai=2.5, **details)
     assert created.status_code == 201, created.text
     assert {field: created.json()[field] for field in details} == details
@@ -382,6 +389,7 @@ async def test_plot_is_created_with_its_emitters(orchard):
 @pytest.mark.parametrize("impossible", [
     {"canopy_width_m": 0}, {"canopy_width_m": 31}, {"emitters_per_tree": 0}, {"emitters_per_tree": 2.5},
     {"emitter_lph": 0}, {"emitter_lph": 5001}, {"watering_minutes": 0}, {"watering_minutes": 1441},
+    {"watering_every_days": 0}, {"watering_every_days": 31},
 ])
 @pytest.mark.asyncio
 async def test_impossible_emitters_are_refused(orchard, impossible):

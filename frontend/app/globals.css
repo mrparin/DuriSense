@@ -2275,7 +2275,24 @@ h3 {
 .soil-forecast__levels summary { width: fit-content; padding: var(--space-1) 0; color: var(--brand-700); font-weight: 600; cursor: pointer; }
 .soil-forecast__levels p { max-width: 80ch; margin: var(--space-2) 0 0; }
 .soil-forecast__levels table { width: 100%; max-width: 860px; border-collapse: collapse; text-align: left; }
-.soil-forecast__levels :is(th, td) { padding: var(--space-2) var(--space-3) var(--space-2) 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+.soil-forecast__levels :is(th, td) { padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--line); vertical-align: top; }
+.soil-forecast__levels tbody tr { background: var(--tone-soft); }
+.soil-forecast__levels tbody td { border-bottom: 2px solid #fff; }
+.soil-forecast__levels tbody td:first-child { border-left: 5px solid var(--tone); font-weight: 600; }
+.soil-forecast__levels tbody strong { color: var(--tone); }
+.air-tone--info { --tone: var(--info); --tone-soft: var(--info-soft); }
+.air-tone--success { --tone: var(--success); --tone-soft: var(--success-soft); }
+.air-tone--warning { --tone: var(--warning); --tone-soft: var(--warning-soft); }
+.air-tone--danger { --tone: var(--danger); --tone-soft: var(--danger-soft); }
+.air-tone--unknown { --tone: var(--ink-600); --tone-soft: var(--canvas-muted); }
+.level-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: var(--space-3); }
+.level-card { padding: var(--space-4) var(--space-5); border-top: 4px solid var(--tone); background: var(--tone-soft); }
+.level-card p { margin: 0; color: var(--ink-800); font-size: 14px; }
+.level-card h3 { margin: 0 0 var(--space-2); font-size: 18px; }
+.level-card .level-card__about { color: var(--ink-700); font-size: 13px; font-weight: 700; }
+.level-card .level-card__level { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); margin-bottom: var(--space-2); font-size: 13px; }
+.level-card__level strong { color: var(--tone); font-size: 20px; }
+.air-newest { display: inline-block; margin-left: var(--space-2); padding: 0 8px; border-radius: 999px; background: var(--tone); color: #fff; font-size: 12px; font-weight: 700; }
 .soil-forecast__method { margin: var(--space-3) 0 0; color: var(--ink-600); font-size: 13px; overflow-wrap: anywhere; }
 .registry-empty { min-height: 240px; display: grid; place-items: center; align-content: center; gap: var(--space-2); padding: var(--space-8); color: var(--ink-600); text-align: center; }
 .registry-empty svg { width: 36px; height: 36px; color: var(--brand-600); }

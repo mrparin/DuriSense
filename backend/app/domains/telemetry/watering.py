@@ -1,4 +1,4 @@
-"""How much water a durian tree uses, and how long one watering lasts.
+"""How much water a durian tree uses, how long one watering lasts and how long it should take.
 
 Rough figures to plan with: they leave out rain, and water that evaporates on the way or sinks below the roots.
 """
@@ -24,7 +24,8 @@ class WateringPlan:
     minutes: int | None = None  # as set for the plot
     litres: float | None = None  # what the tree gets in those minutes
     lasts_days: float | None = None
-    needs_minutes_a_day: float | None = None
+    every_days: int | None = None  # as set for the plot
+    should_take_minutes: float | None = None  # to give what the tree uses in those days
 
 
 def litres_a_day(canopy_width_m: float, day: date) -> float:
@@ -35,7 +36,7 @@ def litres_a_day(canopy_width_m: float, day: date) -> float:
 
 def plan_watering(
     day: date, canopy_width_m: float | None, emitters_per_tree: int | None, emitter_lph: float | None,
-    minutes: int | None,
+    minutes: int | None, every_days: int | None,
 ) -> WateringPlan:
     needs = litres_a_day(canopy_width_m, day) if canopy_width_m else None
     litres_a_minute = emitters_per_tree * emitter_lph / 60 if emitters_per_tree and emitter_lph else None
@@ -45,5 +46,6 @@ def plan_watering(
         minutes=minutes,
         litres=litres,
         lasts_days=litres / needs if litres and needs else None,
-        needs_minutes_a_day=needs / litres_a_minute if litres_a_minute and needs else None,
+        every_days=every_days,
+        should_take_minutes=needs * every_days / litres_a_minute if needs and every_days and litres_a_minute else None,
     )

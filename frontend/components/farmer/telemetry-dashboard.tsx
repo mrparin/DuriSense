@@ -20,7 +20,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, apiFetch } from "@/lib/api";
 import { DEVICE_STATUS_LABELS } from "./device-labels";
-import { SoilForecast } from "./soil-forecast";
+import { acidityLevel, SoilForecast } from "./soil-forecast";
 
 type Farm = { id: string; name: string; timezone: string };
 type Plot = { id: string; name: string; water_below_pct: number | null };
@@ -95,7 +95,7 @@ const METRIC_LABELS: Record<string, { label: string; unit: string; icon: typeof 
   air_temperature: { label: "อุณหภูมิอากาศ", unit: "°C", icon: Thermometer, color: "#e0633b", desc: "ช่วงเหมาะสม 24-34°C" },
   air_relative_humidity: { label: "ความชื้นอากาศ", unit: "%RH", icon: Droplets, color: "#1982c4", desc: "ช่วงเหมาะสม 60-85%RH" },
   illuminance: { label: "ความเข้มแสง", unit: "lux", icon: Sun, color: "#e89923", desc: "แสงที่ใบใช้สร้างอาหาร" },
-  wind_speed_avg_5m: { label: "ความเร็วลมเฉลี่ย", unit: "m/s", icon: Wind, color: "#6a7b82", desc: "ช่วยให้อากาศในทรงพุ่มถ่ายเท" },
+  wind_speed_avg_5m: { label: "ความเร็วลมเฉลี่ย", unit: "m/s", icon: Wind, color: "#6a7b82", desc: "ช่วยให้อากาศในพุ่มใบถ่ายเท" },
   vpd_kpa: { label: "แรงดึงระเหยน้ำของอากาศ (VPD)", unit: "kPa", icon: CloudSun, color: "#c2410c", desc: "ยิ่งสูง อากาศยิ่งดึงน้ำออกจากใบมาก", digits: 2 },
   dew_point: { label: "อุณหภูมิจุดน้ำค้าง", unit: "°C", icon: Droplets, color: "#4f46e5", desc: "เมื่ออากาศเย็นลงถึงอุณหภูมินี้ น้ำค้างจะเริ่มเกาะใบ" },
   soil_temperature: { label: "อุณหภูมิดิน", unit: "°C", icon: Thermometer, color: "#b36200", desc: "ช่วงเหมาะสม 25-30°C" },
@@ -297,6 +297,9 @@ export function TelemetryDashboard() {
   // The same limit as in the watering advice, so that the badge never says otherwise.
   const driestAllowed = (plotId: string | null | undefined) =>
     plots.find((plot) => plot.id === plotId)?.water_below_pct ?? SOIL_MOISTURE_RANGE.min;
+  const acidity = Object.fromEntries(filteredSensors.flatMap(({ sensor_id: id, metrics: { soil_ph: ph } }) => (
+    ph?.value != null && (ph.quality === "valid" || ph.quality === "calibrated") ? [[id, { ph: ph.value, at: ph.observed_at }]] : []
+  )));
   const chartedPlotId = filteredSensors.find((sensor) => sensor.sensor_id === chartDeviceId)?.plot_id;
   const metricDesc = selectedMetric === "soil_moisture"
     ? `ช่วงเหมาะสม ${driestAllowed(chartedPlotId)}-${SOIL_MOISTURE_RANGE.max}%`
@@ -551,6 +554,7 @@ export function TelemetryDashboard() {
                           unit="pH"
                           color="#10b981"
                           quality={m.soil_ph?.quality}
+                          badgeTone={ph != null ? acidityLevel(ph).tone : undefined}
                           badge={ph != null ? (ph >= 5.5 && ph <= 6.5 ? "เหมาะสม" : ph < 5.5 ? "กรดจัด" : "สูงกว่าช่วงเหมาะสม") : undefined}
                           deviceName={sensor.display_name}
                           active={isCharted("soil_ph", sensor.sensor_id)}
@@ -596,7 +600,7 @@ export function TelemetryDashboard() {
             )}
           </section>
 
-          <SoilForecast farmId={farmId} plotId={selectedPlotId} reloads={forecastReloads} />
+          <SoilForecast farmId={farmId} plotId={selectedPlotId} reloads={forecastReloads} acidity={acidity} />
 
           {/* Section 3: Interactive Time-Series Charts */}
           <section ref={chartRef} className="registry-surface" style={{ padding: "var(--space-5)" }}>
@@ -743,6 +747,7 @@ function MetricCard({
   color,
   quality,
   badge,
+  badgeTone = badge === "เหมาะสม" ? "success" : "danger",
   note,
   digits = 1,
   active = false,
@@ -756,6 +761,7 @@ function MetricCard({
   color: string;
   quality?: string;
   badge?: string;
+  badgeTone?: string;
   note?: string;
   digits?: number;
   active?: boolean;
@@ -792,8 +798,8 @@ function MetricCard({
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11 }}>
         {badge ? (
           <span style={{
-            background: badge === "เหมาะสม" ? "var(--brand-100)" : "#fee2e2",
-            color: badge === "เหมาะสม" ? "var(--brand-800)" : "#b91c1c",
+            background: `var(--${badgeTone}-soft)`,
+            color: `var(--${badgeTone})`,
             padding: "2px 6px",
             borderRadius: 4,
             fontWeight: 700,

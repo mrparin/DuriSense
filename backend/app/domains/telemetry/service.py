@@ -395,7 +395,7 @@ def _forecast_moisture(
     if plot:
         result.watering = WateringPlanItem.model_validate(watering.plan_watering(
             now.astimezone(tz).date(), plot.canopy_width_m, plot.emitters_per_tree, plot.emitter_lph,
-            plot.watering_minutes,
+            plot.watering_minutes, plot.watering_every_days,
         ))
     if not hours:
         return result

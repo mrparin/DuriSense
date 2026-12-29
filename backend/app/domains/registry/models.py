@@ -71,6 +71,7 @@ class Plot(IdMixin, TimestampMixin, Base):
         CheckConstraint("emitters_per_tree IS NULL OR (emitters_per_tree >= 1 AND emitters_per_tree <= 50)", name="emitters_per_tree_range"),
         CheckConstraint("emitter_lph IS NULL OR (emitter_lph >= 1 AND emitter_lph <= 5000)", name="emitter_lph_range"),
         CheckConstraint("watering_minutes IS NULL OR (watering_minutes >= 1 AND watering_minutes <= 1440)", name="watering_minutes_range"),
+        CheckConstraint("watering_every_days IS NULL OR (watering_every_days >= 1 AND watering_every_days <= 30)", name="watering_every_days_range"),
     )
 
     tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
@@ -80,11 +81,12 @@ class Plot(IdMixin, TimestampMixin, Base):
     crop_variety: Mapped[str | None] = mapped_column(String(120))
     # Soil moisture (%) below which this plot should be watered. Empty means the default, see telemetry/forecast.py.
     water_below_pct: Mapped[float | None] = mapped_column(Float)
-    # What it takes to tell how long one watering lasts, see telemetry/watering.py.
+    # What it takes to tell how long one watering lasts and should take, see telemetry/watering.py.
     canopy_width_m: Mapped[float | None] = mapped_column(Float)
     emitters_per_tree: Mapped[int | None] = mapped_column(Integer)
     emitter_lph: Mapped[float | None] = mapped_column(Float)
     watering_minutes: Mapped[int | None] = mapped_column(Integer)
+    watering_every_days: Mapped[int | None] = mapped_column(Integer)
     notes: Mapped[str | None] = mapped_column(Text)
     active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
 

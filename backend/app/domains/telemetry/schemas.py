@@ -104,7 +104,8 @@ class WateringPlanItem(BaseModel):
     minutes: int | None = None
     litres: float | None = None  # what the tree gets in those minutes
     lasts_days: float | None = None
-    needs_minutes_a_day: float | None = None
+    every_days: int | None = None
+    should_take_minutes: float | None = None  # to give what the tree uses in those days
 
 
 class SoilMoistureForecast(BaseModel):

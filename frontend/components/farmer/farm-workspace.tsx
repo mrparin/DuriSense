@@ -43,6 +43,7 @@ type Plot = {
   emitters_per_tree?: number | null;
   emitter_lph?: number | null;
   watering_minutes?: number | null;
+  watering_every_days?: number | null;
   notes?: string | null;
   active: boolean;
 };
@@ -460,6 +461,7 @@ function plotDetails(form: FormData) {
     emitters_per_tree: number("emitters_per_tree"),
     emitter_lph: number("emitter_lph"),
     watering_minutes: number("watering_minutes"),
+    watering_every_days: number("watering_every_days"),
     notes: form.get("notes") || null,
   };
 }
@@ -469,7 +471,8 @@ function wateringText(plot: Plot): string {
     plot.emitters_per_tree != null && `หัวจ่ายน้ำ ${plot.emitters_per_tree} หัวต่อต้น`,
     plot.emitter_lph != null && `หัวละ ${plot.emitter_lph.toLocaleString("th-TH")} ลิตรต่อชั่วโมง`,
     plot.watering_minutes != null && `เปิดครั้งละ ${plot.watering_minutes} นาที`,
-    plot.canopy_width_m != null && `ทรงพุ่มกว้าง ${plot.canopy_width_m} เมตร`,
+    plot.watering_every_days != null && (plot.watering_every_days === 1 ? "ให้น้ำทุกวัน" : `ให้น้ำทุก ${plot.watering_every_days} วัน`),
+    plot.canopy_width_m != null && `พุ่มใบกว้าง ${plot.canopy_width_m} เมตร`,
   ].filter(Boolean).join(" · ");
 }
 
@@ -478,7 +481,7 @@ function WateringFields({ id, plot }: { id: string; plot?: Plot }) {
   return (
     <fieldset className="plot-watering">
       <legend>หัวจ่ายน้ำและการให้น้ำ</legend>
-      <p>กรอกตามที่ใช้จริงในแปลงนี้ ระบบจะบอกได้ว่าเปิดน้ำแต่ละครั้ง ต้นหนึ่งได้กี่ลิตรและพอใช้กี่วัน ข้อไหนยังไม่รู้ให้เว้นไว้ก่อน</p>
+      <p>กรอกตามที่ใช้จริงในแปลงนี้ ระบบจะบอกได้ว่าต้นหนึ่งได้น้ำกี่ลิตร พอใช้กี่วัน และควรเปิดครั้งละกี่นาที ข้อไหนยังไม่รู้ให้เว้นไว้ก่อน</p>
       <div className="form-field">
         <label htmlFor={`${id}-emitters`}>จำนวนหัวต่อต้น</label>
         <input id={`${id}-emitters`} name="emitters_per_tree" type="number" min="1" max="50" step="1" defaultValue={plot?.emitters_per_tree ?? ""} />
@@ -493,9 +496,14 @@ function WateringFields({ id, plot }: { id: string; plot?: Plot }) {
         <input id={`${id}-minutes`} name="watering_minutes" type="number" min="1" max="1440" step="1" defaultValue={plot?.watering_minutes ?? ""} />
       </div>
       <div className="form-field">
-        <label htmlFor={`${id}-canopy`}>ทรงพุ่มกว้าง (เมตร)</label>
+        <label htmlFor={`${id}-every`}>ให้น้ำทุกกี่วัน</label>
+        <input id={`${id}-every`} name="watering_every_days" type="number" min="1" max="30" step="1" defaultValue={plot?.watering_every_days ?? ""} aria-describedby={`${id}-every-hint`} />
+        <span className="form-field__hint" id={`${id}-every-hint`}>เช่น ให้น้ำทุกวันกรอก 1 ให้วันเว้นวันกรอก 2</span>
+      </div>
+      <div className="form-field">
+        <label htmlFor={`${id}-canopy`}>ความกว้างของพุ่มใบ (เมตร)</label>
         <input id={`${id}-canopy`} name="canopy_width_m" type="number" min="0.5" max="30" step="0.1" defaultValue={plot?.canopy_width_m ?? ""} aria-describedby={`${id}-canopy-hint`} />
-        <span className="form-field__hint" id={`${id}-canopy-hint`}>วัดจากปลายพุ่มด้านหนึ่งผ่านลำต้นไปอีกด้าน ใช้ต้นที่มีขนาดกลาง ๆ ของแปลง</span>
+        <span className="form-field__hint" id={`${id}-canopy-hint`}>วัดจากปลายกิ่งด้านหนึ่งผ่านลำต้นไปถึงปลายกิ่งอีกด้าน ไม่ใช่ความกว้างของโคก ใช้ต้นขนาดกลาง ๆ ของแปลง</span>
       </div>
     </fieldset>
   );
