@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from itertools import count
 import json
 import logging
@@ -44,6 +44,12 @@ def now_utc() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def thai_hour(at: datetime) -> float:
+    """Hour of the day in Thailand, where the simulated farms are."""
+    local = at.astimezone(timezone(timedelta(hours=7)))
+    return local.hour + local.minute / 60.0
+
+
 def simulated_rain_total(at: datetime) -> float:
     """Running total in mm of a gauge that tips every 0.2 mm, with a shower of 40 minutes every other afternoon.
 
@@ -58,12 +64,12 @@ def simulated_rain_total(at: datetime) -> float:
 
 
 def generate_weather_readings(hour_of_day: float) -> dict:
-    # Diurnal solar cycle (sine wave peaking at 14:00)
+    # Daylight from 06:00 to 18:00, strongest at noon.
     solar_factor = max(0.0, math.sin((hour_of_day - 6.0) / 12.0 * math.pi))
 
     air_temp = round(24.0 + (10.5 * solar_factor) + random.uniform(-0.4, 0.4), 1)
     air_rh = round(88.0 - (33.0 * solar_factor) + random.uniform(-1.0, 1.0), 1)
-    illuminance = round(solar_factor * 65000.0 + random.uniform(0, 500), 0)
+    illuminance = round(solar_factor * (65000.0 + random.uniform(0, 500)), 0)
     wind_speed = round(0.8 + (1.8 * solar_factor) + random.uniform(-0.3, 0.5), 1)
     wind_gust = round(wind_speed * 1.6 + random.uniform(0.0, 0.8), 1)
     uv_index = round(solar_factor * 11.0, 1)
@@ -336,7 +342,7 @@ async def connect_station(
 
 async def simulate_iteration(connected: dict[UUID, SimulatedStation | None], sequence: int):
     now = now_utc()
-    hour = now.hour + (now.minute / 60.0)
+    hour = thai_hour(now)
 
     async with SessionLocal() as db:
         await ensure_demo_devices(db)

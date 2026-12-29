@@ -330,7 +330,7 @@ export function TelemetryDashboard() {
   const driestAllowed = (plotId: string | null | undefined) =>
     plots.find((plot) => plot.id === plotId)?.water_below_pct ?? SOIL_MOISTURE_RANGE.min;
   const acidity = Object.fromEntries(filteredSensors.flatMap(({ sensor_id: id, metrics: { soil_ph: ph } }) => (
-    ph?.value != null && (ph.quality === "valid" || ph.quality === "calibrated") ? [[id, { ph: ph.value, at: ph.observed_at }]] : []
+    ph?.value != null && NORMAL_QUALITIES.includes(ph.quality) ? [[id, { ph: ph.value, at: ph.observed_at }]] : []
   )));
   const chartedPlotId = filteredSensors.find((sensor) => sensor.sensor_id === chartDeviceId)?.plot_id;
   const metricDesc = selectedMetric === "soil_moisture"
@@ -1449,6 +1449,9 @@ function LineDots({ line, hovered }: { line: ChartLine; hovered: ChartCoord | un
     );
   });
 }
+
+// As in the API (telemetry/models.py): "calculated" is a value corrected with the calibration of its sensor.
+const NORMAL_QUALITIES = ["valid", "calculated"];
 
 // Short enough to share a card row with the chart button.
 const QUALITY_LABELS: Record<string, string> = {

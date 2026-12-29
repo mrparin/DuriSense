@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import importlib.util
 import re
 
@@ -39,3 +40,19 @@ async def test_simulated_devices_get_valid_unique_codes(client, simulator):
         codes = sorted(await db.scalars(select(Device.device_code)))
     assert codes == ["SOIL-001", "SOIL-002", "WS-002", "WS-003", "ws-001"]
     assert all(re.fullmatch(r"[A-Za-z0-9._-]+", code) for code in codes)
+
+
+@pytest.mark.parametrize("utc_hour, light", [
+    (22, "dark"),  # 05:00 in Thailand
+    (5, "bright"),  # 12:00
+    (12, "dark"),  # 19:00
+    (17, "dark"),  # 00:00, already the next day
+])
+def test_simulated_sun_follows_thai_time(simulator, utc_hour, light):
+    hour = simulator.thai_hour(datetime(2026, 12, 29, utc_hour, tzinfo=timezone.utc))
+    readings = simulator.generate_weather_readings(hour)
+    illuminance, uv_index = readings["illuminance"]["value"], readings["uv_index"]["value"]
+    if light == "bright":
+        assert illuminance >= 65000 and uv_index == 11.0
+    else:
+        assert illuminance == 0 and uv_index == 0
