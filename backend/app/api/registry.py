@@ -397,6 +397,7 @@ async def create_plot(farm_id: UUID, payload: PlotCreate, request: Request, auth
         raise APIError(409, "PLOT_NAME_EXISTS", "A plot with this name already exists")
     details = payload.model_dump(exclude={"name", "crop_variety", "notes"})
     plot = Plot(tenant_id=farm.tenant_id, farm_id=farm.id, name=name, crop_variety=clean(payload.crop_variety), notes=clean(payload.notes), **details)
+    plot.growth_stage_since = datetime.now(timezone.utc) if plot.growth_stage else None
     db.add(plot)
     await db.flush()
     await audit(db, request.state.request_id, "registry.plot_created", "plot", plot.id, actor_id=auth.user.id, tenant_id=farm.tenant_id, detail={"farm_id": str(farm.id)})
@@ -416,6 +417,8 @@ async def update_plot(plot_id: UUID, payload: PlotUpdate, request: Request, auth
     for field in ("crop_variety", "notes"):
         if field in changes:
             changes[field] = clean(changes[field])
+    if "growth_stage" in changes and changes["growth_stage"] != plot.growth_stage:
+        plot.growth_stage_since = datetime.now(timezone.utc) if changes["growth_stage"] else None
     for field, value in changes.items():
         setattr(plot, field, value)
     await audit(db, request.state.request_id, "registry.plot_updated", "plot", plot.id, actor_id=auth.user.id, tenant_id=farm.tenant_id, detail={"fields": list(changes)})

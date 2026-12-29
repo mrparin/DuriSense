@@ -3,7 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
-from app.domains.registry.models import DeviceKind, DeviceStatus, FarmRole, FarmStatus, SoilSensorType
+from app.domains.registry.models import DeviceKind, DeviceStatus, FarmRole, FarmStatus, GrowthStage, SoilSensorType
 
 
 class ORMModel(BaseModel):
@@ -70,6 +70,7 @@ class PlotCreate(BaseModel):
     emitter_lph: float | None = Field(default=None, ge=1, le=5000)
     watering_minutes: int | None = Field(default=None, ge=1, le=1440)
     watering_every_days: int | None = Field(default=None, ge=1, le=30)
+    growth_stage: GrowthStage | None = None
     notes: str | None = Field(default=None, max_length=2000)
 
 
@@ -83,6 +84,7 @@ class PlotUpdate(BaseModel):
     emitter_lph: float | None = Field(default=None, ge=1, le=5000)
     watering_minutes: int | None = Field(default=None, ge=1, le=1440)
     watering_every_days: int | None = Field(default=None, ge=1, le=30)
+    growth_stage: GrowthStage | None = None
     notes: str | None = Field(default=None, max_length=2000)
 
 
@@ -99,6 +101,8 @@ class PlotResponse(ORMModel):
     emitter_lph: float | None
     watering_minutes: int | None
     watering_every_days: int | None
+    growth_stage: GrowthStage | None
+    growth_stage_since: datetime | None
     notes: str | None
     active: bool
     created_at: datetime

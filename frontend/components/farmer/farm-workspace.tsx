@@ -17,6 +17,7 @@ import {
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { ApiError, apiFetch } from "@/lib/api";
+import { GROWTH_STAGES, type GrowthStage } from "@/lib/growth-stages";
 import { FarmMembershipPanel } from "@/components/farmer/farm-membership-panel";
 import { ResearchConsentPanel } from "@/components/farmer/research-consent-panel";
 import { ThaiAddressFields } from "@/components/common/thai-address-fields";
@@ -44,6 +45,8 @@ type Plot = {
   emitter_lph?: number | null;
   watering_minutes?: number | null;
   watering_every_days?: number | null;
+  growth_stage?: GrowthStage | null;
+  growth_stage_since?: string | null;
   notes?: string | null;
   active: boolean;
 };
@@ -407,6 +410,7 @@ export function FarmWorkspace() {
                     <div>
                       <h3>{plot.name}</h3>
                       <p>{plot.crop_variety || "ยังไม่ระบุพันธุ์"}{plot.area_rai != null ? ` · ${plot.area_rai} ไร่` : ""}{plot.water_below_pct != null ? ` · ให้น้ำเมื่อความชื้นดินต่ำกว่า ${plot.water_below_pct}%` : ""}</p>
+                      {plot.growth_stage && <p>{stageText(plot.growth_stage, plot.growth_stage_since)}</p>}
                       {wateringText(plot) && <p>{wateringText(plot)}</p>}
                       {plot.notes && <small>{plot.notes}</small>}
                     </div>
@@ -462,8 +466,14 @@ function plotDetails(form: FormData) {
     emitter_lph: number("emitter_lph"),
     watering_minutes: number("watering_minutes"),
     watering_every_days: number("watering_every_days"),
+    growth_stage: form.get("growth_stage") || null,
     notes: form.get("notes") || null,
   };
+}
+
+function stageText(stage: GrowthStage, since?: string | null): string {
+  const day = since && new Date(since).toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "2-digit" });
+  return `ระยะของต้น: ${GROWTH_STAGES[stage]}${day ? ` (ตั้งไว้เมื่อ ${day})` : ""}`;
 }
 
 function wateringText(plot: Plot): string {
@@ -482,6 +492,17 @@ function WateringFields({ id, plot }: { id: string; plot?: Plot }) {
     <fieldset className="plot-watering">
       <legend>หัวจ่ายน้ำและการให้น้ำ</legend>
       <p>กรอกตามที่ใช้จริงในแปลงนี้ ระบบจะบอกได้ว่าต้นหนึ่งได้น้ำกี่ลิตร พอใช้กี่วัน และควรเปิดครั้งละกี่นาที ข้อไหนยังไม่รู้ให้เว้นไว้ก่อน</p>
+      <div className="form-field form-field--stage">
+        <label htmlFor={`${id}-stage`}>ระยะของต้นตอนนี้</label>
+        <select id={`${id}-stage`} name="growth_stage" defaultValue={plot?.growth_stage ?? ""} aria-describedby={`${id}-stage-hint`}>
+          <option value="">ยังไม่ระบุ</option>
+          {Object.entries(GROWTH_STAGES).map(([stage, name]) => <option key={stage} value={stage}>{name}</option>)}
+        </select>
+        <span className="form-field__hint" id={`${id}-stage-hint`}>
+          แต่ละระยะใช้น้ำไม่เท่ากัน จึงต้องกลับมาเปลี่ยนเมื่อต้นเข้าระยะใหม่ ถ้าเลือก “{GROWTH_STAGES.FLOWER_INDUCTION}” หน้าอากาศและดินจะหยุดเตือนให้น้ำจนกว่าจะเปลี่ยนระยะ
+          แต่เวลาเปิดปิดปั๊มและการแจ้งเตือนที่ตั้งเองยังทำงานตามเดิม
+        </span>
+      </div>
       <div className="form-field">
         <label htmlFor={`${id}-emitters`}>จำนวนหัวต่อต้น</label>
         <input id={`${id}-emitters`} name="emitters_per_tree" type="number" min="1" max="50" step="1" defaultValue={plot?.emitters_per_tree ?? ""} />

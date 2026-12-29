@@ -49,9 +49,10 @@ class AirLevel:
     earlier: float
 
 
-# By the average VPD of the daytime hours below. Provisional: no limits for durian were found. 1.5 and 2.5 kPa are where
-# macadamia trees in orchards started to close their stomata and clearly did so; the shares are our own choice. Trees
-# with half-closed stomata do not drink more, so dry air is a reason to water earlier, never to give more water.
+# By the average VPD of the daytime hours below. Provisional: 1.5 and 2.5 kPa are where macadamia trees in orchards
+# started to close their stomata and clearly did so; the shares are our own choice. A durian study from Chanthaburi has
+# zones for hourly values (https://doi.org/10.1007/s43621-025-02538-2), still to be read in full before they come in here.
+# Trees with half-closed stomata do not drink more, so dry air is a reason to water earlier, never to give more water.
 AIR_LEVELS = (
     AirLevel(AirPull.LOW, 0.0, 0.0),
     AirLevel(AirPull.NORMAL, 0.5, 0.0),
@@ -79,6 +80,7 @@ class Advice(str, enum.Enum):
     CHECK_TOMORROW = "CHECK_TOMORROW"
     NOT_YET = "NOT_YET"
     SOIL_WET = "SOIL_WET"
+    WITHHELD = "WITHHELD"  # the grower holds water back on purpose; not for advise() to say
 
 
 class Confidence(str, enum.Enum):

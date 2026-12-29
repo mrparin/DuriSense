@@ -35,6 +35,16 @@ class SoilSensorType(str, enum.Enum):
     SOIL_7_IN_1 = "SOIL_7_IN_1"
 
 
+class GrowthStage(str, enum.Enum):
+    BRANCH = "BRANCH"
+    FLOWER_INDUCTION = "FLOWER_INDUCTION"  # water is held back on purpose
+    FLOWERING = "FLOWERING"
+    FRUIT_SET = "FRUIT_SET"
+    YOUNG_FRUIT = "YOUNG_FRUIT"
+    FRUIT_GROWTH = "FRUIT_GROWTH"
+    RIPENING = "RIPENING"
+
+
 class Farm(IdMixin, TimestampMixin, Base):
     __tablename__ = "farms"
     __table_args__ = (UniqueConstraint("tenant_id", "name"),)
@@ -87,6 +97,8 @@ class Plot(IdMixin, TimestampMixin, Base):
     emitter_lph: Mapped[float | None] = mapped_column(Float)
     watering_minutes: Mapped[int | None] = mapped_column(Integer)
     watering_every_days: Mapped[int | None] = mapped_column(Integer)
+    growth_stage: Mapped[GrowthStage | None] = mapped_column(Enum(GrowthStage, native_enum=False, length=24))
+    growth_stage_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     notes: Mapped[str | None] = mapped_column(Text)
     active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
 

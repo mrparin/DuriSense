@@ -12,7 +12,8 @@ from app.domains.alerts.models import AlertEvent, AlertRule, AlertSeverity, Aler
 from app.domains.identity.models import RoleCode, User
 from app.domains.registry.access import check_farm_access
 from app.domains.registry.models import (
-    CalibrationRecord, Device, DeviceKind, DeviceStatus, Farm, Plot, SensorAssignment,
+    CalibrationRecord, Device, DeviceKind, DeviceStatus, Farm, GrowthStage, Plot,
+    SensorAssignment,
 )
 from app.domains.telemetry import forecast, watering
 from app.domains.telemetry.derived import DERIVED_METRICS, PAIR_SECONDS, calculate_vpd_kpa
@@ -383,7 +384,8 @@ def _forecast_moisture(
 ) -> SoilMoistureForecast:
     own_limit = plot.water_below_pct if plot else None
     limit = forecast.DEFAULT_WATER_BELOW if own_limit is None else own_limit
-    limit_today = forecast.limit_in_air(limit, vpd_kpa)
+    withheld = plot is not None and plot.growth_stage is GrowthStage.FLOWER_INDUCTION
+    limit_today = limit if withheld else forecast.limit_in_air(limit, vpd_kpa)
     result = SoilMoistureForecast(
         sensor_id=sensor.id, sensor_code=sensor.device_code, display_name=sensor.display_name,
         plot_id=sensor.plot_id, plot_name=plot.name if plot else None, status="COLLECTING",
@@ -395,8 +397,10 @@ def _forecast_moisture(
     if plot:
         result.watering = WateringPlanItem.model_validate(watering.plan_watering(
             now.astimezone(tz).date(), plot.canopy_width_m, plot.emitters_per_tree, plot.emitter_lph,
-            plot.watering_minutes, plot.watering_every_days,
+            plot.watering_minutes, plot.watering_every_days, plot.growth_stage,
         ))
+        result.growth_stage = plot.growth_stage.value if plot.growth_stage else None
+        result.growth_stage_since = plot.growth_stage_since and as_utc(plot.growth_stage_since)
     if not hours:
         return result
 
@@ -452,6 +456,8 @@ def _forecast_moisture(
     else:
         advice = forecast.advise(result.current, found, limit_today)
         by_soil_alone = forecast.advise(result.current, found, limit)
+        if withheld and advice is not forecast.Advice.SOIL_WET:
+            advice = by_soil_alone = forecast.Advice.WITHHELD
         result.advice = advice.value if advice else None
         result.advice_by_soil_alone = by_soil_alone.value if by_soil_alone else None
     return result

@@ -101,11 +101,12 @@ class WateringPlanItem(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     needs_litres_a_day: float | None = None
+    give_litres_a_day: float | None = None  # with what gets lost on the way
     minutes: int | None = None
     litres: float | None = None  # what the tree gets in those minutes
     lasts_days: float | None = None
     every_days: int | None = None
-    should_take_minutes: float | None = None  # to give what the tree uses in those days
+    should_take_minutes: float | None = None  # to give enough for those days
 
 
 class SoilMoistureForecast(BaseModel):
@@ -129,6 +130,8 @@ class SoilMoistureForecast(BaseModel):
     water_below_is_default: bool
     water_below_today: float  # higher than water_below when the air is dry
     watering: WateringPlanItem | None = None  # only for a sensor in a plot
+    growth_stage: str | None = None
+    growth_stage_since: datetime | None = None
     hours_measured: int = 0
     hours_needed: int
     track_record: ForecastTrackRecord | None = None
