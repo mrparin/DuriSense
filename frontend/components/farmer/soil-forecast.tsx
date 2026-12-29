@@ -86,6 +86,10 @@ const AIR_MEANS: Record<AirPull, string> = {
   VERY_HIGH: "ใบมักหรี่ปากใบเพื่อกันน้ำออก ระบบจะเตือนให้น้ำเร็วขึ้น แต่ไม่ต้องเพิ่มน้ำต่อครั้ง",
 };
 
+// From the Department of Agriculture's guide of 2567 on durian and natural disasters, 5.2.2.4. It cools the leaves and is no
+// watering of the roots, but it wets the plot, so it is left out while water is withheld.
+const MIST_ADVICE = "ถ้ามีหัวพ่นหมอกหรือมินิสปริงเกอร์แรงดันสูง ช่วงแดดแรงให้พ่นละอองน้ำใต้ทรงพุ่ม ช่วยลดความร้อนและเพิ่มความชื้นในอากาศได้ (คำแนะนำของกรมวิชาการเกษตร)";
+
 // 5.5-6.5 is the provisional range for durian used on this page; 7.3 is where the USDA calls soil alkaline.
 export function acidityLevel(ph: number): { name: string; tone: Tone; meaning: string } {
   const check = "ก่อนใส่อะไรเพื่อปรับดิน ควรส่งดินตรวจยืนยัน";
@@ -369,6 +373,7 @@ function SensorCard({ sensor, acidity, airNow, airHours }: { sensor: SensorForec
           {air
             ? withheld ? AIR_LABELS[air.level].meaning : AIR_MEANS[air.level]
             : `คำแนะนำดูจาก VPD เฉลี่ยช่วง ${airHours} ที่ต้นเสียน้ำมาก แต่ใน 24 ชั่วโมงล่าสุดมีค่าช่วงนั้นไม่พอ จึงยังบอกระดับไม่ได้`}
+          {air?.level === "VERY_HIGH" && !withheld && <span className="level-card__tip">{MIST_ADVICE}</span>}
           {air && latestAir && <span className="level-card__latest">{latestAir}</span>}
         </LevelCard>
         <LevelCard about="ดินรอบราก" title="คำแนะนำจาก pH" level={soil?.name ?? "ยังไม่มีค่า"} value={acidity && `pH ${acidity.ph.toFixed(1)} · วัด${formatMoment(acidity.at)}`} tone={soil?.tone}>

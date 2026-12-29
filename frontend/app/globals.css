@@ -2296,6 +2296,7 @@ h3 {
 .level-card .level-card__about { color: var(--ink-700); font-size: 13px; font-weight: 700; }
 .level-card .level-card__level { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); margin-bottom: var(--space-2); font-size: 13px; }
 .level-card__level strong { color: var(--tone); font-size: 20px; }
+.level-card__tip { display: block; margin-top: var(--space-2); }
 .level-card__latest { display: block; margin-top: var(--space-2); color: var(--ink-700); font-size: 13px; }
 .air-newest { display: inline-block; margin-left: var(--space-2); padding: 0 8px; border-radius: 999px; background: var(--tone); color: #fff; font-size: 12px; font-weight: 700; }
 .registry-empty { min-height: 240px; display: grid; place-items: center; align-content: center; gap: var(--space-2); padding: var(--space-8); color: var(--ink-600); text-align: center; }
