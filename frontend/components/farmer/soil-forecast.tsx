@@ -424,6 +424,7 @@ function SensorCard({ sensor, acidity, airNow, airHours }: { sensor: SensorForec
 
 const COLORS = { measured: "#2563eb", expected: "#c2410c", limit: "#405149" };
 const PAD = { left: 44, right: 14, top: 14, bottom: 28 };
+const LABEL_HEIGHT = 22;
 const PLOT_HEIGHT = 190;
 
 type Spot = { time: number; value: number };
@@ -469,7 +470,11 @@ function ForecastChart({ sensor }: { sensor: SensorForecast }) {
   const high = Math.ceil((Math.max(...values) + step * 0.1) / step) * step;
 
   const plotWidth = Math.max(0, width - PAD.left - PAD.right);
-  const bottom = PAD.top + PLOT_HEIGHT;
+  // The newest forecast is named above the plot, where no line can run through the words.
+  const { expected } = sensor;
+  const expectedLabel = expected && `${formatMoment(expected.at)} คาดว่า`;
+  const top = PAD.top + (expected ? LABEL_HEIGHT : 0);
+  const bottom = top + PLOT_HEIGHT;
   const x = (time: number) => PAD.left + ((time - start) / (end - start)) * plotWidth;
   const y = (value: number) => bottom - ((value - low) / (high - low)) * PLOT_HEIGHT;
 
@@ -511,12 +516,12 @@ function ForecastChart({ sensor }: { sensor: SensorForecast }) {
             width={width}
             height={bottom + PAD.bottom}
             role="img"
-            aria-label={`กราฟความชื้นดิน 7 วันล่าสุดของ ${sensor.display_name} เทียบกับค่าที่คาดไว้ และค่าที่คาดสำหรับ 24 ชั่วโมงข้างหน้า`}
+            aria-label={`กราฟความชื้นดิน 7 วันล่าสุดของ ${sensor.display_name} เทียบกับค่าที่คาดไว้${expected ? ` ${expectedLabel} ${percent(expected.value)}` : ""}`}
             onPointerMove={follow}
             onPointerDown={follow}
             onPointerLeave={() => setPointed(null)}
           >
-            {newest < end && <rect x={x(newest)} y={PAD.top} width={x(end) - x(newest)} height={PLOT_HEIGHT} fill="var(--canvas-muted)" />}
+            {newest < end && <rect x={x(newest)} y={top} width={x(end) - x(newest)} height={PLOT_HEIGHT} fill="var(--canvas-muted)" />}
             {scale.map((value) => (
               <g key={value}>
                 <line x1={PAD.left} x2={width - PAD.right} y1={y(value)} y2={y(value)} stroke="var(--line)" />
@@ -529,7 +534,7 @@ function ForecastChart({ sensor }: { sensor: SensorForecast }) {
               </text>
             ))}
             {newest < end && plotWidth > 420 && (
-              <text x={x(end) - 6} y={PAD.top + 14} textAnchor="end">24 ชั่วโมงข้างหน้า</text>
+              <text x={x(end) - 6} y={top + 14} textAnchor="end">24 ชั่วโมงข้างหน้า</text>
             )}
             {stretches.filter((s) => s.length > 1).map((s) => (
               <path
@@ -542,10 +547,16 @@ function ForecastChart({ sensor }: { sensor: SensorForecast }) {
             {showLimit && <line x1={PAD.left} x2={width - PAD.right} y1={y(limit)} y2={y(limit)} stroke={COLORS.limit} />}
             <path d={linePath(measured, HOUR, x, y)} fill="none" stroke={COLORS.measured} strokeWidth="2" strokeLinejoin="round" />
             <path d={linePath(line, 3 * HOUR, x, y)} fill="none" stroke={COLORS.expected} strokeWidth="2" strokeDasharray="5 3" strokeLinejoin="round" />
-            {sensor.expected && <circle cx={x(Date.parse(sensor.expected.at))} cy={y(sensor.expected.value)} r="4.5" fill={COLORS.expected} stroke="#fff" strokeWidth="2" />}
+            {expected && (
+              <g>
+                <text x={width - PAD.right} y={PAD.top} textAnchor="end">{expectedLabel} <tspan fontWeight="700">{percent(expected.value)}</tspan></text>
+                <line x1={x(Date.parse(expected.at))} x2={x(Date.parse(expected.at))} y1={PAD.top + 6} y2={y(expected.value)} stroke={COLORS.expected} />
+                <circle cx={x(Date.parse(expected.at))} cy={y(expected.value)} r="4.5" fill={COLORS.expected} stroke="#fff" strokeWidth="2" />
+              </g>
+            )}
             {moment !== null && (
               <g pointerEvents="none">
-                <line x1={x(moment)} x2={x(moment)} y1={PAD.top} y2={bottom} stroke="var(--ink-500)" />
+                <line x1={x(moment)} x2={x(moment)} y1={top} y2={bottom} stroke="var(--ink-500)" />
                 {pointedMeasured && <circle cx={x(pointedMeasured.time)} cy={y(pointedMeasured.value)} r="4.5" fill={COLORS.measured} stroke="#fff" strokeWidth="2" />}
                 {pointedExpected && <circle cx={x(pointedExpected.time)} cy={y(pointedExpected.value)} r="4.5" fill={COLORS.expected} stroke="#fff" strokeWidth="2" />}
               </g>
@@ -555,7 +566,7 @@ function ForecastChart({ sensor }: { sensor: SensorForecast }) {
         {moment !== null && (
           <div
             className="soil-forecast__tooltip"
-            style={x(moment) > width / 2 ? { right: width - x(moment) + 10 } : { left: x(moment) + 10 }}
+            style={{ top, ...(x(moment) > width / 2 ? { right: width - x(moment) + 10 } : { left: x(moment) + 10 }) }}
           >
             <span>{new Date(moment).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span>
             {pointedMeasured && <span><i style={{ background: COLORS.measured }} />วัดได้ <strong>{percent(pointedMeasured.value)}</strong></span>}
