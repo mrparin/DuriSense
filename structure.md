@@ -606,15 +606,13 @@ Production inbound port policy:
 
 ### Phase 1: Foundation และ Vertical Slice
 
-แบ่งการส่งมอบเป็น milestone เพื่อสะท้อนสถานะจริง โดยไม่เปลี่ยนขอบเขต Phase หลัก:
+แบ่งการส่งมอบเป็น milestone โดยไม่เปลี่ยนขอบเขต Phase หลัก สถานะล่าสุด สิ่งที่ยังขาด และ Definition of Done ดูที่ [ROADMAP](./docs/ROADMAP.md) ที่เดียว:
 
-- **Phase 1A Frontend Foundation — เสร็จแล้ว:** scaffold, design tokens, Landing/About/Guide และ Authentication UI simulation
-- **Phase 1B Identity and Isolation — เสร็จแล้ว:** backend identity/session/activation, encrypted SMTP outbox, Admin approval UI, MFA lifecycle, RBAC และ tenant isolation ผ่านการทดสอบ
-- **Phase 1C Farm and Device Registry — กำลังดำเนินการ:** Farm/Plot/Station/Sensor registry, farm membership permission matrix, assignment history, credential rotation และ decommission ทำงานแล้ว เหลือ calibration metadata, edit/archive UI และ browser regression ให้ครบ
-- **Phase 1D Telemetry Vertical Slice — ยังไม่เริ่ม:** MQTT ingestion, TimescaleDB, Simulator และ Farmer dashboard
-- **Phase 1E Relay and Admin Vertical Slice — ยังไม่เริ่ม:** Relay ACK/reported state, audit และ offline alert โดยต่อยอด Admin workspace จาก Phase 1B
-
-สถานะละเอียดและ Definition of Done อยู่ใน `docs/ROADMAP.md`
+- **Phase 1A Frontend Foundation:** scaffold, design tokens, Landing/About/Guide และ Authentication UI simulation
+- **Phase 1B Identity and Isolation:** backend identity/session/activation, encrypted SMTP outbox, Admin approval UI, MFA lifecycle, RBAC และ tenant isolation
+- **Phase 1C Farm and Device Registry:** Farm/Plot/Station/Sensor registry, farm membership permission matrix, assignment history, credential rotation, decommission, calibration metadata และ edit/archive UI
+- **Phase 1D Telemetry Vertical Slice:** MQTT ingestion, TimescaleDB, Simulator และ Farmer dashboard
+- **Phase 1E Relay and Admin Vertical Slice:** Relay ACK/reported state, audit และ offline alert โดยต่อยอด Admin workspace จาก Phase 1B
 
 - Landing page, Register, email verification และ Admin approval workflow
 - Authentication, role, tenant/farm isolation และสถานะบัญชี

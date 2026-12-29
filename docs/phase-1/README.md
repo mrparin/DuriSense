@@ -28,20 +28,20 @@
 
 ## สถานะ
 
-ชุดเอกสารออกแบบ, Phase 1A Frontend Foundation, Phase 1B Identity and Isolation, Phase 1C Farm and Device Registry, Phase 1D Telemetry Processing, และ Phase 1E Relay Control & Activity Tracking เสร็จสมบูรณ์แล้ว 100%
-ระบบมี FastAPI, PostgreSQL migration, Mosquitto MQTT Broker, Ingestion Engine, Field Simulator, Telemetry Dashboards, Relay Control Center, และ Farm Activity Journal ที่ทำงานจริง 100%
-สถานะ implementation ล่าสุดติดตามใน `docs/ROADMAP.md`
+ชุดเอกสารออกแบบ, Phase 1A Frontend Foundation, Phase 1B Identity and Isolation, Phase 1C Farm and Device Registry, Phase 1D Telemetry Processing, และ Phase 1E Relay Control & Activity Tracking ใช้งานได้แล้ว บางข้อกำหนดยังไม่ครบ
+ระบบมี FastAPI, PostgreSQL migration, Mosquitto MQTT Broker, Ingestion Engine, Field Simulator, Telemetry Dashboards, Relay Control Center, และ Farm Activity Journal
+สถานะล่าสุดและสิ่งที่ยังขาดติดตามใน [ROADMAP](../ROADMAP.md)
 
 ## ลำดับการดำเนินงาน
 
 เลข Phase ใช้ตาม `structure.md` และแตก milestone ภายใน Phase 1 เพื่อให้ติดตามงานได้จริง:
 
-1. Phase 1A: Frontend Foundation — เสร็จแล้ว
-2. Phase 1B: Account activation, Admin approval และ tenant isolation — เสร็จแล้ว
-3. Phase 1C: Farm, Plot, Weather Station, Soil Sensor, Calibration และ assignment history — เสร็จแล้ว
-4. Phase 1D: MQTT ingestion, TimescaleDB, Simulator, Telemetry Dashboard & Interactive Charts — เสร็จแล้ว
-5. Phase 1E: Relay Control Center, MQTT Commands, Pulse Timers & Farm Activity Journal — เสร็จแล้ว
-6. Phase 2: Alert Rules & Field Operations — ถัดไป
+1. Phase 1A: Frontend Foundation
+2. Phase 1B: Account activation, Admin approval และ tenant isolation
+3. Phase 1C: Farm, Plot, Weather Station, Soil Sensor, Calibration และ assignment history
+4. Phase 1D: MQTT ingestion, Simulator, Telemetry Dashboard & Interactive Charts
+5. Phase 1E: Relay Control Center, MQTT Commands, Pulse Timers & Farm Activity Journal
+6. Phase 2: Alert Rules & Field Operations
 7. Phase 3: Research and Automation — dataset governance, analytics และ safe automation
 
 สถานะล่าสุดและ Definition of Done อยู่ที่ [Canonical Roadmap](../ROADMAP.md)
