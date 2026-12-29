@@ -28,7 +28,7 @@ from app.domains.research.models import ResearchConsent, ResearchDataset
 from app.domains.telemetry.derived import calculate_vpd_kpa
 from app.domains.telemetry.models import DeviceHealthHistory, SensorReading
 
-SCHEMA_VERSION = "1.0"
+SCHEMA_VERSION = "1.1"
 VPD_FORMULA = "Tetens 1.0: 0.61078 * exp(17.27*T / (T+237.3)) * (1 - RH/100)"
 
 # Days and hours follow the clock in Thailand, which has no daylight saving time.
@@ -74,7 +74,7 @@ DATA_HEADERS = [
 PLACE_HEADERS = ["farm", "plot", "province", "variety", "area_rai_range"]
 DEVICE_HEADERS = ["device", "farm", "kind", "sensor_type", "firmware_versions"]
 INSTALLATION_HEADERS = ["sensor", "station", "plot", "depth_cm", "from_utc", "to_utc"]
-CALIBRATION_HEADERS = ["sensor", "calibrated_at_utc", "formula", "scale", "offset"]
+CALIBRATION_HEADERS = ["sensor", "metric", "calibrated_at_utc", "formula", "scale", "offset"]
 DICTIONARY = [
     ["time_local", "เวลาเริ่มของช่วง ตามเวลาประเทศไทย (+07:00)"],
     ["time_utc", "เวลาเดียวกันในเวลาสากล (UTC)"],
@@ -316,20 +316,20 @@ async def _add_provenance(
         ])
 
     # The calibration in force at the start matters as much as the ones made during the period.
-    in_force: set[UUID] = set()
+    in_force: set[tuple[UUID, str]] = set()
     for record in await db.scalars(
         select(CalibrationRecord)
         .where(CalibrationRecord.sensor_id.in_(sensors), CalibrationRecord.calibrated_at < end)
         .order_by(CalibrationRecord.calibrated_at.desc())
     ):
-        if record.sensor_id in in_force:
-            continue
-        if _utc(record.calibrated_at) <= start:
-            in_force.add(record.sensor_id)
-        content.calibrations.append([
-            name("sensor", record.sensor_id), _iso(record.calibrated_at), "LINEAR",
-            1.0 if record.scale_factor is None else record.scale_factor, record.offset_value or 0.0,
-        ])
+        for metric in record.metric_keys:
+            if (record.sensor_id, metric) in in_force:
+                continue
+            if _utc(record.calibrated_at) <= start:
+                in_force.add((record.sensor_id, metric))
+            content.calibrations.append([
+                name("sensor", record.sensor_id), metric, _iso(record.calibrated_at), "LINEAR", *record.formula,
+            ])
 
 
 def build_file(dataset: ResearchDataset, content: DatasetContent, file_format: str, made_at: datetime, test_system: bool) -> tuple[bytes, str]:

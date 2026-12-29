@@ -185,6 +185,7 @@ async def ensure_demo_devices(db: AsyncSession):
                         farm_id=farm.id,
                         sensor_id=sensor.id,
                         operator_id=user_id,
+                        metric_key="soil_moisture",
                         formula_type="LINEAR",
                         scale_factor=1.02,
                         offset_value=-0.10,

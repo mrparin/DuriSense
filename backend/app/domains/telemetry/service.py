@@ -12,7 +12,7 @@ from app.domains.alerts.models import AlertEvent, AlertRule, AlertSeverity, Aler
 from app.domains.identity.models import RoleCode, User
 from app.domains.registry.access import check_farm_access
 from app.domains.registry.models import (
-    CalibrationRecord, Device, DeviceKind, DeviceStatus, Farm, GrowthStage, Plot,
+    CalibratedMetric, CalibrationRecord, Device, DeviceKind, DeviceStatus, Farm, GrowthStage, Plot,
     SensorAssignment,
 )
 from app.domains.telemetry import forecast, watering
@@ -125,7 +125,7 @@ def determine_device_health_status(
     timeout_seconds: int = 3600,
 ) -> str:
     if not last_seen:
-        return "OFFLINE"
+        return "NEVER_SEEN"
     silence = now_utc() - last_seen
     if silence.total_seconds() > timeout_seconds:
         return "OFFLINE"
@@ -220,6 +220,8 @@ async def get_latest_telemetry(db: AsyncSession, farm_id: UUID, user: User) -> L
     of_stations = await latest_readings(db, farm.tenant_id, farm_id, [st.id for st in stations], since, weather=True)
     of_sensors = await latest_readings(db, farm.tenant_id, farm_id, [s.id for s in sensors], since, weather=False)
     health_of = await latest_health(db, [st.id for st in stations])
+    # Silent for longer than the readings above go back is not the same as never heard of.
+    earlier = await last_reading_times(db, [st.id for st in stations if not of_stations.get(st.id)])
     has_gauge = any(r.metric_key == RAIN_COUNTER for readings in of_stations.values() for r in readings)
     rain_of = await _recent_rain(db, farm, now_utc()) if has_gauge else {}
 
@@ -227,13 +229,14 @@ async def get_latest_telemetry(db: AsyncSession, farm_id: UUID, user: User) -> L
     station_summaries: list[StationTelemetrySummary] = []
     for st in stations:
         readings = of_stations.get(st.id, [])
-        last_seen = max((as_utc(r.observed_at) for r in readings), default=None)
+        last_seen = max((as_utc(r.observed_at) for r in readings), default=earlier.get(st.id))
 
         health = health_of.get(st.id)
         batt_pct = health.battery_pct if health else None
         rssi = health.rssi_dbm if health else None
         metrics = _metric_values(readings)
-        st_status = determine_device_health_status(last_seen, batt_pct, rssi)
+        last_heard = last_seen or (as_utc(health.recorded_at) if health else None)
+        st_status = determine_device_health_status(last_heard, batt_pct, rssi)
 
         station_summaries.append(StationTelemetrySummary(
             station_id=st.id,
@@ -399,10 +402,9 @@ async def _comparable_since(db: AsyncSession, sensor_ids: list[UUID]) -> dict[UU
         select(CalibrationRecord).where(CalibrationRecord.sensor_id.in_(sensor_ids))
         .order_by(CalibrationRecord.calibrated_at)
     ):
-        formula = (
-            1.0 if record.scale_factor is None else record.scale_factor,
-            0.0 if record.offset_value is None else record.offset_value,
-        )
+        if CalibratedMetric.SOIL_MOISTURE.value not in record.metric_keys:
+            continue
+        formula = record.formula
         if formula != formula_of.get(record.sensor_id, (1.0, 0.0)):
             at = as_utc(record.calibrated_at)
             since[record.sensor_id] = max(at, since.get(record.sensor_id, at))
@@ -695,6 +697,7 @@ async def get_farm_health_summary(
     online_count = 0
     degraded_count = 0
     offline_count = 0
+    never_seen_count = 0
     low_battery_count = 0
     weak_signal_count = 0
 
@@ -712,6 +715,8 @@ async def get_farm_health_summary(
             online_count += 1
         elif status == "DEGRADED":
             degraded_count += 1
+        elif status == "NEVER_SEEN":
+            never_seen_count += 1
         else:
             offline_count += 1
 
@@ -766,6 +771,7 @@ async def get_farm_health_summary(
         online_stations=online_count,
         degraded_stations=degraded_count,
         offline_stations=offline_count,
+        never_seen_stations=never_seen_count,
         low_battery_count=low_battery_count,
         weak_signal_count=weak_signal_count,
         stations=station_summaries,
@@ -1018,6 +1024,10 @@ async def check_farm_offline_devices(
             monitoring_since or datetime.min.replace(tzinfo=timezone.utc),
         )
         silent_seconds = (now - silent_since).total_seconds()
+        if last_seen is None:
+            title, reason = "ยังไม่เคยส่งข้อมูล", "ยังไม่เคยส่งข้อมูลเข้ามา รอมาแล้ว"
+        else:
+            title, reason = "ขาดการติดต่อ", "ไม่ได้ส่งข้อมูลมา"
         for rule in rules:
             limit_seconds = max(60, rule.duration_seconds) if rule.duration_seconds else timeout_seconds
             event = open_events.get((rule.id, st.id))
@@ -1042,8 +1052,8 @@ async def check_farm_offline_devices(
                 severity=rule.severity or AlertSeverity.CRITICAL,
                 state=AlertState.OPEN,
                 triggered_value=round(silent_seconds / 60.0, 1),
-                title=f"สถานี {st.device_code} ขาดการติดต่อ",
-                message=f"{st.display_name} ไม่ได้ส่งข้อมูลมา {format_duration_th(silent_seconds)} (แจ้งเตือนเมื่อเกิน {format_duration_th(limit_seconds)})",
+                title=f"สถานี {st.device_code} {title}",
+                message=f"{st.display_name} {reason} {format_duration_th(silent_seconds)} (แจ้งเตือนเมื่อเกิน {format_duration_th(limit_seconds)})",
                 created_at=now,
             ))
             alerts_triggered += 1

@@ -622,6 +622,7 @@ async def create_calibration(
         sensor_id=device.id,
         operator_id=auth.user.id,
         calibrated_at=as_utc(payload.calibrated_at),
+        metric_key=payload.metric_key.value,
         formula_type=clean(payload.formula_type) or "LINEAR",
         offset_value=payload.offset_value,
         scale_factor=payload.scale_factor,
@@ -638,7 +639,7 @@ async def create_calibration(
         cal.id,
         actor_id=auth.user.id,
         tenant_id=farm.tenant_id,
-        detail={"sensor_id": str(sensor_id), "formula_type": cal.formula_type, "offset": payload.offset_value, "scale": payload.scale_factor},
+        detail={"sensor_id": str(sensor_id), "metric_key": cal.metric_key, "formula_type": cal.formula_type, "offset": payload.offset_value, "scale": payload.scale_factor},
     )
     await db.commit()
     return cal

@@ -97,10 +97,13 @@ async def measure(farm_id, readings, *, province=None, variety="หมอนท�
         db.add(DeviceHealthHistory(
             tenant_id=farm.tenant_id, station_id=station.id, firmware_version="2.2.0", status="ONLINE", recorded_at=thai(2, 1)
         ))
-        for when, scale in ((thai(1, 0) - timedelta(days=90), 9.0), (thai(1, 0) - timedelta(days=5), 1.1), (thai(3, 0), 1.2)):
+        for when, scale, metric in (
+            (thai(1, 0) - timedelta(days=90), 9.0, None), (thai(1, 0) - timedelta(days=5), 1.1, "soil_moisture"),
+            (thai(1, 0) - timedelta(days=4), 1.3, "soil_ph"), (thai(3, 0), 1.2, "soil_moisture"),
+        ):
             db.add(CalibrationRecord(
                 tenant_id=farm.tenant_id, farm_id=farm.id, sensor_id=sensor.id, operator_id=owner.id,
-                calibrated_at=when, scale_factor=scale, offset_value=0.5, notes="ผู้สอบเทียบลับ",
+                calibrated_at=when, metric_key=metric, scale_factor=scale, offset_value=0.5, notes="ผู้สอบเทียบลับ",
             ))
         db.add(SensorAssignment(
             tenant_id=farm.tenant_id, farm_id=farm.id, plot_id=plot.id, sensor_id=sensor.id, station_id=station.id,
@@ -182,8 +185,10 @@ async def test_a_file_has_averages_and_provenance_but_no_identity(client):
     devices = {row["kind"]: row for row in content["devices"]}
     assert (devices["station"]["device"], devices["station"]["firmware_versions"]) == (first["station"], "2.2.0")
     assert (devices["sensor"]["device"], devices["sensor"]["firmware_versions"]) == (first["sensor"], "")
-    # The one from 90 days earlier was already replaced when the period started.
-    assert [row["scale"] for row in content["calibrations"]] == ["1.1", "1.2"]
+    # The one from 90 days earlier was for all three values. Only that of EC was not replaced before the period started.
+    assert sorted((row["metric"], row["scale"]) for row in content["calibrations"]) == [
+        ("soil_ec", "9.0"), ("soil_moisture", "1.1"), ("soil_moisture", "1.2"), ("soil_ph", "1.3"),
+    ]
     installed = content["installations"][0]
     assert (installed["sensor"], installed["depth_cm"], installed["from_utc"], installed["to_utc"]) == (
         first["sensor"], "30.0", "2026-12-31T17:00:00Z", ""

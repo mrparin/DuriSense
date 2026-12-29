@@ -104,8 +104,8 @@ def test_device_health_status_determination():
 
     now = now_utc()
 
-    # 1. No last_seen -> OFFLINE
-    assert determine_device_health_status(None) == "OFFLINE"
+    # 1. Never sent anything: a new station, not one that broke
+    assert determine_device_health_status(None) == "NEVER_SEEN"
 
     # 2. Last seen > timeout (3600s) -> OFFLINE
     assert determine_device_health_status(now - timedelta(seconds=3700)) == "OFFLINE"

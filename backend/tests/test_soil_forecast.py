@@ -313,15 +313,18 @@ async def test_history_starts_again_after_moving_or_calibrating(orchard):
     await orchard.measure(drying_soil(HISTORY, last_wetting_ago=60))
     assert (await orchard.forecast())["status"] == "READY"
 
-    async def calibrate(days_ago: int, scale: float):
+    async def calibrate(days_ago: int, scale: float, metric: str = "soil_moisture"):
         response = await orchard.post(
             f"soil-sensors/{orchard.sensor_id}/calibrations", calibrated_at=(NOW - timedelta(days=days_ago)).isoformat(),
-            formula_type="LINEAR", scale_factor=scale, offset_value=0,
+            metric_key=metric, formula_type="LINEAR", scale_factor=scale, offset_value=0,
         )
         assert response.status_code == 201, response.text
 
     # Checked without a change of the formula: the values stay comparable.
     await calibrate(9, 1.0)
+    # Nor does a pH or EC liquid change anything about the moisture.
+    await calibrate(5, 1.3, "soil_ph")
+    await calibrate(4, 0.8, "soil_ec")
     assert (await orchard.forecast())["status"] == "READY"
     await calibrate(3, 1.1)
     result = await orchard.forecast()

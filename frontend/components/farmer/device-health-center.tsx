@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
-import { DEVICE_STATUS_LABELS, SENSOR_TYPE_LABELS } from "./device-labels";
+import { DEVICE_STATUS_LABELS, SENSOR_TYPE_LABELS, statusColors } from "./device-labels";
 
 export type Farm = { id: string; name: string };
 
@@ -29,7 +29,7 @@ export type StationHealthSummary = {
   display_name: string;
   plot_id: string | null;
   plot_name: string | null;
-  status: string; // "ONLINE" | "DEGRADED" | "OFFLINE"
+  status: string; // "ONLINE" | "DEGRADED" | "OFFLINE" | "NEVER_SEEN"
   battery_pct: number | null;
   battery_status: string; // "GOOD" | "FAIR" | "LOW" | "CRITICAL" | "UNKNOWN"
   rssi_dbm: number | null;
@@ -56,6 +56,7 @@ export type FarmHealthSummary = {
   online_stations: number;
   degraded_stations: number;
   offline_stations: number;
+  never_seen_stations: number;
   low_battery_count: number;
   weak_signal_count: number;
   stations: StationHealthSummary[];
@@ -703,6 +704,7 @@ export function DeviceHealthCenter({
               </div>
               <div style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>
                 ไม่ได้ส่งข้อมูลเกิน 1 ชั่วโมง
+                {summary && summary.never_seen_stations > 0 && ` ไม่นับ ${summary.never_seen_stations} สถานีที่ยังไม่เคยส่งข้อมูล`}
               </div>
             </div>
 
@@ -798,8 +800,7 @@ export function DeviceHealthCenter({
                 }}
               >
                 {summary.stations.map((st) => {
-                  const isOnline = st.status === "ONLINE";
-                  const isDegraded = st.status === "DEGRADED";
+                  const tone = statusColors(st.status);
 
                   const battPct = st.battery_pct ?? null;
                   const battColor =
@@ -860,9 +861,9 @@ export function DeviceHealthCenter({
                             borderRadius: "999px",
                             whiteSpace: "nowrap",
                             flexShrink: 0,
-                            background: isOnline ? "#dcfce7" : isDegraded ? "#fef3c7" : "#fee2e2",
-                            color: isOnline ? "#166534" : isDegraded ? "#92400e" : "#991b1b",
-                            border: `1px solid ${isOnline ? "#86efac" : isDegraded ? "#fde68a" : "#fca5a5"}`,
+                            background: tone.background,
+                            color: tone.color,
+                            border: `1px solid ${tone.border}`,
                           }}
                         >
                           <span
@@ -870,7 +871,7 @@ export function DeviceHealthCenter({
                               width: 8,
                               height: 8,
                               borderRadius: "50%",
-                              background: isOnline ? "#16a34a" : isDegraded ? "#d97706" : "#dc2626",
+                              background: tone.dot,
                             }}
                           />
                           {DEVICE_STATUS_LABELS[st.status] ?? st.status}
@@ -948,10 +949,9 @@ export function DeviceHealthCenter({
                           <span>ส่งข้อมูลล่าสุด: </span>
                           <span style={{ fontWeight: 600, color: "var(--text-primary)" }}>
                             {st.last_seen
-                              ? new Date(st.last_seen).toLocaleTimeString("th-TH", {
-                                  hour: "2-digit",
-                                  minute: "2-digit",
-                                  second: "2-digit",
+                              ? new Date(st.last_seen).toLocaleString("th-TH", {
+                                  dateStyle: "short",
+                                  timeStyle: "short",
                                 })
                               : "ยังไม่เคยส่ง"}
                           </span>
@@ -1024,7 +1024,7 @@ export function DeviceHealthCenter({
                   </thead>
                   <tbody>
                     {summary.sensors.map((s) => {
-                      const isOnline = s.status === "ONLINE";
+                      const tone = statusColors(s.status);
                       return (
                         <tr key={s.sensor_id} style={{ borderBottom: "1px solid var(--border-subtle)" }}>
                           <td style={{ padding: "0.75rem 1rem", fontWeight: 700, color: "var(--brand-700)" }}>
@@ -1061,8 +1061,8 @@ export function DeviceHealthCenter({
                                 borderRadius: "999px",
                                 whiteSpace: "nowrap",
                                 flexShrink: 0,
-                                background: isOnline ? "#dcfce7" : "#fee2e2",
-                                color: isOnline ? "#166534" : "#991b1b",
+                                background: tone.background,
+                                color: tone.color,
                               }}
                             >
                               <span
@@ -1070,7 +1070,7 @@ export function DeviceHealthCenter({
                                   width: 6,
                                   height: 6,
                                   borderRadius: "50%",
-                                  background: isOnline ? "#16a34a" : "#dc2626",
+                                  background: tone.dot,
                                 }}
                               />
                               {DEVICE_STATUS_LABELS[s.status] ?? s.status}
@@ -1575,19 +1575,8 @@ export function DeviceHealthCenter({
                     style={{
                       padding: "1rem",
                       borderRadius: "10px",
-                      background:
-                        healthDetail.status === "ONLINE"
-                          ? "#dcfce7"
-                          : healthDetail.status === "DEGRADED"
-                          ? "#fef3c7"
-                          : "#fee2e2",
-                      border: `1px solid ${
-                        healthDetail.status === "ONLINE"
-                          ? "#86efac"
-                          : healthDetail.status === "DEGRADED"
-                          ? "#fde68a"
-                          : "#fca5a5"
-                      }`,
+                      background: statusColors(healthDetail.status).background,
+                      border: `1px solid ${statusColors(healthDetail.status).border}`,
                       display: "flex",
                       justifyContent: "space-between",
                       alignItems: "center",
@@ -1611,19 +1600,10 @@ export function DeviceHealthCenter({
                         whiteSpace: "nowrap",
                         flexShrink: 0,
                         background: "#ffffff",
-                        color:
-                          healthDetail.status === "ONLINE"
-                            ? "#166534"
-                            : healthDetail.status === "DEGRADED"
-                            ? "#92400e"
-                            : "#991b1b",
+                        color: statusColors(healthDetail.status).color,
                       }}
                     >
-                      {healthDetail.status === "ONLINE"
-                        ? "🟢 ทำงานปกติ"
-                        : healthDetail.status === "DEGRADED"
-                        ? "🟡 ควรตรวจสอบ"
-                        : "🔴 ขาดการติดต่อ"}
+                      {DEVICE_STATUS_LABELS[healthDetail.status] ?? healthDetail.status}
                     </span>
                   </div>
 

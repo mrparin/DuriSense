@@ -157,7 +157,7 @@ export function TelemetryDashboard() {
   const [forecastReloads, setForecastReloads] = useState(0);
 
   // Time Series States
-  const [selectedMetric, setSelectedMetric] = useState<string>("soil_moisture");
+  const [chosenChart, setChosenChart] = useState<{ metric: string; farmId: string; plotId: string } | null>(null);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
   const [timeRange, setTimeRange] = useState<"24h" | "7d" | "30d">("24h");
   const [seriesInterval, setSeriesInterval] = useState<"auto" | "raw" | "5m" | "15m" | "1h" | "1d">("auto");
@@ -165,16 +165,6 @@ export function TelemetryDashboard() {
   const [seriesError, setSeriesError] = useState("");
   const [error, setError] = useState("");
   const chartRef = useRef<HTMLElement>(null);
-
-  // Determine effective downsample interval
-  const isRainChart = selectedMetric === "rainfall_mm";
-  const effectiveInterval = useMemo(() => {
-    if (seriesInterval !== "auto") return seriesInterval;
-    // Growers think of rain per hour and per day.
-    if (timeRange === "24h") return isRainChart ? "1h" : "15m";
-    if (timeRange === "7d") return isRainChart ? "1d" : "1h";
-    return "1d";
-  }, [seriesInterval, timeRange, isRainChart]);
 
   // Load farms
   useEffect(() => {
@@ -250,6 +240,23 @@ export function TelemetryDashboard() {
     if (selectedPlotId === "all") return telemetry.sensors;
     return telemetry.sensors.filter((s) => s.plot_id === selectedPlotId);
   }, [telemetry, selectedPlotId]);
+
+  // Start with a chart that has something to show. A soil value chosen here is kept, one chosen in another place is not.
+  const onlyAirHere = telemetry?.farm_id === farmId && filteredStations.length > 0 && filteredSensors.length === 0;
+  const chosenHere = chosenChart?.farmId === farmId && chosenChart.plotId === selectedPlotId;
+  const chosenMetric = chosenChart && (chosenHere || !onlyAirHere || !chosenChart.metric.startsWith("soil_")) ? chosenChart.metric : null;
+  const selectedMetric = chosenMetric ?? (onlyAirHere ? AIR_CHART.metric : "soil_moisture");
+  const setSelectedMetric = (metric: string) => setChosenChart({ metric, farmId, plotId: selectedPlotId });
+
+  // Determine effective downsample interval
+  const isRainChart = selectedMetric === "rainfall_mm";
+  const effectiveInterval = useMemo(() => {
+    if (seriesInterval !== "auto") return seriesInterval;
+    // Growers think of rain per hour and per day.
+    if (timeRange === "24h") return isRainChart ? "1h" : "15m";
+    if (timeRange === "7d") return isRainChart ? "1d" : "1h";
+    return "1d";
+  }, [seriesInterval, timeRange, isRainChart]);
 
   // Devices that measure the selected metric, within the plot filter
   const isSoilMetric = selectedMetric.startsWith("soil_");
@@ -472,7 +479,7 @@ export function TelemetryDashboard() {
                             <Battery style={{ width: 16 }} /> {station.battery_pct}%
                           </span>
                         )}
-                        <span className={`registry-status ${station.status === "ONLINE" ? "registry-status--active" : "registry-status--off"}`}>
+                        <span className={`registry-status ${station.status === "ONLINE" ? "registry-status--active" : station.status === "NEVER_SEEN" ? "" : "registry-status--off"}`}>
                           {DEVICE_STATUS_LABELS[station.status] ?? "ไม่มีข้อมูล"}
                         </span>
                       </div>

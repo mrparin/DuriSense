@@ -183,6 +183,12 @@ class DecommissionRecord(IdMixin, Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
 
 
+class CalibratedMetric(str, enum.Enum):
+    SOIL_MOISTURE = "soil_moisture"
+    SOIL_EC = "soil_ec"
+    SOIL_PH = "soil_ph"
+
+
 class CalibrationRecord(IdMixin, Base):
     __tablename__ = "calibration_records"
 
@@ -191,9 +197,23 @@ class CalibrationRecord(IdMixin, Base):
     sensor_id: Mapped[UUID] = mapped_column(ForeignKey("soil_sensors.device_id", ondelete="RESTRICT"), index=True)
     operator_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), index=True)
     calibrated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    # Empty on records from before each value had its own: those count for all of them.
+    metric_key: Mapped[str | None] = mapped_column(String(32))
     formula_type: Mapped[str | None] = mapped_column(String(50), default="LINEAR")
     offset_value: Mapped[float | None] = mapped_column(Float, default=0.0)
     scale_factor: Mapped[float | None] = mapped_column(Float, default=1.0)
     temperature_compensation: Mapped[bool] = mapped_column(Boolean, default=False)
     notes: Mapped[str | None] = mapped_column(Text)
+
+    @property
+    def metric_keys(self) -> tuple[str, ...]:
+        return (self.metric_key,) if self.metric_key else tuple(metric.value for metric in CalibratedMetric)
+
+    @property
+    def formula(self) -> tuple[float, float]:
+        """(scale, offset) of scale x raw + offset."""
+        return (
+            1.0 if self.scale_factor is None else self.scale_factor,
+            0.0 if self.offset_value is None else self.offset_value,
+        )
 

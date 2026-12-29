@@ -402,6 +402,33 @@ async def add_station_that_never_reported(orchard, client) -> str:
     return response.json()["id"]
 
 
+async def test_a_new_station_is_not_shown_as_one_that_went_silent(orchard, client):
+    farm, headers = orchard["farm"], orchard["headers"]
+    never = await add_station_that_never_reported(orchard, client)
+    silent, only_health = [
+        (await client.post("/api/v1/weather-stations", headers=headers, json={
+            "farm_id": str(farm), "plot_id": str(orchard["plots"][0]), "device_code": code, "display_name": code, "model": "WS",
+        })).json()["id"] for code in ("WS-SUM-OLD", "WS-SUM-HEALTH")
+    ]
+    tenant, long_ago = orchard["rows"][0].tenant_id, NOW - timedelta(days=14)  # further back than the page reads values
+    async with SessionLocal() as db:
+        db.add(SensorReading(
+            tenant_id=tenant, farm_id=farm, station_id=UUID(silent), publisher_type="WEATHER_STATION",
+            metric_key="air_temperature", unit="degC", quality="valid", raw_value=30.0, observed_at=long_ago, received_at=long_ago,
+        ))
+        db.add(DeviceHealthHistory(tenant_id=tenant, station_id=UUID(only_health), battery_pct=80.0, recorded_at=NOW))
+        await db.commit()
+
+    latest = (await client.get(f"/api/v1/farms/{farm}/telemetry/latest")).json()["stations"]
+    summary = (await client.get(f"/api/v1/farms/{farm}/health/summary")).json()["stations"]
+    expected = {never: "NEVER_SEEN", silent: "OFFLINE", only_health: "ONLINE"}
+    for page in (latest, summary):
+        assert {s["station_id"]: s["status"] for s in page if s["station_id"] in expected} == expected
+    seen = {s["station_id"]: s["last_seen"] for s in latest}
+    assert datetime.fromisoformat(seen[silent]) == long_ago
+    assert seen[never] is seen[only_health] is None  # neither has measured anything
+
+
 async def test_the_device_page_shows_when_each_device_last_reported(orchard, client):
     farm, (first, second), sensors = orchard["farm"], orchard["stations"], orchard["sensors"]
     unused = await add_station_that_never_reported(orchard, client)
@@ -428,12 +455,13 @@ async def test_the_device_page_shows_when_each_device_last_reported(orchard, cli
         silent: long_ago, unused: None,
     }
     page = (await client.get(f"/api/v1/farms/{farm}/health/summary")).json()
+    assert (page["total_stations"], page["online_stations"], page["offline_stations"], page["never_seen_stations"]) == (3, 2, 0, 1)
     shown = {item.get("station_id") or item["sensor_id"]: item for item in (*page["stations"], *page["sensors"])}
     assert shown.keys() == newest.keys()
     for device_id, at in newest.items():
         seen = shown[device_id]["last_seen"]
         assert (seen and datetime.fromisoformat(seen)) == at
-        assert shown[device_id]["status"] == ("ONLINE" if at and at > NOW - timedelta(days=1) else "OFFLINE")
+        assert shown[device_id]["status"] == ("NEVER_SEEN" if at is None else "ONLINE" if at > NOW - timedelta(days=1) else "OFFLINE")
         detail = (await client.get(f"/api/v1/devices/{device_id}/health/detail")).json()
         assert detail["last_seen"] == seen
     assert (shown[str(first)]["battery_pct"], shown[str(second)]["battery_pct"]) == (60.0, None)

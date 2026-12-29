@@ -27,6 +27,12 @@ import { FormEvent, useCallback, useEffect, useState } from "react";
 import { ApiError, apiFetch } from "@/lib/api";
 import { SENSOR_TYPE_LABELS } from "./device-labels";
 
+const CALIBRATED_METRICS: Record<string, string> = {
+  soil_moisture: "ความชื้นดิน",
+  soil_ec: "ค่า EC",
+  soil_ph: "ค่า pH",
+};
+
 const CALIBRATION_LABELS: Record<string, string> = {
   LINEAR: "น้ำยา 2 ค่า",
   OFFSET_ONLY: "น้ำยา 1 ค่า",
@@ -66,6 +72,7 @@ type Calibration = {
   id: string;
   sensor_id: string;
   calibrated_at: string;
+  metric_key: string | null;
   formula_type?: string | null;
   offset_value?: number | null;
   scale_factor?: number | null;
@@ -243,6 +250,7 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
       const cal = await apiFetch<Calibration>(`/soil-sensors/${calibrationSensor.id}/calibrations`, {
         method: "POST",
         body: JSON.stringify({
+          metric_key: form.get("metric_key"),
           formula_type: form.get("formula_type") || "LINEAR",
           offset_value: form.get("offset_value") ? Number(form.get("offset_value")) : 0,
           scale_factor: form.get("scale_factor") ? Number(form.get("scale_factor")) : 1,
@@ -251,7 +259,7 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
         }),
       });
       setCalibrations((current) => [cal, ...current]);
-      setNotice(`บันทึกการสอบเทียบเซนเซอร์ “${calibrationSensor.display_name}” แล้ว`);
+      setNotice(`บันทึกการสอบเทียบ${CALIBRATED_METRICS[cal.metric_key ?? ""] ?? ""}ของเซนเซอร์ “${calibrationSensor.display_name}” แล้ว`);
       (event.target as HTMLFormElement).reset();
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.body.message : "บันทึกการสอบเทียบไม่สำเร็จ");
@@ -383,7 +391,7 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
             <div>
               <p className="eyebrow">สอบเทียบเซนเซอร์</p>
               <h2>การสอบเทียบเซนเซอร์: {calibrationSensor.display_name} ({calibrationSensor.device_code})</h2>
-              <p style={{ color: "var(--ink-600)", margin: "4px 0 0" }}>ปรับค่าที่เซนเซอร์อ่านได้ให้ตรงกับค่าจริงของสารมาตรฐาน</p>
+              <p style={{ color: "var(--ink-600)", margin: "4px 0 0" }}>ปรับค่าที่เซนเซอร์อ่านได้ให้ตรงกับค่าจริงของสารมาตรฐาน บันทึกแยกทีละค่า ผลของค่าหนึ่งไม่มีผลกับค่าอื่น</p>
             </div>
             <button className="text-action" type="button" onClick={() => setCalibrationSensor(null)}>ปิด</button>
           </div>
@@ -434,6 +442,7 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
 
           <form className="registry-form registry-form--nested" onSubmit={createCalibration} style={{ marginBottom: "var(--space-6)" }}>
             <div className="registry-form__grid">
+              <div className="form-field"><label htmlFor="cal-metric">ค่าที่สอบเทียบ</label><select id="cal-metric" name="metric_key" required defaultValue=""><option value="" disabled>เลือกค่าที่วัด</option>{Object.entries(CALIBRATED_METRICS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></div>
               <div className="form-field"><label htmlFor="formula-type">สูตรสอบเทียบ</label><select id="formula-type" name="formula_type"><option value="LINEAR">น้ำยา 2 ค่า (y = ax + b)</option><option value="OFFSET_ONLY">น้ำยา 1 ค่า (y = x + b)</option><option value="POLYNOMIAL">พหุนาม</option></select></div>
               <div className="form-field"><label htmlFor="scale-factor">ตัวคูณ (a) <small style={{ color: "var(--ink-500)" }}>(ปกติใช้ 1)</small></label><input id="scale-factor" name="scale_factor" type="number" step="0.0001" defaultValue="1.0" /></div>
               <div className="form-field"><label htmlFor="offset-value">ค่าชดเชย (b) <small style={{ color: "var(--ink-500)" }}>(ค่าน้ำยา - ค่าที่อ่านได้)</small></label><input id="offset-value" name="offset_value" type="number" step="0.0001" defaultValue="0.0" /></div>
@@ -454,7 +463,7 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
                 {calibrations.map((cal) => (
                   <div key={cal.id} style={{ padding: "var(--space-3) var(--space-4)", background: "var(--canvas-soft)", border: "1px solid var(--line)", borderRadius: "var(--radius-sm)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                     <div>
-                      <strong>{new Date(cal.calibrated_at).toLocaleString("th-TH")}</strong> — {CALIBRATION_LABELS[cal.formula_type || "LINEAR"] ?? cal.formula_type} (ตัวคูณ {cal.scale_factor ?? 1}, ค่าชดเชย {cal.offset_value ?? 0})
+                      <strong>{new Date(cal.calibrated_at).toLocaleString("th-TH")}</strong> — {cal.metric_key ? CALIBRATED_METRICS[cal.metric_key] ?? cal.metric_key : "ความชื้นดิน EC และ pH พร้อมกัน"} · {CALIBRATION_LABELS[cal.formula_type || "LINEAR"] ?? cal.formula_type} (ตัวคูณ {cal.scale_factor ?? 1}, ค่าชดเชย {cal.offset_value ?? 0})
                       {cal.notes && <p style={{ margin: "2px 0 0", color: "var(--ink-600)", fontSize: 13 }}>{cal.notes}</p>}
                     </div>
                     {cal.temperature_compensation && <span className="registry-status registry-status--active" style={{ fontSize: 12 }}>ชดเชยอุณหภูมิแล้ว</span>}

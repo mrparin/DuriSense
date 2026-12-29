@@ -194,7 +194,7 @@ class DeviceHealthDetailResponse(BaseModel):
     kind: str
     plot_id: UUID | None = None
     plot_name: str | None = None
-    status: str = "ONLINE"  # ONLINE, DEGRADED, OFFLINE, UNKNOWN
+    status: str = "ONLINE"  # ONLINE, DEGRADED, OFFLINE, NEVER_SEEN
     battery_pct: float | None = None
     battery_voltage: float | None = None
     battery_status: str = "GOOD"  # GOOD, FAIR, LOW, CRITICAL, UNKNOWN
@@ -241,6 +241,7 @@ class FarmHealthSummaryResponse(BaseModel):
     online_stations: int = 0
     degraded_stations: int = 0
     offline_stations: int = 0
+    never_seen_stations: int = 0
     low_battery_count: int = 0
     weak_signal_count: int = 0
     stations: list[StationHealthSummary] = Field(default_factory=list)

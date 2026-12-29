@@ -13,7 +13,7 @@ from sqlalchemy import select
 
 from app.db.session import SessionLocal
 from app.domains.alerts.models import AlertEvent
-from app.domains.registry.models import Device
+from app.domains.registry.models import CalibrationRecord, Device
 from app.domains.telemetry.models import RawMqttMessage, SensorReading
 
 from .test_auth import REGISTRATION, login, register_and_activate
@@ -212,6 +212,83 @@ async def test_maintenance_raises_and_resolves_offline_alerts(client, ingestor):
     await report_moisture(ingestor, site, 40.0)
     await ingestor.run_maintenance_once(long_running)
     assert [state for _, state in await alert_states(client, farm)] == ["RESOLVED"]
+
+
+async def test_a_station_that_never_reported_is_not_said_to_have_lost_contact(client, ingestor):
+    farm, headers = await set_up_farm(client)
+    site = await add_station(client, headers, farm, "Plot", "A")
+    await create_rule(
+        client, headers, farm, name="offline", metric_type="OFFLINE_TIMEOUT",
+        operator="OFFLINE_TIMEOUT", threshold_min=None, duration_seconds=300,
+    )
+    now = datetime.now(timezone.utc)
+    async with SessionLocal() as db:
+        (await db.get(Device, UUID(site["station"]["id"]))).created_at = now - timedelta(days=1)
+        await db.commit()
+    await ingestor.run_maintenance_once(now - timedelta(hours=1))
+    [event] = (await client.get(f"/api/v1/farms/{farm['id']}/alerts/events")).json()
+    assert event["title"] == "สถานี WS-A ยังไม่เคยส่งข้อมูล"
+    assert "ยังไม่เคยส่งข้อมูลเข้ามา รอมาแล้ว 1 ชม." in event["message"]
+
+
+async def test_a_calibration_changes_only_the_value_it_was_made_for(client, ingestor):
+    farm, headers = await set_up_farm(client)
+    site = await add_station(client, headers, farm, "Plot", "A")
+    sensor, now = site["sensor"]["id"], datetime.now(timezone.utc)
+
+    async def calibrate(days_ago, metric, scale, offset):
+        response = await client.post(f"/api/v1/soil-sensors/{sensor}/calibrations", headers=headers, json={
+            "calibrated_at": (now - timedelta(days=days_ago)).isoformat(), "metric_key": metric,
+            "scale_factor": scale, "offset_value": offset,
+        })
+        assert response.status_code == 201, response.text
+
+    async def measured(days_ago):
+        message = uuid4().hex
+        await publish(ingestor, f"{site['topic']}/soil/{site['sensor']['device_code']}", {
+            "schema_version": "2.0", "message_id": message, "station_id": site["station"]["device_code"],
+            "sensor_id": site["sensor"]["device_code"], "observed_at": (now - timedelta(days=days_ago)).isoformat(),
+            "readings": {
+                "soil_moisture": {"value": 50.0, "unit": "%"}, "soil_ec": {"value": 1000.0, "unit": "uS/cm"},
+                "soil_ph": {"value": 6.0, "unit": "pH"}, "soil_n": {"value": 40.0, "unit": "mg/kg"},
+            },
+        })
+        async with SessionLocal() as db:
+            rows = (await db.scalars(select(SensorReading).where(SensorReading.message_id == message))).all()
+        assert {r.metric_key: r.raw_value for r in rows} == {
+            "soil_moisture": 50.0, "soil_ec": 1000.0, "soil_ph": 6.0, "soil_n": 40.0,
+        }
+        assert {r.quality for r in rows if r.normalized_value != r.raw_value} <= {"calculated"}
+        assert {r.quality for r in rows if r.normalized_value == r.raw_value} <= {"valid"}
+        return {r.metric_key.removeprefix("soil_"): r.normalized_value for r in rows}
+
+    # One from before each value had its own still counts for all three.
+    async with SessionLocal() as db:
+        device = await db.get(Device, UUID(sensor))
+        db.add(CalibrationRecord(
+            tenant_id=device.tenant_id, farm_id=device.farm_id, sensor_id=device.id, calibrated_at=now - timedelta(days=9),
+            operator_id=UUID((await client.get("/api/v1/users/me")).json()["id"]), scale_factor=1.1, offset_value=0.0,
+        ))
+        await db.commit()
+    await calibrate(7, "soil_ph", 1.0, 0.2)
+    await calibrate(5, "soil_ec", 1.0, 13.0)
+    await calibrate(3, "soil_ph", 1.0, 0.0)  # checked again: reads right without a change
+
+    assert await measured(10) == {"moisture": 50.0, "ec": 1000.0, "ph": 6.0, "n": 40.0}
+    assert await measured(8) == {"moisture": 55.0, "ec": 1100.0, "ph": 6.6, "n": 40.0}
+    assert await measured(6) == {"moisture": 55.0, "ec": 1100.0, "ph": 6.2, "n": 40.0}
+    assert await measured(4) == {"moisture": 55.0, "ec": 1013.0, "ph": 6.2, "n": 40.0}
+    assert await measured(1) == {"moisture": 55.0, "ec": 1013.0, "ph": 6.0, "n": 40.0}
+
+
+async def test_a_sensor_that_could_not_measure_anything_is_no_error(client, ingestor, caplog):
+    farm, headers = await set_up_farm(client)
+    site = await add_station(client, headers, farm, "Plot", "A")
+    await report_moisture(ingestor, site, None, quality="missing")
+    async with SessionLocal() as db:
+        [row] = (await db.scalars(select(SensorReading))).all()
+    assert (row.raw_value, row.normalized_value, row.quality) == (None, None, "missing")
+    assert not [record for record in caplog.records if record.levelname == "ERROR"]
 
 
 async def test_relay_ack_and_state_topics_update_the_channel(client, ingestor, sent_relay_messages):

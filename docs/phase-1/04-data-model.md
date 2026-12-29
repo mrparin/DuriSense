@@ -57,6 +57,12 @@ erDiagram
 
 ข้อความที่มาช้าต้องหา assignment ที่ครอบคลุม `observed_at` ไม่ใช่ assignment ปัจจุบันเท่านั้น
 
+## การสอบเทียบเซนเซอร์ดิน
+
+`calibration_records` เก็บสูตร `scale_factor × ค่าดิบ + offset_value` แยกตาม `metric_key`
+(`soil_moisture`, `soil_ec`, `soil_ph`) ค่าที่วัดแต่ละค่าใช้รายการล่าสุดของตัวเองที่ไม่ใหม่กว่าเวลาที่วัด
+รายการที่ไม่มี `metric_key` บันทึกไว้ก่อน migration `20261229_26` และใช้กับทั้งสามค่า
+
 ## TimescaleDB Hypertables
 
 ### `sensor_readings`

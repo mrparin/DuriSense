@@ -372,16 +372,15 @@ async def process_mqtt_message(topic: str, payload_raw: bytes):
 
             sensor_plot_id = assignment.plot_id if assignment else (sensor.plot_id or plot_id)
 
-            # Get latest calibration record for formula calculation
-            cal_record = await db.scalar(
+            # The latest formula of each value: a pH liquid says nothing about EC or moisture.
+            formulas: dict[str, tuple[float, float]] = {}
+            for record in await db.scalars(
                 select(CalibrationRecord).where(
                     CalibrationRecord.sensor_id == sensor.id,
                     CalibrationRecord.calibrated_at <= observed_at,
-                ).order_by(desc(CalibrationRecord.calibrated_at)).limit(1)
-            )
-
-            scale_a = cal_record.scale_factor if cal_record and cal_record.scale_factor is not None else 1.0
-            offset_b = cal_record.offset_value if cal_record and cal_record.offset_value is not None else 0.0
+                ).order_by(CalibrationRecord.calibrated_at)
+            ):
+                formulas.update(dict.fromkeys(record.metric_keys, record.formula))
 
             readings_dict = payload.get("readings", {})
             alert_values: dict[str, float] = {}
@@ -398,8 +397,8 @@ async def process_mqtt_message(topic: str, payload_raw: bytes):
                 # Calculate normalized value using calibration formula y = ax + b
                 norm_val = None
                 if raw_val is not None:
-                    # Apply calibration especially on moisture, EC, pH
-                    if key in ("soil_moisture", "soil_ec", "soil_ph") and (scale_a != 1.0 or offset_b != 0.0):
+                    scale_a, offset_b = formulas.get(key, (1.0, 0.0))
+                    if (scale_a, offset_b) != (1.0, 0.0):
                         norm_val = round((scale_a * raw_val) + offset_b, 2)
                         quality_val = "calculated"
                     else:
@@ -445,7 +444,7 @@ async def process_mqtt_message(topic: str, payload_raw: bytes):
                 received_at=received_at,
             ))
             await db.commit()
-            logger.info(f"Ingested {len(readings_dict)} soil metrics for {sensor.display_name} (Calibrated scale={scale_a}, offset={offset_b})")
+            logger.info(f"Ingested {len(readings_dict)} soil metrics for {sensor.display_name} (calibration (scale, offset): {formulas or 'none'})")
             await evaluate_alerts(
                 db, station=station, source=sensor, plot_id=sensor_plot_id, readings=alert_values, observed_at=observed_at
             )

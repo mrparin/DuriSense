@@ -742,9 +742,9 @@ export function RelayControlCenter() {
                   <p role="status" style={{ display: "flex", alignItems: "flex-start", gap: "0.5rem", margin: "0 0 1rem", padding: "0.7rem 0.9rem", borderRadius: "8px", background: "#fef2f2", color: "#991b1b", fontSize: "0.9rem" }}>
                     <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: 3 }} />
                     <span>
-                      สถานี {offlineChannel.station_code} ขาดการติดต่อ{offlineChannel.station_last_heard_at
-                        ? ` ได้รับข้อมูลล่าสุดเมื่อ ${new Date(offlineChannel.station_last_heard_at).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} น.`
-                        : " และยังไม่เคยส่งข้อมูล"} จึงยังสั่งเปิดไม่ได้ สถานะที่แสดงด้านล่างเป็นค่าล่าสุดที่ได้รับ
+                      สถานี {offlineChannel.station_code} {offlineChannel.station_last_heard_at
+                        ? `ขาดการติดต่อ ได้รับข้อมูลล่าสุดเมื่อ ${new Date(offlineChannel.station_last_heard_at).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} น.`
+                        : "ยังไม่เคยส่งข้อมูล"} จึงยังสั่งเปิดไม่ได้ สถานะที่แสดงด้านล่างเป็นค่าล่าสุดที่ได้รับ
                     </span>
                   </p>
                 )}

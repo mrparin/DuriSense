@@ -106,7 +106,7 @@ async def stations_last_heard(db: AsyncSession, channels: Iterable[RelayChannel]
 
 def is_connected(last_heard: datetime | None) -> bool:
     """The same limit as "ขาดการติดต่อ" on the devices page."""
-    return determine_device_health_status(last_heard) != "OFFLINE"
+    return determine_device_health_status(last_heard) in ("ONLINE", "DEGRADED")
 
 
 async def get_farm_relay_channels(db: AsyncSession, farm_id: UUID, user: User) -> list[RelayChannelResponse] | None:

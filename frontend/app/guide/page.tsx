@@ -179,6 +179,7 @@ export default function GuidePage() {
               <p className="guide-chapter__lead">
                 เมื่อใช้ไปนาน ๆ เซนเซอร์อาจอ่านค่าเพี้ยน ให้ทดสอบกับน้ำยามาตรฐานแล้วกรอกผลในระบบ
                 ระบบจะปรับค่าที่ได้รับหลังจากนั้นให้เอง ไม่ต้องแก้ไขที่ตัวเครื่อง
+                ความชื้นดิน EC และ pH ต้องทดสอบและบันทึกแยกกัน เช่น ผลจากน้ำยา pH จะปรับเฉพาะค่า pH
               </p>
 
               <div className="connection-paths" style={{ marginBottom: "var(--space-6)" }}>

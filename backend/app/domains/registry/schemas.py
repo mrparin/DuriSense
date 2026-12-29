@@ -3,7 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
-from app.domains.registry.models import DeviceKind, DeviceStatus, FarmRole, FarmStatus, GrowthStage, SoilSensorType
+from app.domains.registry.models import CalibratedMetric, DeviceKind, DeviceStatus, FarmRole, FarmStatus, GrowthStage, SoilSensorType
 
 
 class ORMModel(BaseModel):
@@ -194,6 +194,7 @@ class DecommissionRequest(BaseModel):
 
 
 class CalibrationCreate(BaseModel):
+    metric_key: CalibratedMetric
     calibrated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     formula_type: str | None = Field(default="LINEAR", max_length=50)
     offset_value: float | None = Field(default=0.0)
@@ -209,6 +210,7 @@ class CalibrationResponse(ORMModel):
     sensor_id: UUID
     operator_id: UUID
     calibrated_at: datetime
+    metric_key: CalibratedMetric | None
     formula_type: str | None
     offset_value: float | None
     scale_factor: float | None

@@ -235,10 +235,18 @@ async def test_soil_sensor_calibration_workflow(client):
     assert sensor.status_code == 201
     sensor_id = sensor.json()["id"]
 
+    # The value that was calibrated has to be named, or the formula would change the others as well.
+    for unclear in ({}, {"metric_key": None}, {"metric_key": "soil_n"}):
+        refused = await client.post(
+            f"/api/v1/soil-sensors/{sensor_id}/calibrations", json={"offset_value": 0.25, **unclear}, headers=headers,
+        )
+        assert refused.status_code == 422
+
     # Record calibration
     cal = await client.post(
         f"/api/v1/soil-sensors/{sensor_id}/calibrations",
         json={
+            "metric_key": "soil_ph",
             "formula_type": "LINEAR",
             "offset_value": 0.25,
             "scale_factor": 1.05,
@@ -249,6 +257,7 @@ async def test_soil_sensor_calibration_workflow(client):
     )
     assert cal.status_code == 201
     assert cal.json()["sensor_id"] == sensor_id
+    assert cal.json()["metric_key"] == "soil_ph"
     assert cal.json()["offset_value"] == 0.25
     assert cal.json()["scale_factor"] == 1.05
     assert cal.json()["temperature_compensation"] is True
