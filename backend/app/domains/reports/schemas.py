@@ -53,6 +53,7 @@ class MetricStatSummary(BaseModel):
     max_value: float | None = None
     avg_value: float | None = None
     latest_value: float | None = None
+    total_value: float | None = None  # only for rain, which adds up instead of having an average
     sample_count: int = 0
     missing_or_suspect_count: int = 0
     formula: str | None = None  # only for calculated values
@@ -71,6 +72,7 @@ class PlotReportSummary(BaseModel):
     avg_soil_moisture: float | None = None
     avg_soil_ph: float | None = None
     avg_soil_ec: float | None = None
+    rainfall_mm: float | None = None
     alerts_count: int = 0
     activities_count: int = 0
     irrigation_liters: float = 0.0
@@ -84,6 +86,7 @@ class PeriodBucketSummary(BaseModel):
     avg_soil_moisture: float | None = None
     avg_soil_ph: float | None = None
     avg_vpd_kpa: float | None = None
+    rainfall_mm: float | None = None
     reading_count: int = 0
     alerts_count: int = 0
     activities_count: int = 0
@@ -130,6 +133,11 @@ class FarmSummaryReportResponse(BaseModel):
     total_data_gaps: int = 0
     active_stations_count: int = 0
     active_sensors_count: int = 0
+
+    # None when no rain gauge reported in the period.
+    total_rainfall_mm: float | None = None
+    late_rainfall_mm: float = 0.0  # part of it that fell while the station was silent, so at an unknown time
+    rain_gauge_restarted: bool = False  # some rain may be missing from the total
 
     alerts_total: int = 0
     alerts_open: int = 0

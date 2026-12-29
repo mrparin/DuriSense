@@ -55,6 +55,7 @@ type MetricStatSummary = {
   max_value: number | null;
   avg_value: number | null;
   latest_value: number | null;
+  total_value: number | null; // only for rain, which adds up instead of having an average
   sample_count: number;
   missing_or_suspect_count: number;
   formula: string | null;
@@ -73,6 +74,7 @@ type PlotReportSummary = {
   avg_soil_moisture: number | null;
   avg_soil_ph: number | null;
   avg_soil_ec: number | null;
+  rainfall_mm: number | null;
   alerts_count: number;
   activities_count: number;
   irrigation_liters: number;
@@ -86,6 +88,7 @@ type PeriodBucketSummary = {
   avg_soil_moisture: number | null;
   avg_soil_ph: number | null;
   avg_vpd_kpa: number | null;
+  rainfall_mm: number | null;
   reading_count: number;
   alerts_count: number;
   activities_count: number;
@@ -130,6 +133,9 @@ type FarmSummaryReport = {
   total_data_gaps: number;
   active_stations_count: number;
   active_sensors_count: number;
+  total_rainfall_mm: number | null;
+  late_rainfall_mm: number;
+  rain_gauge_restarted: boolean;
   alerts_total: number;
   alerts_open: number;
   alerts_critical: number;
@@ -183,8 +189,11 @@ const SELECTABLE_METRICS: Array<{ key: string; label: string; group: "WEATHER" |
   { key: "air_temperature", label: "อุณหภูมิอากาศ (°C)", group: "WEATHER" },
   { key: "air_relative_humidity", label: "ความชื้นอากาศ (%RH)", group: "WEATHER" },
   { key: "wind_speed_avg_5m", label: "ความเร็วลมเฉลี่ย (m/s)", group: "WEATHER" },
+  { key: "wind_gust", label: "ลมกระโชกแรงสุด (m/s)", group: "WEATHER" },
   { key: "wind_direction_deg", label: "ทิศทางลม (องศา)", group: "WEATHER" },
   { key: "illuminance", label: "ความเข้มแสง (lux)", group: "WEATHER" },
+  { key: "uv_index", label: "ดัชนีรังสียูวี (UV)", group: "WEATHER" },
+  { key: "rainfall_mm", label: "ปริมาณน้ำฝน (มม.)", group: "WEATHER" },
   { key: "soil_temperature", label: "อุณหภูมิดิน (°C)", group: "SOIL" },
   { key: "soil_moisture", label: "ความชื้นดิน (%)", group: "SOIL" },
   { key: "soil_ec", label: "การนำไฟฟ้าของดิน EC (µS/cm)", group: "SOIL" },
@@ -233,6 +242,8 @@ function formatBytes(bytes: number | null): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
+
+const METRIC_UNITS_TH: Record<string, string> = { degree: "องศา", index: "-", mm: "มม." };
 
 function formatNum(val: number | null | undefined, digits = 2): string {
   if (val === null || val === undefined || Number.isNaN(val)) return "-";
@@ -559,7 +570,7 @@ export function ReportsCenter() {
   const trendChart = useMemo(() => {
     if (!report) return null;
     const slotMs = report.bucket_interval === "1h" ? 3_600_000 : 86_400_000;
-    const buckets = report.period_buckets.filter((b) => b.avg_soil_moisture !== null || b.avg_air_temp !== null);
+    const buckets = report.period_buckets.filter((b) => b.avg_soil_moisture !== null || b.avg_air_temp !== null || b.rainfall_mm !== null);
     if (buckets.length === 0) return null;
     // A day begins at midnight in the orchard, so slots are counted from the first bucket and not from midnight UTC.
     const origin = Date.parse(buckets[0].bucket_start);
@@ -570,13 +581,17 @@ export function ReportsCenter() {
     const lastSlot = Math.max(slotOf(report.end_date, -1_800_000), slotOf(buckets[buckets.length - 1].bucket_start));
     const slotCount = lastSlot - firstSlot + 1;
     const width = 860;
-    const height = 240;
+    // Rain has its own scale and its own place below the lines, on the same time axis.
+    const hasRain = buckets.some((b) => b.rainfall_mm !== null);
+    const rainH = 64;
+    const height = hasRain ? 240 + 34 + rainH : 240;
     const padLeft = 48;
     const padRight = 48;
     const padTop = 24;
     const padBottom = 42;
     const innerW = width - padLeft - padRight;
-    const innerH = height - padTop - padBottom;
+    const innerH = 240 - padTop - padBottom;
+    const rainTop = padTop + innerH + 34;
 
     const moistVals = buckets.map((b) => b.avg_soil_moisture).filter((v): v is number => v !== null);
     const tempVals = buckets.map((b) => b.avg_air_temp).filter((v): v is number => v !== null);
@@ -614,19 +629,36 @@ export function ReportsCenter() {
     const toPolyline = (pts: Array<{ slot: number; x: number; y: number }>) =>
       pts.map((p, idx) => `${idx > 0 && p.slot === pts[idx - 1].slot + 1 ? "L" : "M"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ");
 
-    const gaps: Array<{ x: number; width: number; label: string }> = [];
-    const addGap = (from: number, to: number) => {
-      if (from > to) return;
-      const left = Math.max(padLeft, xFor(from) - slotWidth / 2);
-      const right = Math.min(padLeft + innerW, xFor(to) + slotWidth / 2);
-      gaps.push({ x: left, width: right - left, label: from === to ? slotLabel(from) : `${slotLabel(from)} ถึง ${slotLabel(to)}` });
+    const gapsBetween = (withData: PeriodBucketSummary[]) => {
+      const found: Array<{ x: number; width: number; label: string }> = [];
+      const addGap = (from: number, to: number) => {
+        if (from > to) return;
+        const left = Math.max(padLeft, xFor(from) - slotWidth / 2);
+        const right = Math.min(padLeft + innerW, xFor(to) + slotWidth / 2);
+        found.push({ x: left, width: right - left, label: from === to ? slotLabel(from) : `${slotLabel(from)} ถึง ${slotLabel(to)}` });
+      };
+      let nextSlot = firstSlot;
+      for (const b of withData) {
+        addGap(nextSlot, slotOf(b.bucket_start) - 1);
+        nextSlot = slotOf(b.bucket_start) + 1;
+      }
+      addGap(nextSlot, lastSlot);
+      return found;
     };
-    let nextSlot = firstSlot;
-    for (const b of buckets) {
-      addGap(nextSlot, slotOf(b.bucket_start) - 1);
-      nextSlot = slotOf(b.bucket_start) + 1;
-    }
-    addGap(nextSlot, lastSlot);
+    const gaps = gapsBetween(buckets.filter((b) => b.avg_soil_moisture !== null || b.avg_air_temp !== null));
+
+    // At least four millimetres high, so that a drizzle does not look like a flood.
+    const rainMax = Math.max(4, ...buckets.map((b) => b.rainfall_mm ?? 0));
+    const rain = hasRain
+      ? {
+          top: rainTop,
+          height: rainH,
+          max: rainMax,
+          barWidth: Math.max(1.5, Math.min(14, slotWidth * 0.7)),
+          bars: toPoints((b) => b.rainfall_mm, (mm) => rainTop + rainH - (mm / rainMax) * rainH),
+          gaps: gapsBetween(buckets.filter((b) => b.rainfall_mm !== null)),
+        }
+      : null;
 
     const step = Math.max(1, Math.ceil(slotCount / 7));
     const ticks = Array.from({ length: slotCount }, (_, idx) => idx)
@@ -650,6 +682,7 @@ export function ReportsCenter() {
       moistPoints,
       tempPoints,
       gaps,
+      rain,
       ticks,
     };
   }, [report]);
@@ -1150,6 +1183,10 @@ export function ReportsCenter() {
                         : "ไม่มีข้อมูล"}
                     </strong>
                   </div>
+                  <div style={{ fontSize: "0.82rem", color: "var(--ink-500)", marginTop: "0.2rem" }}>
+                    ฝนรวมในช่วงนี้:{" "}
+                    <strong>{report.total_rainfall_mm === null ? "ไม่มีข้อมูล" : `${formatNum(report.total_rainfall_mm, 1)} มม.`}</strong>
+                  </div>
                 </article>
 
                 {/* KPI 3: Irrigation, Fertilizer & Harvest */}
@@ -1231,11 +1268,11 @@ export function ReportsCenter() {
                 >
                   <div>
                     <h2 style={{ fontSize: "1.25rem", margin: "0 0 0.2rem 0" }}>
-                      ความชื้นดินและอุณหภูมิอากาศ ({report.bucket_interval === "1h" ? "เฉลี่ยรายชั่วโมง" : "เฉลี่ยรายวัน"})
+                      ความชื้นดิน อุณหภูมิอากาศ{trendChart?.rain && " และน้ำฝน"} ({trendChart?.rain ? "" : "เฉลี่ย"}{report.bucket_interval === "1h" ? "รายชั่วโมง" : "รายวัน"})
                     </h2>
                     <p style={{ margin: 0, fontSize: "0.9rem", color: "var(--ink-600)" }}>
                       ดูว่าความชื้นดินและอากาศเปลี่ยนไปอย่างไรในช่วงที่เลือก
-                      {trendChart && trendChart.gaps.length > 0 && " แถบสีเทาคือช่วงที่ไม่มีข้อมูล"}
+                      {trendChart && (trendChart.gaps.length > 0 || (trendChart.rain?.gaps.length ?? 0) > 0) && " แถบสีเทาคือช่วงที่ไม่มีข้อมูล"}
                     </p>
                   </div>
                   <div style={{ display: "flex", gap: "1rem", fontSize: "0.86rem", fontWeight: 700 }}>
@@ -1268,7 +1305,7 @@ export function ReportsCenter() {
                       viewBox={`0 0 ${trendChart.width} ${trendChart.height}`}
                       style={{ width: "100%", minWidth: "580px", height: "auto" }}
                       role="img"
-                      aria-label="กราฟแนวโน้มความชื้นดินและอุณหภูมิอากาศ"
+                      aria-label={`กราฟแนวโน้มความชื้นดินและอุณหภูมิอากาศ${trendChart.rain ? " พร้อมปริมาณน้ำฝน" : ""}`}
                     >
                       {/* Periods without data */}
                       {trendChart.gaps.map((gap) => (
@@ -1336,6 +1373,41 @@ export function ReportsCenter() {
                         </circle>
                       ))}
 
+                      {/* Rain, added up per hour or day */}
+                      {trendChart.rain && (
+                        <g>
+                          <text x={trendChart.padLeft} y={trendChart.rain.top - 9} fontSize="12" fontWeight="700" fill="#405149">
+                            ปริมาณน้ำฝน (มม. ต่อ{report.bucket_interval === "1h" ? "ชั่วโมง" : "วัน"})
+                          </text>
+                          {trendChart.rain.gaps.map((gap) => (
+                            <rect key={gap.x} x={gap.x} y={trendChart.rain?.top} width={gap.width} height={trendChart.rain?.height} fill="#e9eeeb">
+                              <title>{`ไม่มีข้อมูลฝน: ${gap.label}`}</title>
+                            </rect>
+                          ))}
+                          {[trendChart.rain.max, 0].map((mm) => {
+                            const y = trendChart.rain!.top + (mm === 0 ? trendChart.rain!.height : 0);
+                            return (
+                              <g key={mm}>
+                                <line x1={trendChart.padLeft} y1={y} x2={trendChart.width - trendChart.padRight} y2={y} stroke={mm === 0 ? "#c4d0ca" : "#e5ece8"} strokeDasharray={mm === 0 ? undefined : "4 4"} />
+                                <text x={trendChart.padLeft - 12} y={y + 4} textAnchor="end" fontSize="11" fill="#405149">{formatNum(mm, 1)}</text>
+                              </g>
+                            );
+                          })}
+                          {trendChart.rain.bars.map((bar) => {
+                            const { top, height, barWidth } = trendChart.rain!;
+                            return (
+                              <g key={bar.slot}>
+                                {bar.value > 0 && <rect x={bar.x - barWidth / 2} y={bar.y} width={barWidth} height={top + height - bar.y} fill="#0369a1" />}
+                                {/* Easier to point at than a small bar */}
+                                <rect x={bar.x - Math.max(barWidth, 6) / 2} y={top} width={Math.max(barWidth, 6)} height={height} fill="transparent">
+                                  <title>{`${bar.label}: ฝน ${formatNum(bar.value, 1)} มม.`}</title>
+                                </rect>
+                              </g>
+                            );
+                          })}
+                        </g>
+                      )}
+
                       {/* X-Axis Labels */}
                       {trendChart.ticks.map((tick) => (
                         <text key={tick.x} x={tick.x} y={trendChart.height - 12} textAnchor="middle" fontSize="11" fill="#405149">
@@ -1344,6 +1416,16 @@ export function ReportsCenter() {
                       ))}
                     </svg>
                   </div>
+                )}
+                {report.late_rainfall_mm > 0 && (
+                  <p style={{ margin: "0.6rem 0 0", fontSize: "0.86rem", color: "var(--ink-600)" }}>
+                    ฝน {formatNum(report.late_rainfall_mm, 1)} มม. ตกระหว่างที่สถานีขาดการติดต่อ จึงรู้ว่าตกเท่าไร แต่ไม่รู้ว่าตกตอนไหน
+                  </p>
+                )}
+                {report.rain_gauge_restarted && (
+                  <p style={{ margin: "0.6rem 0 0", fontSize: "0.86rem", color: "var(--ink-600)" }}>
+                    ตัวนับฝนของสถานีเริ่มนับใหม่ในช่วงนี้ เช่น หลังเปลี่ยนแบตเตอรี่หรือเปลี่ยนเครื่อง ฝนบางส่วนจึงอาจไม่ถูกนับ
+                  </p>
                 )}
               </section>
 
@@ -1464,12 +1546,12 @@ export function ReportsCenter() {
                             </td>
                             <td style={{ padding: "0.75rem", textAlign: "right" }}>{formatNum(m.min_value)}</td>
                             <td style={{ padding: "0.75rem", textAlign: "right", fontWeight: 800, color: "var(--brand-800)" }}>
-                              {formatNum(m.avg_value)}
+                              {m.total_value === null ? formatNum(m.avg_value) : `รวม ${formatNum(m.total_value)}`}
                             </td>
                             <td style={{ padding: "0.75rem", textAlign: "right" }}>{formatNum(m.max_value)}</td>
                             <td style={{ padding: "0.75rem", textAlign: "right" }}>{formatNum(m.latest_value)}</td>
                             <td style={{ padding: "0.75rem", textAlign: "center", fontWeight: 600, color: "var(--ink-600)" }}>
-                              {m.unit === "degree" ? "องศา" : m.unit}
+                              {METRIC_UNITS_TH[m.unit] ?? m.unit}
                             </td>
                             <td style={{ padding: "0.75rem", textAlign: "right" }}>{m.sample_count.toLocaleString("th-TH")}</td>
                             <td
@@ -1505,7 +1587,7 @@ export function ReportsCenter() {
                     <span>เปรียบเทียบแต่ละแปลง</span>
                   </h2>
                   <p style={{ margin: 0, fontSize: "0.9rem", color: "var(--ink-600)" }}>
-                    ค่าเฉลี่ยของดินและอากาศ ปริมาณน้ำที่ให้ และจำนวนการแจ้งเตือนของแต่ละแปลง
+                    ค่าเฉลี่ยของดินและอากาศ ปริมาณฝน ปริมาณน้ำที่ให้ และจำนวนการแจ้งเตือนของแต่ละแปลง
                   </p>
                 </div>
 
@@ -1525,6 +1607,7 @@ export function ReportsCenter() {
                           <th style={{ textAlign: "right", padding: "0.75rem" }}>ความชื้นดิน (%)</th>
                           <th style={{ textAlign: "right", padding: "0.75rem" }}>pH ดิน</th>
                           <th style={{ textAlign: "right", padding: "0.75rem" }}>EC (µS/cm)</th>
+                          <th style={{ textAlign: "right", padding: "0.75rem" }}>ฝนรวม (มม.)</th>
                           <th style={{ textAlign: "right", padding: "0.75rem" }}>ให้น้ำ (ลิตร)</th>
                           <th style={{ textAlign: "right", padding: "0.75rem" }}>กิจกรรมและแจ้งเตือน</th>
                         </tr>
@@ -1548,6 +1631,7 @@ export function ReportsCenter() {
                             </td>
                             <td style={{ padding: "0.75rem", textAlign: "right" }}>{formatNum(p.avg_soil_ph, 2)}</td>
                             <td style={{ padding: "0.75rem", textAlign: "right" }}>{formatNum(p.avg_soil_ec, 0)}</td>
+                            <td style={{ padding: "0.75rem", textAlign: "right" }}>{formatNum(p.rainfall_mm, 1)}</td>
                             <td style={{ padding: "0.75rem", textAlign: "right", fontWeight: 700 }}>
                               {formatNum(p.irrigation_liters, 0)}
                             </td>

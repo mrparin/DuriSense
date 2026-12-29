@@ -2,6 +2,7 @@
 
 import {
   Battery,
+  CloudRain,
   CloudSun,
   Cpu,
   Droplets,
@@ -46,6 +47,16 @@ type StationSummary = {
   last_seen: string | null;
   metrics: Record<string, MetricValue>;
   calculated: Record<string, MetricValue>;
+  rain: StationRain | null;
+};
+
+// In mm. Null where the station said nothing about rain in that time.
+type StationRain = {
+  last_hour_mm: number | null;
+  today_mm: number | null;
+  yesterday_mm: number | null;
+  week_mm: number | null;
+  today_quality: string;
 };
 
 type SensorSummary = {
@@ -91,11 +102,25 @@ type ChartData = { farmId: string; chart: string; deviceId: string | null; from:
 // Provisional until a durian specialist confirms it. A plot can have its own lower limit.
 const SOIL_MOISTURE_RANGE = { min: 45, max: 60 };
 
-const METRIC_LABELS: Record<string, { label: string; unit: string; icon: typeof Thermometer; color: string; desc: string; digits?: number }> = {
+type MetricLabel = {
+  label: string;
+  unit: string;
+  icon: typeof Thermometer;
+  color: string;
+  desc: string;
+  digits?: number;
+  // What one point of the chart says about its hour or day: the average unless told otherwise.
+  per?: "sum" | "max";
+};
+
+const METRIC_LABELS: Record<string, MetricLabel> = {
   air_temperature: { label: "อุณหภูมิอากาศ", unit: "°C", icon: Thermometer, color: "#e0633b", desc: "ช่วงเหมาะสม 24-34°C" },
   air_relative_humidity: { label: "ความชื้นอากาศ", unit: "%RH", icon: Droplets, color: "#1982c4", desc: "ช่วงเหมาะสม 60-85%RH" },
   illuminance: { label: "ความเข้มแสง", unit: "lux", icon: Sun, color: "#e89923", desc: "แสงที่ใบใช้สร้างอาหาร" },
   wind_speed_avg_5m: { label: "ความเร็วลมเฉลี่ย", unit: "m/s", icon: Wind, color: "#6a7b82", desc: "ช่วยให้อากาศในพุ่มใบถ่ายเท" },
+  wind_gust: { label: "ลมกระโชกแรงสุด", unit: "m/s", icon: Wind, color: "#475569", desc: "ลมแรงชั่วขณะ อาจทำให้กิ่งหักหรือผลร่วง", per: "max" },
+  uv_index: { label: "ดัชนีรังสียูวี (UV)", unit: "", icon: Sun, color: "#a16207", desc: "ตั้งแต่ 8 ขึ้นไปถือว่าแรงมาก ควรป้องกันผิวหนังเมื่อทำงานกลางแจ้ง" },
+  rainfall_mm: { label: "ปริมาณน้ำฝน", unit: "มม.", icon: CloudRain, color: "#0369a1", desc: "ฝน 1 มม. เท่ากับน้ำ 1 ลิตรต่อพื้นที่ 1 ตารางเมตร", per: "sum" },
   vpd_kpa: { label: "แรงดึงระเหยน้ำของอากาศ (VPD)", unit: "kPa", icon: CloudSun, color: "#c2410c", desc: "ยิ่งสูง อากาศยิ่งดึงน้ำออกจากใบมาก", digits: 2 },
   dew_point: { label: "อุณหภูมิจุดน้ำค้าง", unit: "°C", icon: Droplets, color: "#4f46e5", desc: "เมื่ออากาศเย็นลงถึงอุณหภูมินี้ น้ำค้างจะเริ่มเกาะใบ" },
   soil_temperature: { label: "อุณหภูมิดิน", unit: "°C", icon: Thermometer, color: "#b36200", desc: "ช่วงเหมาะสม 25-30°C" },
@@ -142,12 +167,14 @@ export function TelemetryDashboard() {
   const chartRef = useRef<HTMLElement>(null);
 
   // Determine effective downsample interval
+  const isRainChart = selectedMetric === "rainfall_mm";
   const effectiveInterval = useMemo(() => {
     if (seriesInterval !== "auto") return seriesInterval;
-    if (timeRange === "24h") return "15m";
-    if (timeRange === "7d") return "1h";
+    // Growers think of rain per hour and per day.
+    if (timeRange === "24h") return isRainChart ? "1h" : "15m";
+    if (timeRange === "7d") return isRainChart ? "1d" : "1h";
     return "1d";
-  }, [seriesInterval, timeRange]);
+  }, [seriesInterval, timeRange, isRainChart]);
 
   // Load farms
   useEffect(() => {
@@ -269,7 +296,11 @@ export function TelemetryDashboard() {
         interval: effectiveInterval,
       });
       if (chartDeviceId) qs.set("device_id", chartDeviceId);
-      return apiFetch<TimeSeriesData>(`/farms/${farmId}/telemetry/series?${qs.toString()}`);
+      return apiFetch<TimeSeriesData>(`/farms/${farmId}/telemetry/series?${qs.toString()}`).then((data) => (
+        METRIC_LABELS[metricKey]?.per === "max"
+          ? { ...data, points: data.points.map((point) => ({ ...point, value: point.max_value ?? point.value })) }
+          : data
+      ));
     };
 
     Promise.all(plotsFor(selectedMetric).flat().map(loadSeries))
@@ -293,6 +324,7 @@ export function TelemetryDashboard() {
     && (seriesData.farmId !== farmId || seriesData.chart !== selectedMetric || seriesData.deviceId !== chartDeviceId);
 
   const isAirChart = selectedMetric === AIR_CHART.metric;
+  const selectedPer = METRIC_LABELS[selectedMetric]?.per;
 
   // The same limit as in the watering advice, so that the badge never says otherwise.
   const driestAllowed = (plotId: string | null | undefined) =>
@@ -305,6 +337,20 @@ export function TelemetryDashboard() {
     ? `ช่วงเหมาะสม ${driestAllowed(chartedPlotId)}-${SOIL_MOISTURE_RANGE.max}%`
     : METRIC_LABELS[selectedMetric]?.desc || "";
 
+  // Not every station has these sensors, so there is no empty card without them.
+  const measuredCard = (key: string, station: StationSummary) => station.metrics?.[key] && (
+    <MetricCard
+      icon={METRIC_LABELS[key].icon}
+      label={METRIC_LABELS[key].label}
+      value={station.metrics[key].value}
+      unit={METRIC_LABELS[key].unit}
+      color={METRIC_LABELS[key].color}
+      quality={station.metrics[key].quality}
+      deviceName={station.display_name}
+      active={isCharted(key, station.station_id)}
+      onClick={() => showChart(key, station.station_id)}
+    />
+  );
   const calculatedCard = (key: string, station: StationSummary) => (
     <MetricCard
       icon={METRIC_LABELS[key].icon}
@@ -478,7 +524,24 @@ export function TelemetryDashboard() {
                         active={isCharted("wind_speed_avg_5m", station.station_id)}
                         onClick={() => showChart("wind_speed_avg_5m", station.station_id)}
                       />
+                      {measuredCard("wind_gust", station)}
+                      {measuredCard("uv_index", station)}
                       {calculatedCard("vpd_kpa", station)}
+                      {station.rain && (
+                        <MetricCard
+                          icon={CloudRain}
+                          label="ฝนวันนี้"
+                          value={station.rain.today_mm}
+                          unit="มม."
+                          color={METRIC_LABELS.rainfall_mm.color}
+                          quality={station.rain.today_quality}
+                          note="นับตั้งแต่เที่ยงคืน"
+                          detail={`1 ชม. ล่าสุด ${millimetres(station.rain.last_hour_mm)} · เมื่อวาน ${millimetres(station.rain.yesterday_mm)} · 7 วัน ${millimetres(station.rain.week_mm)}`}
+                          deviceName={station.display_name}
+                          active={isCharted("rainfall_mm", station.station_id)}
+                          onClick={() => showChart("rainfall_mm", station.station_id)}
+                        />
+                      )}
                     </div>
                   </div>
                 ))}
@@ -641,7 +704,7 @@ export function TelemetryDashboard() {
                 >
                   {Object.entries(METRIC_LABELS).filter(([k]) => chartFor(k) === k).map(([k, item]) => (
                     <option key={k} value={k}>
-                      {k === AIR_CHART.metric ? `${AIR_CHART.label} (${AIR_CHART.units})` : `${item.label} (${item.unit})`}
+                      {k === AIR_CHART.metric ? `${AIR_CHART.label} (${AIR_CHART.units})` : item.unit ? `${item.label} (${item.unit})` : item.label}
                     </option>
                   ))}
                 </select>
@@ -650,14 +713,15 @@ export function TelemetryDashboard() {
                   value={seriesInterval}
                   onChange={(e) => setSeriesInterval(e.target.value as "auto" | "raw" | "5m" | "15m" | "1h" | "1d")}
                   style={{ fontSize: 13, padding: "6px 10px" }}
-                  title="แต่ละจุดบนกราฟเฉลี่ยจากช่วงเวลาเท่าไร"
+                  title={isRainChart ? "แต่ละแท่งบนกราฟรวมฝนจากช่วงเวลาเท่าไร" : "แต่ละจุดบนกราฟเฉลี่ยจากช่วงเวลาเท่าไร"}
                 >
                   <option value="auto">ให้ระบบเลือกให้ (แนะนำ)</option>
-                  <option value="15m">เฉลี่ยทุก 15 นาที (เหมาะกับ 24 ชม.)</option>
-                  <option value="1h">เฉลี่ยทุก 1 ชั่วโมง (เหมาะกับ 7 วัน)</option>
-                  <option value="1d">เฉลี่ยทุก 1 วัน (เหมาะกับ 30 วัน)</option>
-                  <option value="5m">เฉลี่ยทุก 5 นาที</option>
-                  <option value="raw">ทุกค่าที่วัดได้ (ไม่เฉลี่ย)</option>
+                  <option value="15m">{intervalLabel("15m", selectedPer)}{!isRainChart && " (เหมาะกับ 24 ชม.)"}</option>
+                  <option value="1h">{intervalLabel("1h", selectedPer)} (เหมาะกับ {isRainChart ? "24 ชม." : "7 วัน"})</option>
+                  <option value="1d">{intervalLabel("1d", selectedPer)} (เหมาะกับ {isRainChart ? "7 และ 30 วัน" : "30 วัน"})</option>
+                  <option value="5m">{intervalLabel("5m", selectedPer)}</option>
+                  {/* Rain is worked out from two readings, so there is none for a single one */}
+                  {(!isRainChart || seriesInterval === "raw") && <option value="raw">ทุกค่าที่วัดได้ (ไม่เฉลี่ย)</option>}
                 </select>
 
                 <div className="button-group" style={{ display: "flex", border: "1px solid var(--line-strong)", borderRadius: "var(--radius-sm)", overflow: "hidden" }}>
@@ -749,6 +813,7 @@ function MetricCard({
   badge,
   badgeTone = badge === "เหมาะสม" ? "success" : "danger",
   note,
+  detail,
   digits = 1,
   active = false,
   onClick,
@@ -763,6 +828,7 @@ function MetricCard({
   badge?: string;
   badgeTone?: string;
   note?: string;
+  detail?: string;
   digits?: number;
   active?: boolean;
   onClick?: () => void;
@@ -794,6 +860,7 @@ function MetricCard({
         </strong>
         <span style={{ fontSize: 13, color: "var(--ink-600)" }}>{unit}</span>
       </div>
+      {detail && <p style={{ margin: "0 0 var(--space-2)", fontSize: 13, color: "var(--ink-600)" }}>{detail}</p>}
 
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11 }}>
         {badge ? (
@@ -837,6 +904,8 @@ function MetricCard({
   );
 }
 
+const millimetres = (value: number | null) => (value === null ? "--" : value.toFixed(1));
+
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const INTERVAL_MS: Record<string, number> = { "5m": HOUR / 12, "15m": HOUR / 4, "1h": HOUR, "1d": DAY };
@@ -868,11 +937,11 @@ function timeTicks(start: number, end: number): Array<{ time: number; label: str
   return ticks;
 }
 
-const intervalLabel = (interval: string) =>
-  interval === "15m" ? "เฉลี่ยทุก 15 นาที" :
-  interval === "1h" ? "เฉลี่ยทุก 1 ชั่วโมง" :
-  interval === "1d" ? "เฉลี่ยทุก 1 วัน" :
-  interval === "5m" ? "เฉลี่ยทุก 5 นาที" : "ทุกค่าที่วัดได้";
+const INTERVAL_NAMES: Record<string, string> = { "5m": "5 นาที", "15m": "15 นาที", "1h": "1 ชั่วโมง", "1d": "1 วัน" };
+const intervalLabel = (interval: string, per?: MetricLabel["per"]) =>
+  INTERVAL_NAMES[interval]
+    ? `${per === "sum" ? "รวมทุก" : per === "max" ? "ค่าสูงสุดในทุก" : "เฉลี่ยทุก"} ${INTERVAL_NAMES[interval]}`
+    : "ทุกค่าที่วัดได้";
 
 function summarize(points: TimeSeriesPoint[]) {
   const values = points.map((p) => p.value).filter((v): v is number => v != null);
@@ -892,13 +961,31 @@ function SeriesSummary({ series }: { series: TimeSeriesData[] }) {
     color: METRIC_LABELS[item.metric_key]?.color,
     unit: METRIC_LABELS[item.metric_key]?.unit || item.unit,
     digits: METRIC_LABELS[item.metric_key]?.digits ?? 1,
+    per: METRIC_LABELS[item.metric_key]?.per,
     sum: summarize(item.points),
   }));
   const first = measured.find((item) => item.sum);
   if (!first?.sum) return null;
   const { sum, unit, digits } = first;
-  const shown = <span>แสดง <strong>{sum.count}</strong> จุด ({intervalLabel(first.interval)})</span>;
+  const shown = <span>แสดง <strong>{sum.count}</strong> จุด ({intervalLabel(first.interval, first.per)})</span>;
 
+  if (first.per === "sum") {
+    const amounts = first.points.flatMap((point) => point.value ?? []);
+    return (
+      <>
+        <span>ฝนรวมในกราฟ: <strong>{amounts.reduce((total, mm) => total + mm, 0).toFixed(digits)} {unit}</strong></span>
+        <span>มากที่สุดใน {INTERVAL_NAMES[first.interval]}: <strong>{sum.max.toFixed(digits)} {unit}</strong></span>
+      </>
+    );
+  }
+  if (first.per === "max") {
+    return (
+      <>
+        {shown}
+        <span>สูงสุด: <strong style={{ color: "#e0633b" }}>{sum.max.toFixed(digits)} {unit}</strong></span>
+      </>
+    );
+  }
   if (series.length === 1) {
     return (
       <>
@@ -921,7 +1008,7 @@ function SeriesSummary({ series }: { series: TimeSeriesData[] }) {
               ต่ำสุด <strong>{item.sum.min.toFixed(item.digits)}</strong> · เฉลี่ย <strong>{item.sum.avg.toFixed(item.digits)}</strong> · สูงสุด <strong>{item.sum.max.toFixed(item.digits)}</strong> {item.unit}
             </>
           ) : "ไม่มีข้อมูล"}
-          {item.interval !== first.interval && ` (${intervalLabel(item.interval)})`}
+          {item.interval !== first.interval && ` (${intervalLabel(item.interval, item.per)})`}
         </span>
       ))}
     </>
@@ -937,9 +1024,9 @@ function LineKey({ color }: { color: string }) {
   );
 }
 
-function measuredPoints(points: TimeSeriesPoint[], longestStep: number) {
+function measuredPoints(points: TimeSeriesPoint[], longestStep: number, isAverage: boolean) {
   const measured = points.flatMap((p) => (p.value == null ? [] : [{ ...p, value: p.value, time: Date.parse(p.timestamp) }]));
-  if (measured.length <= 40) return measured;
+  if (measured.length <= 40 || !isAverage) return measured;
   // Rolling average over three neighbours for a calmer line, but never across a period without data
   return measured.map((p, idx) => {
     const prev = measured[idx - 1];
@@ -994,8 +1081,8 @@ function layoutChart({ chart, from, to, series }: ChartData) {
     if (!item) return [];
     const slotMs = INTERVAL_MS[item.interval] ?? 0; // 0: single readings
     const longestStep = Math.max(slotMs, SILENCE_MS);
-    const { label = key, color = "#2563eb", unit = item.unit, digits = 1 } = METRIC_LABELS[key] ?? {};
-    return [{ key, label, color, unit, digits, slotMs, longestStep, points: measuredPoints(item.points, longestStep) }];
+    const { label = key, color = "#2563eb", unit = item.unit, digits = 1, per } = METRIC_LABELS[key] ?? {};
+    return [{ key, label, color, unit, digits, slotMs, longestStep, points: measuredPoints(item.points, longestStep, !per) }];
   }));
 
   const { slotMs } = measured[0][0];
@@ -1003,14 +1090,19 @@ function layoutChart({ chart, from, to, series }: ChartData) {
   const times = measured.flatMap(([first]) => first.points.map((p) => p.time));
   const firstTime = Math.min(...times);
   const lastTime = Math.max(...times);
-  if (!(lastTime > firstTime)) return null;
+  // Amounts are drawn as bars around their time. One is enough for a chart, but not for a line.
+  const isBars = METRIC_LABELS[series[0].metric_key]?.per === "sum";
+  if (isBars ? times.length === 0 : !(lastTime > firstTime)) return null;
 
   // The axis covers the whole chosen period, also where nothing was measured. An averaged point stands at the
   // beginning of its hour or day; one of which hardly any time has passed yet counts only when it has data.
   const slotStart = (time: number) => (slotMs ? firstTime + Math.floor((time - firstTime) / slotMs) * slotMs : time);
   const axisStart = Math.min(firstTime, slotStart(slotMs ? from + SILENCE_MS : from));
   const axisEnd = Math.max(lastTime, slotStart(slotMs ? to - SILENCE_MS : to));
-  const xFor = (time: number) => PAD.left + ((time - axisStart) / (axisEnd - axisStart)) * CHART_W;
+  // The first and the last bar need half a bar of room.
+  const room = isBars ? slotMs / 2 : 0;
+  const xFor = (time: number) => PAD.left + ((time - axisStart + room) / (axisEnd - axisStart + 2 * room)) * CHART_W;
+  const barWidth = isBars ? Math.max(1.5, Math.min(48, (xFor(axisStart + slotMs) - xFor(axisStart)) * 0.72)) : 0;
 
   const plots = measured.map((lines, plotIdx) => {
     const top = PAD.top + PLOT_HEIGHTS.slice(0, plotIdx).reduce((sum, height) => sum + height + PLOT_SPACING, 0);
@@ -1018,10 +1110,12 @@ function layoutChart({ chart, from, to, series }: ChartData) {
     const bottom = top + height;
 
     const values = lines.flatMap((line) => line.points.map((p) => p.value));
-    const minVal = Math.min(...values);
-    const maxVal = Math.max(...values);
+    // Bars stand on zero, and a millimetre of rain must not look like a flood.
+    const minVal = isBars ? 0 : Math.min(...values);
+    const maxVal = isBars ? Math.max(4, ...values) : Math.max(...values);
     const paddingVal = (maxVal - minVal) * 0.12 || 1.0;
-    const yFor = (value: number) => bottom - ((value - minVal + paddingVal) / (maxVal - minVal + 2 * paddingVal)) * height;
+    const below = isBars ? 0 : paddingVal;
+    const yFor = (value: number) => bottom - ((value - minVal + below) / (maxVal - minVal + paddingVal + below)) * height;
 
     const drawn = lines.map((line) => {
       const coords = line.points.map((p): ChartCoord => ({ x: xFor(Math.max(axisStart, p.time)), y: yFor(p.value), point: p }));
@@ -1068,7 +1162,7 @@ function layoutChart({ chart, from, to, series }: ChartData) {
     };
   });
 
-  return { plots, interval, xFor, ticks: timeTicks(axisStart, axisEnd), bottom: plots[plots.length - 1].bottom };
+  return { plots, interval, xFor, barWidth, ticks: timeTicks(axisStart, axisEnd), bottom: plots[plots.length - 1].bottom };
 }
 
 type ChartLine = NonNullable<ReturnType<typeof layoutChart>>["plots"][number]["lines"][number];
@@ -1109,7 +1203,7 @@ function SeriesChart({ data }: { data: ChartData }) {
     );
   }
 
-  const { plots, interval, xFor, ticks } = layout;
+  const { plots, interval, xFor, barWidth, ticks } = layout;
   const height = layout.bottom + PAD.bottom;
   const allLines = plots.flatMap((plot) => plot.lines);
   const onlyLine = allLines.length === 1 ? allLines[0] : null;
@@ -1186,8 +1280,11 @@ function SeriesChart({ data }: { data: ChartData }) {
                   </g>
                 ))}
 
-                {plot.lines.length === 1 && <path d={first.area} fill={`url(#${gradientId})`} />}
-                {plot.lines.map((line) => (
+                {barWidth > 0 && first.coords.map((coord) => (
+                  <RainBar key={coord.point.time} coord={coord} bottom={plot.bottom} width={barWidth} color={first.color} hovered={coord === active?.[plotIdx][0]} />
+                ))}
+                {barWidth === 0 && plot.lines.length === 1 && <path d={first.area} fill={`url(#${gradientId})`} />}
+                {barWidth === 0 && plot.lines.map((line) => (
                   <path
                     key={line.key}
                     d={line.path}
@@ -1199,7 +1296,7 @@ function SeriesChart({ data }: { data: ChartData }) {
                     filter={line === first ? `url(#${glowId})` : undefined}
                   />
                 ))}
-                {plot.lines.map((line, lineIdx) => (
+                {barWidth === 0 && plot.lines.map((line, lineIdx) => (
                   <LineDots key={line.key} line={line} hovered={active?.[plotIdx][lineIdx]} />
                 ))}
               </g>
@@ -1214,7 +1311,7 @@ function SeriesChart({ data }: { data: ChartData }) {
           ))}
 
           {/* Active Hover Crosshair Line */}
-          {activeCoord && (
+          {activeCoord && barWidth === 0 && (
             <line
               x1={activeCoord.x}
               y1={PAD.top}
@@ -1234,9 +1331,9 @@ function SeriesChart({ data }: { data: ChartData }) {
             style={{
               position: "absolute",
               left: `${(activeCoord.x / CHART_WIDTH) * 100}%`,
-              // With several values the box is too tall to fit above a point near the top.
+              // With several values the box is too tall to fit above a point; near the top, even a small one is.
               top: onlyLine ? `${(activeCoord.y / height) * 100}%` : "4%",
-              transform: `translate(${activeCoord.x > CHART_WIDTH * 0.65 ? "-105%" : "10%"}, ${onlyLine ? "-115%" : "0"})`,
+              transform: `translate(${activeCoord.x > CHART_WIDTH * 0.65 ? "-105%" : "10%"}, ${!onlyLine ? "0" : activeCoord.y > 90 ? "-115%" : "15%"})`,
               background: "rgba(17, 24, 39, 0.94)",
               color: "#ffffff",
               padding: "8px 12px",
@@ -1297,7 +1394,34 @@ function SeriesChart({ data }: { data: ChartData }) {
       {plots.some((plot) => plot.gaps.length > 0) && (
         <p style={{ margin: "var(--space-2) 0 0", fontSize: 13, color: "var(--ink-600)" }}>แถบสีเทาคือช่วงที่ไม่มีข้อมูล</p>
       )}
+      {allLines.some((line) => line.points.some((point) => point.quality === "rain_late")) && (
+        <p style={{ margin: "var(--space-2) 0 0", fontSize: 13, color: "var(--ink-600)" }}>
+          แท่งสีจางคือฝนที่มีบางส่วนตกระหว่างสถานีขาดการติดต่อ จึงรู้ว่าตกเท่าไร แต่ไม่รู้ว่าตกตอนไหน
+        </p>
+      )}
+      {allLines.some((line) => line.points.some((point) => point.quality === "rain_incomplete")) && (
+        <p style={{ margin: "var(--space-2) 0 0", fontSize: 13, color: "var(--ink-600)" }}>
+          ตัวนับฝนของสถานีเริ่มนับใหม่ในช่วงนี้ เช่น หลังเปลี่ยนแบตเตอรี่หรือเปลี่ยนเครื่อง ฝนบางส่วนจึงอาจไม่ถูกนับ
+        </p>
+      )}
     </>
+  );
+}
+
+// Rounded at the top only: a bar stands on zero.
+function RainBar({ coord, bottom, width, color, hovered }: { coord: ChartCoord; bottom: number; width: number; color: string; hovered: boolean }) {
+  const height = bottom - coord.y;
+  if (height <= 0) return null;
+  const left = coord.x - width / 2;
+  const radius = Math.min(4, width / 2, height);
+  return (
+    <path
+      d={`M ${left} ${bottom} v ${-(height - radius)} q 0 ${-radius} ${radius} ${-radius} h ${width - 2 * radius} q ${radius} 0 ${radius} ${radius} v ${height - radius} Z`}
+      fill={color}
+      fillOpacity={coord.point.quality === "rain_late" ? 0.4 : hovered ? 1 : 0.85}
+      stroke={hovered ? "#0c4a6e" : "none"}
+      strokeWidth="1.5"
+    />
   );
 }
 
@@ -1335,6 +1459,8 @@ const QUALITY_LABELS: Record<string, string> = {
   out_of_bounds: "เกินช่วงที่วัดได้",
   missing: "ไม่มีข้อมูล",
   error: "อ่านค่าไม่ได้",
+  rain_late: "บางส่วนไม่รู้เวลาที่ตก",
+  rain_incomplete: "ฝนบางส่วนอาจไม่ถูกนับ",
 };
 
 function roundTo(val: number, decimals: number): number {

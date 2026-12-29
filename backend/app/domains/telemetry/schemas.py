@@ -23,6 +23,17 @@ class SensorTelemetrySummary(BaseModel):
     last_seen: datetime | None = None
 
 
+class StationRainSummary(BaseModel):
+    """Rain in mm. Empty where the station said nothing about rain in that time."""
+
+    last_hour_mm: float | None = None
+    today_mm: float | None = None
+    yesterday_mm: float | None = None
+    week_mm: float | None = None  # today and the six days before
+    # Part of it fell while the station was silent, so it may belong to another day, or the total began anew.
+    today_quality: str = "valid"
+
+
 class StationTelemetrySummary(BaseModel):
     station_id: UUID
     station_code: str
@@ -36,6 +47,7 @@ class StationTelemetrySummary(BaseModel):
     metrics: dict[str, MetricValue] = Field(default_factory=dict)
     # Follows from the readings, see DERIVED_METRICS.
     calculated: dict[str, MetricValue] = Field(default_factory=dict)
+    rain: StationRainSummary | None = None  # only of a station with a rain gauge
 
 
 class LatestTelemetryResponse(BaseModel):
@@ -61,6 +73,7 @@ class TimeSeriesResponse(BaseModel):
     device_id: UUID | None = None
     interval: str = "raw"
     formula: str | None = None  # only for calculated values
+    # A point is an average of its interval, except for rain (rainfall_mm): there it is the amount that fell.
     points: list[TimeSeriesPoint] = Field(default_factory=list)
 
 

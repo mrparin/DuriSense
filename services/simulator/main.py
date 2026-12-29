@@ -44,6 +44,19 @@ def now_utc() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def simulated_rain_total(at: datetime) -> float:
+    """Running total in mm of a gauge that tips every 0.2 mm, with a shower of 40 minutes every other afternoon.
+
+    It depends on the time alone, so the total goes on where it was when the simulator starts again.
+    """
+    hours = (at - datetime(2026, 1, 1, tzinfo=timezone.utc)).total_seconds() / 3600
+    showers, since_last = divmod(hours, 48)
+    shower_mm = 12.0
+    # The shower begins at 08:20 UTC, 15:20 in Thailand.
+    fallen = min(max((since_last - 8.33) / 0.67, 0.0), 1.0) * shower_mm
+    return round(math.floor((showers * shower_mm + fallen) / 0.2 + 1e-6) * 0.2, 1)
+
+
 def generate_weather_readings(hour_of_day: float) -> dict:
     # Diurnal solar cycle (sine wave peaking at 14:00)
     solar_factor = max(0.0, math.sin((hour_of_day - 6.0) / 12.0 * math.pi))
@@ -52,6 +65,8 @@ def generate_weather_readings(hour_of_day: float) -> dict:
     air_rh = round(88.0 - (33.0 * solar_factor) + random.uniform(-1.0, 1.0), 1)
     illuminance = round(solar_factor * 65000.0 + random.uniform(0, 500), 0)
     wind_speed = round(0.8 + (1.8 * solar_factor) + random.uniform(-0.3, 0.5), 1)
+    wind_gust = round(wind_speed * 1.6 + random.uniform(0.0, 0.8), 1)
+    uv_index = round(solar_factor * 11.0, 1)
     wind_dir = round((180 + (hour_of_day * 15) + random.uniform(-20, 20)) % 360, 0)
 
     return {
@@ -59,7 +74,9 @@ def generate_weather_readings(hour_of_day: float) -> dict:
         "air_relative_humidity": {"value": air_rh, "unit": "%RH", "quality": "valid"},
         "illuminance": {"value": illuminance, "unit": "lux", "quality": "valid"},
         "wind_speed_avg_5m": {"value": wind_speed, "unit": "m/s", "quality": "valid"},
+        "wind_gust": {"value": wind_gust, "unit": "m/s", "quality": "valid"},
         "wind_direction_deg": {"value": wind_dir, "unit": "degree", "quality": "valid"},
+        "uv_index": {"value": uv_index, "unit": "index", "quality": "valid"},
     }
 
 
@@ -353,7 +370,10 @@ async def simulate_iteration(connected: dict[UUID, SimulatedStation | None], seq
                 "plot_id": plot_id,
                 "sequence": sequence,
                 "observed_at": now.isoformat(),
-                "readings": generate_weather_readings(hour),
+                "readings": {
+                    **generate_weather_readings(hour),
+                    "rain_accumulation": {"value": simulated_rain_total(now), "unit": "mm", "quality": "valid"},
+                },
             }
             relays.heartbeat(f"durian/{tenant_id}/{farm_id}/{plot_id}/{station_code}", sequence)
             weather_topic = f"durian/{tenant_id}/{farm_id}/{plot_id}/{station_code}/weather"

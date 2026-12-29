@@ -40,11 +40,17 @@ durian/{tenant_id}/{farm_id}/{plot_id}/{station_id}/relay/state
     "air_temperature": { "value": 31.5, "unit": "degC", "quality": "valid" },
     "air_relative_humidity": { "value": 68.2, "unit": "%RH", "quality": "valid" },
     "wind_speed_avg_5m": { "value": 1.2, "unit": "m/s", "quality": "valid" },
+    "wind_gust": { "value": 3.4, "unit": "m/s", "quality": "valid" },
     "wind_direction_deg": { "value": 180, "unit": "degree", "quality": "valid" },
-    "illuminance": { "value": 45000, "unit": "lux", "quality": "valid" }
+    "illuminance": { "value": 45000, "unit": "lux", "quality": "valid" },
+    "uv_index": { "value": 7.0, "unit": "index", "quality": "valid" },
+    "rain_accumulation": { "value": 640.2, "unit": "mm", "quality": "valid" }
   }
 }
 ```
+
+`rain_accumulation` คือยอดสะสมของตัววัดฝนตั้งแต่เริ่มใช้งาน ห้ามตั้งกลับเป็นศูนย์ทุกวัน ระบบคำนวณฝนของแต่ละชั่วโมงและวันจากส่วนที่เพิ่มขึ้นเอง
+([วิธีคิด](../phase-3/04-phase-3b-rainfall.md)) สถานีที่ไม่มีตัววัดฝน ลมกระโชก หรือยูวี ให้เว้นค่านั้นไว้ ไม่ต้องส่ง `0`
 
 ## Production Soil Payload 2.0
 

@@ -47,6 +47,7 @@ from app.domains.telemetry.queries import (
     summed_readings,
     usable_value,
 )
+from app.domains.telemetry.rain import RAIN_COUNTER, RAINFALL, StationRain, rain_at_stations, rain_per_period, total_rain
 
 CSV_MIME_TYPE = "text/csv; charset=utf-8"
 XLSX_MIME_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -56,9 +57,12 @@ METRIC_METADATA: dict[str, tuple[str, str, str]] = {
     "air_temperature": ("อุณหภูมิอากาศ", "WEATHER", "°C"),
     "air_relative_humidity": ("ความชื้นอากาศ", "WEATHER", "%RH"),
     "wind_speed_avg_5m": ("ความเร็วลมเฉลี่ย 5 นาที", "WEATHER", "m/s"),
+    "wind_gust": ("ลมกระโชกแรงสุด", "WEATHER", "m/s"),
     "wind_direction_deg": ("ทิศทางลม", "WEATHER", "degree"),
     "illuminance": ("ความเข้มแสง", "WEATHER", "lux"),
-    "rainfall_mm": ("ปริมาณน้ำฝน", "WEATHER", "mm"),
+    "uv_index": ("ดัชนีรังสียูวี (UV)", "WEATHER", "index"),
+    RAINFALL: ("ปริมาณน้ำฝน", "WEATHER", "mm"),
+    RAIN_COUNTER: ("ตัวนับฝนสะสมของสถานี", "WEATHER", "mm"),
     "soil_temperature": ("อุณหภูมิดิน", "SOIL", "°C"),
     "soil_moisture": ("ความชื้นดิน", "SOIL", "%"),
     "soil_ec": ("การนำไฟฟ้าของดิน (EC)", "SOIL", "µS/cm"),
@@ -390,6 +394,12 @@ async def get_farm_summary_report(
 
     metric_latest = await _latest_values(db, farm_id, plot_id, metric_newest)
 
+    # The total of a rain gauge says nothing in itself; the report shows what it has grown by.
+    gauge_stats = metric_stats.pop(RAIN_COUNTER, None)
+    rain_rows = await rain_at_stations(db, farm, s_dt, e_dt, bucket_sec, utc_offset) if gauge_stats else []
+    bucket_rain = rain_per_period(row for row in rain_rows if plot_id is None or row.plot_id == plot_id)
+    period_rain = total_rain(bucket_rain)
+
     for at, air_temp, air_rh, _ in await air_pairs(db, summed):
         for metric in DERIVED_METRICS.values():
             value = metric.calculate(air_temp, air_rh)
@@ -397,6 +407,9 @@ async def get_farm_summary_report(
                 metric_stats[metric.key].add_value(value)
                 bucket_stats[(at - (at + utc_offset) % bucket_sec, metric.key)].add_value(value)
                 metric_latest[metric.key] = value
+
+    if gauge_stats:
+        metric_stats[RAINFALL] = ReadingStats(used=gauge_stats.used, readings=gauge_stats.readings)
 
     ordered_keys = list(METRIC_METADATA.keys())
     extra_keys = sorted(metric_stats.keys() - set(ordered_keys))
@@ -416,7 +429,8 @@ async def get_farm_summary_report(
                 unit=display_unit,
                 min_value=round(stats.low, 2) if stats.low is not None else None,
                 max_value=round(stats.high, 2) if stats.high is not None else None,
-                avg_value=stats.average,
+                avg_value=None if m_key == RAINFALL else stats.average,
+                total_value=period_rain.mm if m_key == RAINFALL and period_rain else None,
                 latest_value=round(metric_latest[m_key], 2) if m_key in metric_latest else None,
                 sample_count=stats.used,
                 missing_or_suspect_count=stats.readings - stats.used,
@@ -432,6 +446,7 @@ async def get_farm_summary_report(
             stats = plot_stats.get((p.id, metric_key))
             return stats.average if stats else None
 
+        plot_rain = total_rain(rain_per_period(row for row in rain_rows if row.plot_id == p.id))
         p_alerts = [a for a in alerts if a.plot_id == p.id]
         p_acts = [act for act in activities if act.plot_id == p.id]
         p_irrig = sum(float(act.volume_liters or 0.0) for act in p_acts if act.activity_type == ActivityType.IRRIGATION)
@@ -450,6 +465,7 @@ async def get_farm_summary_report(
                 avg_soil_moisture=plot_average("soil_moisture"),
                 avg_soil_ph=plot_average("soil_ph"),
                 avg_soil_ec=plot_average("soil_ec"),
+                rainfall_mm=plot_rain.mm if plot_rain else None,
                 alerts_count=len(p_alerts),
                 activities_count=len(p_acts),
                 irrigation_liters=round(p_irrig, 2),
@@ -490,6 +506,7 @@ async def get_farm_summary_report(
                 avg_soil_moisture=avg_sm,
                 avg_soil_ph=avg_ph,
                 avg_vpd_kpa=avg_vpd,
+                rainfall_mm=bucket_rain[b_ts].mm if b_ts in bucket_rain else None,
                 reading_count=bucket_counts.get(b_ts, 0),
                 alerts_count=bucket_alerts[b_ts],
                 activities_count=bucket_acts[b_ts],
@@ -547,6 +564,9 @@ async def get_farm_summary_report(
         total_data_gaps=total_gaps,
         active_stations_count=len(scoped_stations),
         active_sensors_count=len(scoped_sensors),
+        total_rainfall_mm=period_rain.mm if period_rain else None,
+        late_rainfall_mm=period_rain.late_mm if period_rain else 0.0,
+        rain_gauge_restarted=period_rain is not None and period_rain.restarted,
         alerts_total=len(alerts),
         alerts_open=sum(1 for a in alerts if a.state == AlertState.OPEN),
         alerts_critical=sum(1 for a in alerts if a.severity == AlertSeverity.CRITICAL),
@@ -582,19 +602,24 @@ async def _build_telemetry_export_data(
     plots = {p.id: p.name for p in (await db.scalars(select(Plot).where(Plot.farm_id == farm.id))).all()}
     devices = {d.id: d for d in (await db.scalars(select(Device).where(Device.farm_id == farm.id))).all()}
 
+    bucket_sec = INTERVAL_SECONDS_MAP.get(interval_bucket, 0)
+    device = devices.get(device_id)
+    of_station = device is not None and device.kind == DeviceKind.WEATHER_STATION
+    # Single readings of rain are the running total of the gauge; per hour or day it is the rain that fell.
+    keys = {RAIN_COUNTER if key == RAINFALL else key for key in metric_keys or ()}
+
     def selected(table) -> list:
         conditions = [table.farm_id == farm.id]
         if plot_id is not None:
             conditions.append(table.plot_id == plot_id)
         if device_id is not None:
-            dev = devices.get(device_id)
-            of_station = dev is not None and dev.kind == DeviceKind.WEATHER_STATION
             conditions.append((table.station_id if of_station else table.sensor_id) == device_id)
-        if metric_keys:
-            conditions.append(table.metric_key.in_(metric_keys))
+        if keys:
+            conditions.append(table.metric_key.in_(keys))
+        if bucket_sec:
+            conditions.append(table.metric_key != RAIN_COUNTER)
         return conditions
 
-    bucket_sec = INTERVAL_SECONDS_MAP.get(interval_bucket, 0)
     subtitle = (
         f"สวน: {farm.name} | โซนเวลา: {farm.timezone} | "
         f"ช่วงเวลา: {format_local_dt(start_dt, tz_obj)} ถึง {format_local_dt(end_dt, tz_obj)}"
@@ -622,6 +647,13 @@ async def _build_telemetry_export_data(
             func.max(summed.c.unit).label("unit"),
         ).group_by(start, *series, summed.c.metric_key).having(used > 0).order_by(start, summed.c.metric_key, *series)
     readings = (await db.execute(stmt.limit(max_rows + 1))).all()
+    if bucket_sec and (not keys or RAIN_COUNTER in keys) and (device_id is None or of_station):
+        rain = await rain_at_stations(
+            db, farm, start_dt, end_dt, bucket_sec, utc_offset_seconds(tz_obj, end_dt), device_id
+        )
+        readings = sorted(
+            [*readings, *(row for row in rain if plot_id is None or row.plot_id == plot_id)], key=lambda row: row.start
+        )
     if len(readings) > max_rows:
         raise TooManyReadingsError
 
@@ -684,13 +716,21 @@ async def _build_telemetry_export_data(
             "ค่าสูงสุด (Max)",
             "จำนวนตัวอย่าง (N)",
             "หน่วย",
+            "ปริมาณรวม (เฉพาะน้ำฝน)",
         ]
 
         def make_row(r: Any) -> list[Any]:
             b_dt = datetime.fromtimestamp(r.start, tz=timezone.utc)
             st = devices.get(r.station_id)
-            sn = devices.get(r.sensor_id) if r.sensor_id else None
-            m_label, _, std_unit = METRIC_METADATA.get(r.metric_key, (r.metric_key, "OTHER", r.unit))
+            if isinstance(r, StationRain):
+                sn, metric_key, unit = None, RAINFALL, ""
+                values = [None, None, None, r.readings]
+            else:
+                sn, metric_key, unit = devices.get(r.sensor_id) if r.sensor_id else None, r.metric_key, r.unit
+                values = [
+                    round(r.used_total / r.used_count, 3), round(r.used_low, 3), round(r.used_high, 3), r.used_count,
+                ]
+            m_label, _, std_unit = METRIC_METADATA.get(metric_key, (metric_key, "OTHER", unit))
             return [
                 format_local_dt(b_dt, tz_obj),
                 format_utc_dt(b_dt),
@@ -700,13 +740,11 @@ async def _build_telemetry_export_data(
                 plots.get(r.plot_id, "-") if r.plot_id else "-",
                 st.device_code if st else str(r.station_id),
                 sn.device_code if sn else "",
-                r.metric_key,
+                metric_key,
                 m_label,
-                round(r.used_total / r.used_count, 3),
-                round(r.used_low, 3),
-                round(r.used_high, 3),
-                r.used_count,
-                std_unit or r.unit,
+                *values,
+                std_unit or unit,
+                round(r.mm, 2) if isinstance(r, StationRain) else None,
             ]
 
     # Formatting many rows takes seconds, so it must not hold up the other requests.
@@ -785,6 +823,7 @@ async def _build_summary_export_data(
         ["เหตุการณ์แจ้งเตือนทั้งหมด", summary.alerts_total, "รายการ"],
         ["แจ้งเตือนระดับวิกฤต (Critical)", summary.alerts_critical, "รายการ"],
         ["กิจกรรมดูแลสวนทั้งหมด", summary.activities_total, "ครั้ง"],
+        ["ปริมาณน้ำฝนรวม", summary.total_rainfall_mm, "มิลลิเมตร"],
         ["ปริมาณน้ำที่ให้รวม", summary.total_irrigation_liters, "ลิตร"],
         ["ปริมาณปุ๋ยที่ใส่รวม", summary.total_fertilizer_kg, "กิโลกรัม"],
         ["น้ำหนักผลผลิตเก็บเกี่ยวรวม", summary.total_harvest_kg, "กิโลกรัม"],
@@ -803,6 +842,7 @@ async def _build_summary_export_data(
         "จำนวนตัวอย่าง",
         "ข้อมูลผิดปกติ/ขาดหาย",
         "สูตรที่ใช้คำนวณ",
+        "ปริมาณรวม (เฉพาะน้ำฝน)",
     ]
     metric_rows: list[list[Any]] = [
         [
@@ -817,6 +857,7 @@ async def _build_summary_export_data(
             m.sample_count,
             m.missing_or_suspect_count,
             m.formula or "",
+            m.total_value,
         ]
         for m in summary.metrics_summary
     ]
@@ -833,6 +874,7 @@ async def _build_summary_export_data(
         "ความชื้นดินเฉลี่ย (%)",
         "pH ดินเฉลี่ย",
         "EC ดินเฉลี่ย (µS/cm)",
+        "ปริมาณน้ำฝนรวม (มม.)",
         "ปริมาณน้ำที่ให้ (ลิตร)",
         "กิจกรรมสวน (ครั้ง)",
         "แจ้งเตือน (ครั้ง)",
@@ -850,6 +892,7 @@ async def _build_summary_export_data(
             p.avg_soil_moisture,
             p.avg_soil_ph,
             p.avg_soil_ec,
+            p.rainfall_mm,
             p.irrigation_liters,
             p.activities_count,
             p.alerts_count,
@@ -865,6 +908,7 @@ async def _build_summary_export_data(
         "ความชื้นดินเฉลี่ย (%)",
         "pH ดินเฉลี่ย",
         "VPD เฉลี่ย (kPa)",
+        "ปริมาณน้ำฝน (มม.)",
         "จำนวนข้อมูลเซนเซอร์",
         "กิจกรรมสวน (ครั้ง)",
         "แจ้งเตือน (ครั้ง)",
@@ -878,6 +922,7 @@ async def _build_summary_export_data(
             b.avg_soil_moisture,
             b.avg_soil_ph,
             b.avg_vpd_kpa,
+            b.rainfall_mm,
             b.reading_count,
             b.activities_count,
             b.alerts_count,

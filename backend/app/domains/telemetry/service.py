@@ -33,6 +33,7 @@ from app.domains.telemetry.queries import (
     station_spans,
     summed_readings,
 )
+from app.domains.telemetry.rain import RAIN_COUNTER, RAINFALL, Rain, rain_at_stations, rain_per_period, total_rain
 from app.domains.telemetry.schemas import (
     AdminTelemetryOverview,
     AirLevelItem,
@@ -55,6 +56,7 @@ from app.domains.telemetry.schemas import (
     SoilMoistureForecastResponse,
     StationGapSummary,
     StationHealthSummary,
+    StationRainSummary,
     StationTelemetrySummary,
     TimeSeriesPoint,
     TimeSeriesResponse,
@@ -161,6 +163,35 @@ def _calculated_values(metrics: dict[str, MetricValue]) -> dict[str, MetricValue
     }
 
 
+async def _recent_rain(db: AsyncSession, farm: Farm, now: datetime) -> dict[UUID, StationRainSummary]:
+    """Rain at each station today, yesterday and this week, counted from midnight in the orchard."""
+    day = SERIES_INTERVAL_SECONDS["1d"]
+    utc_offset = utc_offset_seconds(resolve_tz(farm.timezone), now)
+    second = int(now.timestamp())
+    today = second - (second + utc_offset) % day
+    week_start = datetime.fromtimestamp(today - 6 * day, tz=timezone.utc)
+    this_week, last_hour = defaultdict(list), defaultdict(list)
+    for row in await rain_at_stations(db, farm, week_start, now, day, utc_offset):
+        this_week[row.station_id].append(row)
+    for row in await rain_at_stations(db, farm, now - timedelta(hours=1), now, day, utc_offset):
+        last_hour[row.station_id].append(row)
+
+    def amount(rain: Rain | None) -> float | None:
+        return rain.mm if rain else None
+
+    summaries = {}
+    for station_id, rows in this_week.items():
+        days = rain_per_period(rows)
+        summaries[station_id] = StationRainSummary(
+            last_hour_mm=amount(total_rain(rain_per_period(last_hour[station_id]))),
+            today_mm=amount(days.get(today)),
+            yesterday_mm=amount(days.get(today - day)),
+            week_mm=amount(total_rain(days)),
+            today_quality=days[today].quality if today in days else "valid",
+        )
+    return summaries
+
+
 async def get_latest_telemetry(db: AsyncSession, farm_id: UUID, user: User) -> LatestTelemetryResponse | None:
     farm = await check_farm_access(db, farm_id, user)
     if not farm:
@@ -189,6 +220,8 @@ async def get_latest_telemetry(db: AsyncSession, farm_id: UUID, user: User) -> L
     of_stations = await latest_readings(db, farm.tenant_id, farm_id, [st.id for st in stations], since, weather=True)
     of_sensors = await latest_readings(db, farm.tenant_id, farm_id, [s.id for s in sensors], since, weather=False)
     health_of = await latest_health(db, [st.id for st in stations])
+    has_gauge = any(r.metric_key == RAIN_COUNTER for readings in of_stations.values() for r in readings)
+    rain_of = await _recent_rain(db, farm, now_utc()) if has_gauge else {}
 
     # Build station summaries
     station_summaries: list[StationTelemetrySummary] = []
@@ -214,6 +247,7 @@ async def get_latest_telemetry(db: AsyncSession, farm_id: UUID, user: User) -> L
             last_seen=last_seen,
             metrics=metrics,
             calculated=_calculated_values(metrics),
+            rain=rain_of.get(st.id),
         ))
 
     # Build sensor summaries
@@ -272,9 +306,22 @@ async def get_time_series(
     unit = ""
     points: list[TimeSeriesPoint] = []
     utc_offset = utc_offset_seconds(resolve_tz(farm.timezone), to_time)
-    if derived:
-        # The shortest period for which there is a calculated value.
-        interval = "5m" if interval == "raw" else interval
+    if interval == "raw" and (derived or metric_key == RAINFALL):
+        interval = "5m"  # the shortest period for which there is a calculated value
+    if metric_key == RAINFALL:
+        seconds = SERIES_INTERVAL_SECONDS[interval]
+        unit = "mm"
+        # The first hour or day is shown whole: a part of it would look like less rain.
+        second = int(from_time.timestamp())
+        from_time = datetime.fromtimestamp(second - (second + utc_offset) % seconds, tz=timezone.utc)
+        rain_rows = await rain_at_stations(db, farm, from_time, to_time, seconds, utc_offset, device_id)
+        points = [
+            TimeSeriesPoint(
+                timestamp=datetime.fromtimestamp(begin, tz=timezone.utc), value=rain.mm, quality=rain.quality,
+            )
+            for begin, rain in rain_per_period(rain_rows).items()
+        ]
+    elif derived:
         seconds = SERIES_INTERVAL_SECONDS[interval]
         unit = derived.unit
         values_of: dict[int, list[float]] = defaultdict(list)
