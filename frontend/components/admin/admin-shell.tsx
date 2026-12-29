@@ -1,20 +1,19 @@
 "use client";
 
-import { Activity, FlaskConical, LogOut, ShieldCheck, UserCheck } from "lucide-react";
+import { Activity, FlaskConical, ShieldCheck, UserCheck } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
-import { apiFetch } from "@/lib/api";
+import { usePathname } from "next/navigation";
+import { useEffect } from "react";
+import { SignOutButton } from "@/components/sign-out-button";
+import { checkSession, useSignedInOnly } from "@/lib/use-signed-in-only";
 
 export function AdminShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const router = useRouter();
 
-  async function logout() {
-    await apiFetch("/auth/logout", { method: "POST" });
-    router.replace("/login");
-    router.refresh();
-  }
+  useSignedInOnly();
+  // Not every page of this area asks the server for something when it opens.
+  useEffect(() => { checkSession(); }, [pathname]);
 
   return (
     <div className="admin-layout">
@@ -23,7 +22,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
           <Image src="/brand/logo.png" width={178} height={54} alt="DuriSense" priority />
           <span>ผู้ดูแลระบบ</span>
         </Link>
-        <button className="admin-icon-button" type="button" onClick={logout} title="ออกจากระบบ" aria-label="ออกจากระบบ"><LogOut aria-hidden="true" /></button>
+        <SignOutButton className="admin-icon-button" />
       </header>
       <div className="admin-frame">
         <nav className="admin-nav" aria-label="เมนูผู้ดูแลระบบ">

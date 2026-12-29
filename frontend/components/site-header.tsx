@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
-import { SessionUser, workspacePath } from "@/lib/session";
+import { SessionUser, signOut, workspacePath } from "@/lib/session";
 import { BrandLogo } from "./brand-logo";
 
 const navigation = [
@@ -36,7 +36,7 @@ export function SiteHeader() {
     setLogoutError("");
     setLoggingOut(true);
     try {
-      await apiFetch("/auth/logout", { method: "POST" });
+      await signOut();
       setSession(null);
       setOpen(false);
       router.replace("/");

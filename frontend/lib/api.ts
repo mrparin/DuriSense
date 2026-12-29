@@ -78,6 +78,18 @@ export class ApiError extends Error {
   }
 }
 
+/** Raised on window when a request shows that nobody is signed in any more. */
+export const SIGNED_OUT_EVENT = "durisense:signed-out";
+const SIGNED_OUT_CODES = ["AUTH_REQUIRED", "SESSION_INVALID"];
+
+function toError(status: number, body: ApiErrorBody, path: string): ApiError {
+  // Whoever signs out is on the way to the sign-in page already.
+  if (status === 401 && SIGNED_OUT_CODES.includes(body.code) && path !== "/auth/logout") {
+    window.dispatchEvent(new Event(SIGNED_OUT_EVENT));
+  }
+  return new ApiError(status, body);
+}
+
 function cookieValue(name: string): string | undefined {
   if (typeof document === "undefined") return undefined;
   return document.cookie
@@ -107,7 +119,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     return undefined as unknown as T;
   }
   const body = await response.json();
-  if (!response.ok) throw new ApiError(response.status, body as ApiErrorBody);
+  if (!response.ok) throw toError(response.status, body as ApiErrorBody, path);
   return body as T;
 }
 
@@ -124,7 +136,7 @@ export async function apiDownload(path: string, fallbackFilename: string): Promi
     } catch {
       // keep fallback error body
     }
-    throw new ApiError(response.status, errBody);
+    throw toError(response.status, errBody, path);
   }
   const disposition = response.headers.get("Content-Disposition") ?? "";
   const match = disposition.match(/filename="([^"]+)"/i);

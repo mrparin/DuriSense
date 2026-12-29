@@ -2169,6 +2169,8 @@ h3 {
 .admin-brand span { padding-left: var(--space-4); border-left: 1px solid rgba(255,255,255,.28); }
 .admin-icon-button { width: 44px; height: 44px; display: grid; place-items: center; padding: 0; border: 1px solid rgba(255,255,255,.34); border-radius: var(--radius-sm); background: transparent; color: #fff; cursor: pointer; }
 .admin-icon-button svg { width: 20px; }
+.sign-out { display: flex; align-items: center; gap: var(--space-2); }
+.sign-out > button, .farmer-header .farmer-icon-button { flex: none; }
 .admin-icon-button--light { border-color: var(--line-strong); color: var(--brand-700); }
 .admin-frame { width: min(100%, 1440px); min-height: calc(100svh - 72px); margin-inline: auto; display: grid; grid-template-columns: 230px minmax(0, 1fr); }
 .admin-nav { padding: var(--space-8) var(--space-4); border-right: 1px solid var(--line); background: #fff; }

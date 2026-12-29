@@ -9,17 +9,18 @@ import {
   FlaskConical,
   LandPlot,
   LineChart,
-  LogOut,
   UserRound,
   X,
   Zap,
 } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { SignOutButton } from "@/components/sign-out-button";
 import { apiFetch } from "@/lib/api";
 import type { SessionUser } from "@/lib/session";
+import { useSignedInOnly } from "@/lib/use-signed-in-only";
 import { ALERT_SEVERITY_LABELS } from "./alert-labels";
 
 type InboxAlert = {
@@ -44,7 +45,7 @@ const links = [
 
 export function FarmerShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const router = useRouter();
+  useSignedInOnly();
 
   const [inbox, setInbox] = useState<InboxAlert[]>([]);
   const [showDropdown, setShowDropdown] = useState(false);
@@ -92,12 +93,6 @@ export function FarmerShell({ children }: { children: React.ReactNode }) {
       document.removeEventListener("mousedown", handleOutsideClick);
     };
   }, [showDropdown]);
-
-  async function logout() {
-    await apiFetch("/auth/logout", { method: "POST" });
-    router.replace("/login");
-    router.refresh();
-  }
 
   const openCount = inbox.filter((i) => i.state === "OPEN").length;
 
@@ -244,10 +239,7 @@ export function FarmerShell({ children }: { children: React.ReactNode }) {
             </div>
           )}
 
-          {/* Logout Button */}
-          <button className="farmer-icon-button" type="button" onClick={logout} aria-label="ออกจากระบบ" title="ออกจากระบบ">
-            <LogOut aria-hidden="true" />
-          </button>
+          <SignOutButton className="farmer-icon-button" />
         </div>
       </header>
 

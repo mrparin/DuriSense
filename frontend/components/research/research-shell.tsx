@@ -1,16 +1,17 @@
 "use client";
 
-import { FlaskConical, LandPlot, LogOut, UserRound } from "lucide-react";
+import { FlaskConical, LandPlot, UserRound } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { SignOutButton } from "@/components/sign-out-button";
 import { apiFetch } from "@/lib/api";
 import type { SessionUser } from "@/lib/session";
+import { useSignedInOnly } from "@/lib/use-signed-in-only";
 
 export function ResearchShell({ children }: { children: React.ReactNode }) {
-  const router = useRouter();
   const [hasFarms, setHasFarms] = useState(false);
+  useSignedInOnly();
 
   useEffect(() => {
     let cancelled = false;
@@ -20,12 +21,6 @@ export function ResearchShell({ children }: { children: React.ReactNode }) {
     return () => { cancelled = true; };
   }, []);
 
-  async function logout() {
-    await apiFetch("/auth/logout", { method: "POST" });
-    router.replace("/login");
-    router.refresh();
-  }
-
   return (
     <div className="admin-layout">
       <header className="admin-header">
@@ -33,7 +28,7 @@ export function ResearchShell({ children }: { children: React.ReactNode }) {
           <Image src="/brand/logo.png" width={178} height={54} alt="DuriSense" priority />
           <span>งานวิจัย</span>
         </Link>
-        <button className="admin-icon-button" type="button" onClick={logout} title="ออกจากระบบ" aria-label="ออกจากระบบ"><LogOut aria-hidden="true" /></button>
+        <SignOutButton className="admin-icon-button" />
       </header>
       <div className="admin-frame">
         <nav className="admin-nav" aria-label="เมนูงานวิจัย">

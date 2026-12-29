@@ -6,11 +6,11 @@ export const metadata: Metadata = {
   title: "เข้าสู่ระบบ",
 };
 
-type LoginState = "default" | "invalid" | "pending" | "suspended" | "rate-limited";
+type LoginState = "default" | "invalid" | "pending" | "suspended" | "rate-limited" | "expired";
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ state?: string }> }) {
   const params = await searchParams;
-  const allowedStates: LoginState[] = ["default", "invalid", "pending", "suspended", "rate-limited"];
+  const allowedStates: LoginState[] = ["default", "invalid", "pending", "suspended", "rate-limited", "expired"];
   const state = allowedStates.includes(params.state as LoginState) ? (params.state as LoginState) : "default";
 
   return (

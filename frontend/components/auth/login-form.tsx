@@ -1,14 +1,13 @@
 "use client";
 
-import { AlertCircle, ArrowRight, Ban, Clock3, KeyRound, LoaderCircle, ShieldX } from "lucide-react";
+import { AlertCircle, ArrowRight, Ban, Clock3, KeyRound, LoaderCircle, LogIn, ShieldX } from "lucide-react";
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
 import { ApiError, apiFetch } from "@/lib/api";
-import { SessionUser, workspacePath } from "@/lib/session";
+import { SessionUser, leaveTo, workspacePath } from "@/lib/session";
 import { PasswordField } from "./password-field";
 
-type LoginState = "default" | "invalid" | "pending" | "suspended" | "rate-limited" | "mfa" | "submitting";
+type LoginState = "default" | "invalid" | "pending" | "suspended" | "rate-limited" | "expired" | "mfa" | "submitting";
 
 const loginStates = {
   invalid: {
@@ -35,6 +34,12 @@ const loginStates = {
     detail: "กรุณารอสักครู่แล้วลองใหม่ หรือตั้งรหัสผ่านใหม่หากจำไม่ได้",
     tone: "warning",
   },
+  expired: {
+    icon: LogIn,
+    title: "กรุณาเข้าสู่ระบบอีกครั้ง",
+    detail: "คุณออกจากระบบไปแล้ว หรือเปิดหน้าทิ้งไว้จนหมดเวลา",
+    tone: "warning",
+  },
   mfa: {
     icon: KeyRound,
     title: "ต้องยืนยันตัวตนสำหรับผู้ดูแลระบบ",
@@ -48,19 +53,17 @@ export function LoginForm({ initialState = "default" }: { initialState?: LoginSt
   const [showOtp, setShowOtp] = useState(false);
   const [useRecoveryCode, setUseRecoveryCode] = useState(false);
   const [checkingSession, setCheckingSession] = useState(true);
-  const router = useRouter();
 
   useEffect(() => {
     let active = true;
     apiFetch<SessionUser>("/auth/session")
       .then((user) => {
         if (!active) return;
-        router.replace(workspacePath(user));
-        router.refresh();
+        leaveTo(workspacePath(user));
       })
       .catch(() => { if (active) setCheckingSession(false); });
     return () => { active = false; };
-  }, [router]);
+  }, []);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -76,8 +79,7 @@ export function LoginForm({ initialState = "default" }: { initialState?: LoginSt
           recovery_code: form.get("recovery_code") || null,
         }),
       });
-      router.replace(workspacePath(result.user));
-      router.refresh();
+      leaveTo(workspacePath(result.user));
     } catch (error) {
       if (!(error instanceof ApiError)) {
         setStatus("invalid");
