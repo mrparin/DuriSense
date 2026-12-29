@@ -2246,6 +2246,9 @@ h3 {
 .registry-form__grid { align-items: start; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4); margin-bottom: var(--space-5); }
 .registry-form__wide { grid-column: span 2; }
 .registry-form__actions { display: flex; gap: var(--space-3); }
+.plot-watering { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); align-items: start; gap: var(--space-4); min-width: 0; margin: 0; padding: var(--space-4) 0 0; border: 0; border-top: 1px solid var(--line-strong); }
+.plot-watering legend { float: left; grid-column: 1 / -1; padding: 0; font-weight: 700; }
+.plot-watering > p { grid-column: 1 / -1; max-width: 80ch; margin: calc(-1 * var(--space-2)) 0 0; color: var(--ink-600); font-size: 14px; }
 .soil-forecast { padding: var(--space-5); }
 .soil-forecast__heading { display: flex; gap: var(--space-2); margin-bottom: var(--space-4); }
 .soil-forecast__heading > svg { flex: none; width: 24px; height: 24px; color: var(--brand-700); }
@@ -2261,7 +2264,7 @@ h3 {
 .soil-forecast__numbers dt { color: var(--ink-600); font-size: 13px; font-weight: 600; }
 .soil-forecast__numbers dd { margin: 0; color: var(--ink-600); font-size: 13px; }
 .soil-forecast__numbers dt + dd { color: var(--ink-950); font-size: 22px; font-weight: 700; }
-.soil-forecast__numbers a { color: var(--brand-700); text-decoration: underline; }
+.soil-forecast :is(dd, p) a { color: var(--brand-700); text-decoration: underline; }
 .soil-forecast__chart figcaption { display: flex; flex-wrap: wrap; gap: 4px var(--space-5); margin-bottom: var(--space-2); color: var(--ink-700); font-size: 13px; }
 .soil-forecast__chart i { display: inline-block; width: 18px; height: 3px; margin-right: 6px; vertical-align: middle; }
 .soil-forecast__chart svg { display: block; touch-action: pan-y; }

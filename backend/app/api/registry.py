@@ -395,7 +395,8 @@ async def create_plot(farm_id: UUID, payload: PlotCreate, request: Request, auth
     name = payload.name.strip()
     if await db.scalar(select(Plot.id).where(Plot.farm_id == farm.id, Plot.name == name)):
         raise APIError(409, "PLOT_NAME_EXISTS", "A plot with this name already exists")
-    plot = Plot(tenant_id=farm.tenant_id, farm_id=farm.id, name=name, area_rai=payload.area_rai, crop_variety=clean(payload.crop_variety), water_below_pct=payload.water_below_pct, notes=clean(payload.notes))
+    details = payload.model_dump(exclude={"name", "crop_variety", "notes"})
+    plot = Plot(tenant_id=farm.tenant_id, farm_id=farm.id, name=name, crop_variety=clean(payload.crop_variety), notes=clean(payload.notes), **details)
     db.add(plot)
     await db.flush()
     await audit(db, request.state.request_id, "registry.plot_created", "plot", plot.id, actor_id=auth.user.id, tenant_id=farm.tenant_id, detail={"farm_id": str(farm.id)})

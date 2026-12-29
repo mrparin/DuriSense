@@ -29,6 +29,13 @@ type SensorForecast = {
   water_below: number;
   water_below_is_default: boolean;
   water_below_today: number;
+  watering: {
+    needs_litres_a_day: number | null;
+    minutes: number | null;
+    litres: number | null;
+    lasts_days: number | null;
+    needs_minutes_a_day: number | null;
+  } | null;
   hours_measured: number;
   hours_needed: number;
   track_record: {
@@ -122,8 +129,10 @@ export function SoilForecast({ farmId, plotId, reloads }: { farmId: string; plot
         <>
           {sensors.map((sensor) => <SensorCard key={sensor.sensor_id} sensor={sensor} />)}
           <AirLevels data={shown} />
+          <WaterMethod />
           <p className="soil-forecast__method">
-            วิธีคำนวณ: {shown.method} รุ่น {shown.version} · เป็นคำแนะนำจากค่าที่วัดได้เท่านั้น ระบบไม่ได้สั่งปั๊ม และยังไม่บอกปริมาณน้ำที่ควรให้
+            วิธีคำนวณ: {shown.method} รุ่น {shown.version} · เป็นคำแนะนำจากค่าที่วัดได้เท่านั้น ระบบไม่ได้สั่งปั๊ม
+            ถ้ากำลังงดน้ำเพื่อให้ต้นออกดอก ให้ยึดตามแผนของสวน
           </p>
         </>
       )}
@@ -168,6 +177,45 @@ function AirLevels({ data }: { data: ForecastData }) {
         เมื่ออากาศแห้ง ให้น้ำเร็วขึ้นได้ แต่ไม่ต้องเพิ่มปริมาณน้ำต่อครั้ง
       </p>
     </details>
+  );
+}
+
+function WaterMethod() {
+  return (
+    <details className="soil-forecast__levels">
+      <summary>วิธีคิดปริมาณน้ำต่อต้น</summary>
+      <p>
+        น้ำที่ต้นหนึ่งได้คิดจากจำนวนหัวจ่ายน้ำ น้ำที่ออกต่อหัว และเวลาที่เปิด ตามที่กรอกไว้ของแต่ละแปลง
+        ส่วนน้ำที่ต้นไม้ใช้คิดจากพื้นที่ทรงพุ่ม กับค่าเฉลี่ยรายเดือนของจังหวัดจันทบุรีจาก{" "}
+        <a href="https://buuir.buu.ac.th/handle/1234567890/3948" target="_blank" rel="noreferrer">รายงานวิจัยของมหาวิทยาลัยบูรพาเรื่องความต้องการน้ำของทุเรียนหมอนทอง</a>{" "}
+        สวนในจังหวัดอื่นจึงอาจต่างไปบ้าง
+      </p>
+      <p>
+        ตัวเลขนี้เป็นค่าประมาณสำหรับวางแผน ยังไม่ได้หักน้ำฝน น้ำที่ระเหยระหว่างทาง หรือน้ำที่ซึมลึกเกินราก
+        ถ้าความชื้นดินลดลงถึงเกณฑ์เร็วหรือช้ากว่านี้ ให้เชื่อความชื้นดินที่วัดได้
+      </p>
+    </details>
+  );
+}
+
+const litresText = (value: number) => `${Math.round(value).toLocaleString("th-TH")} ลิตร`;
+const daysText = (days: number) => (days < 1 ? "ใช้ได้ไม่ถึง 1 วัน" : `พอใช้ราว ${days < 10 ? Number(days.toFixed(1)) : Math.round(days)} วัน`);
+
+function WaterNumbers({ watering }: { watering: NonNullable<SensorForecast["watering"]> }) {
+  const { litres, minutes, lasts_days: days, needs_litres_a_day: needs, needs_minutes_a_day: needsMinutes } = watering;
+  return (
+    <dl className="soil-forecast__numbers">
+      <div>
+        <dt>น้ำต่อต้นต่อครั้ง</dt>
+        <dd>{litres !== null ? litresText(litres) : "ยังไม่รู้"}</dd>
+        <dd>{litres !== null ? `เปิด ${minutes} นาที${days !== null ? ` · ${daysText(days)}` : ""}` : <Link href="/farms">กรอกสเปกหัวจ่ายน้ำและเวลาที่เปิด</Link>}</dd>
+      </div>
+      <div>
+        <dt>ต้นไม้ใช้น้ำต่อวัน</dt>
+        <dd>{needs !== null ? litresText(needs) : "ยังไม่รู้"}</dd>
+        <dd>{needs !== null ? `ค่าประมาณของเดือนนี้${needsMinutes !== null ? ` · เท่ากับเปิด ${Math.max(1, Math.round(needsMinutes))} นาที` : ""}` : <Link href="/farms">กรอกความกว้างทรงพุ่ม</Link>}</dd>
+      </div>
+    </dl>
   );
 }
 
@@ -231,6 +279,9 @@ function SensorCard({ sensor }: { sensor: SensorForecast }) {
                 : "มีข้อมูลนานพอแล้ว แต่ยังมีวันที่ไม่มีฝนน้อยเกินไป ระบบจึงยังไม่รู้ว่าดินตรงนี้แห้งเร็วแค่ไหน"}
           </span>
           {airReason && <span>{airReason}</span>}
+          {(sensor.advice === "WATER_NOW" || sensor.advice === "WATER_BY_TOMORROW") && sensor.watering?.litres != null && (
+            <span>เปิดน้ำครั้งละ {sensor.watering.minutes} นาทีตามที่ตั้งไว้ ต้นหนึ่งได้น้ำราว {litresText(sensor.watering.litres)}{sensor.watering.lasts_days !== null && ` ${daysText(sensor.watering.lasts_days)}`}</span>
+          )}
           {sensor.confidence === "LOW" && <span>ที่ผ่านมาพยากรณ์ของเซนเซอร์ตัวนี้ยังไม่แม่น ควรตรวจดินจริงประกอบ</span>}
         </div>
       </div>
@@ -274,6 +325,7 @@ function SensorCard({ sensor }: { sensor: SensorForecast }) {
           </div>
         )}
       </dl>
+      {sensor.watering && <WaterNumbers watering={sensor.watering} />}
 
       {sensor.expected_line.length > 1 && <ForecastChart sensor={sensor} />}
 

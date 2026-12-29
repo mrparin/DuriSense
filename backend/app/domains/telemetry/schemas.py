@@ -1,6 +1,6 @@
 from datetime import datetime
 from uuid import UUID
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class MetricValue(BaseModel):
@@ -95,6 +95,18 @@ class AirLevelItem(BaseModel):
     default_limit_becomes: float  # an example: what the default limit for watering is raised to
 
 
+class WateringPlanItem(BaseModel):
+    """Per tree, by the month and by what is set for the plot; empty where the plot lacks a number."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    needs_litres_a_day: float | None = None
+    minutes: int | None = None
+    litres: float | None = None  # what the tree gets in those minutes
+    lasts_days: float | None = None
+    needs_minutes_a_day: float | None = None
+
+
 class SoilMoistureForecast(BaseModel):
     sensor_id: UUID
     sensor_code: str
@@ -115,6 +127,7 @@ class SoilMoistureForecast(BaseModel):
     water_below: float
     water_below_is_default: bool
     water_below_today: float  # higher than water_below when the air is dry
+    watering: WateringPlanItem | None = None  # only for a sensor in a plot
     hours_measured: int = 0
     hours_needed: int
     track_record: ForecastTrackRecord | None = None

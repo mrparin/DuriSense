@@ -1,5 +1,5 @@
 """The forecast must rest on the past alone, and must say so when the past is not enough."""
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import math
 from uuid import UUID, uuid4
 
@@ -7,7 +7,7 @@ import pytest
 import pytest_asyncio
 
 from app.db.session import SessionLocal
-from app.domains.telemetry import forecast, service
+from app.domains.telemetry import forecast, service, watering
 from app.domains.telemetry.forecast import Advice, Confidence, Expected, MoistureHistory, advise
 from app.domains.telemetry.models import SensorReading
 from tests.test_auth import REGISTRATION, login, register_and_activate
@@ -334,6 +334,68 @@ async def test_history_starts_again_after_moving_or_calibrating(orchard):
         )
         assert response.status_code == 201, response.text
     assert 46 <= (await orchard.forecast())["hours_measured"] <= 49
+
+
+def test_water_per_tree_and_how_long_it_lasts():
+    # December in the table: 118 mm and 0.75. A canopy of 6 m is 28.27 m2.
+    plan = watering.plan_watering(date(2026, 12, 29), 6, 2, 120, 30)
+    assert plan.litres == pytest.approx(120)
+    assert plan.needs_litres_a_day == pytest.approx(118 * 0.75 / 31 * 28.274, abs=0.05)
+    assert plan.lasts_days == pytest.approx(120 / 80.72, abs=0.01)
+    assert plan.needs_minutes_a_day == pytest.approx(80.72 / 4, abs=0.02)
+    # Four times the canopy at twice the width.
+    assert watering.litres_a_day(12, date(2026, 12, 1)) == pytest.approx(4 * plan.needs_litres_a_day)
+
+
+def test_water_table_covers_the_year():
+    needs = [watering.litres_a_day(6, date(2028, month, 1)) for month in range(1, 13)]
+    assert max(needs) < 2.2 * min(needs)
+    assert needs.index(min(needs)) in (5, 6, 7)  # the wet months
+
+
+@pytest.mark.parametrize(("known", "filled"), [
+    ({}, set()),
+    ({"canopy_width_m": 6}, {"needs_litres_a_day"}),
+    ({"emitters_per_tree": 2, "emitter_lph": 120}, set()),
+    ({"emitters_per_tree": 2, "emitter_lph": 120, "watering_minutes": 30}, {"minutes", "litres"}),
+    ({"canopy_width_m": 6, "emitters_per_tree": 2, "emitter_lph": 120}, {"needs_litres_a_day", "needs_minutes_a_day"}),
+    ({"canopy_width_m": 6, "emitters_per_tree": 2, "watering_minutes": 30}, {"needs_litres_a_day", "minutes"}),
+])
+@pytest.mark.asyncio
+async def test_each_plot_waters_in_its_own_way(orchard, known, filled):
+    await orchard.measure(drying_soil(HISTORY, last_wetting_ago=60))
+    changed = (await orchard.change_plot(**known)).json()
+    assert {field: changed[field] for field in known} == known
+    plan = (await orchard.forecast())["watering"]
+    assert {field for field, value in plan.items() if value is not None} == filled
+
+
+@pytest.mark.asyncio
+async def test_plot_is_created_with_its_emitters(orchard):
+    details = {"canopy_width_m": 5.5, "emitters_per_tree": 2, "emitter_lph": 8.0, "watering_minutes": 90}
+    created = await orchard.post(f"farms/{orchard.farm_id}/plots", name="แปลงน้ำหยด", area_rai=2.5, **details)
+    assert created.status_code == 201, created.text
+    assert {field: created.json()[field] for field in details} == details
+    assert created.json()["area_rai"] == 2.5
+
+
+@pytest.mark.parametrize("impossible", [
+    {"canopy_width_m": 0}, {"canopy_width_m": 31}, {"emitters_per_tree": 0}, {"emitters_per_tree": 2.5},
+    {"emitter_lph": 0}, {"emitter_lph": 5001}, {"watering_minutes": 0}, {"watering_minutes": 1441},
+])
+@pytest.mark.asyncio
+async def test_impossible_emitters_are_refused(orchard, impossible):
+    assert (await orchard.change_plot(**impossible)).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_water_need_follows_the_month_at_the_farm(orchard, monkeypatch):
+    await orchard.change_plot(canopy_width_m=6)
+    needs = []
+    for now in (datetime(2026, 1, 31, 16, 30, tzinfo=timezone.utc), datetime(2026, 1, 31, 17, 30, tzinfo=timezone.utc)):
+        monkeypatch.setattr(service, "now_utc", lambda now=now: now)
+        needs.append((await orchard.forecast())["watering"]["needs_litres_a_day"])
+    assert needs == [pytest.approx(watering.litres_a_day(6, date(2026, month, 1))) for month in (1, 2)]
 
 
 @pytest.mark.asyncio

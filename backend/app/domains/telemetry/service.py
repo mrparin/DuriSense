@@ -1,6 +1,6 @@
 import asyncio
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, tzinfo
 from statistics import fmean
 from uuid import UUID
 
@@ -14,7 +14,7 @@ from app.domains.registry.access import check_farm_access
 from app.domains.registry.models import (
     CalibrationRecord, Device, DeviceKind, DeviceStatus, Farm, Plot, SensorAssignment,
 )
-from app.domains.telemetry import forecast
+from app.domains.telemetry import forecast, watering
 from app.domains.telemetry.derived import DERIVED_METRICS, PAIR_SECONDS, calculate_vpd_kpa
 from app.domains.telemetry.models import (
     SUMMARY_SECONDS, UNTRUSTED_QUALITIES, DeviceHealthHistory, RawMqttMessage, SensorReading,
@@ -57,6 +57,7 @@ from app.domains.telemetry.schemas import (
     StationTelemetrySummary,
     TimeSeriesPoint,
     TimeSeriesResponse,
+    WateringPlanItem,
 )
 
 # A device that sends every ten minutes may miss one message before it needs attention.
@@ -378,7 +379,7 @@ async def _daytime_vpd(db: AsyncSession, farm: Farm, now: datetime) -> dict[UUID
 
 
 def _forecast_moisture(
-    sensor: Device, plot: Plot | None, hours: dict[int, float], vpd_kpa: float | None, now: datetime
+    sensor: Device, plot: Plot | None, hours: dict[int, float], vpd_kpa: float | None, now: datetime, tz: tzinfo
 ) -> SoilMoistureForecast:
     own_limit = plot.water_below_pct if plot else None
     limit = forecast.DEFAULT_WATER_BELOW if own_limit is None else own_limit
@@ -391,6 +392,11 @@ def _forecast_moisture(
     )
     if vpd_kpa is not None:
         result.air = DaytimeAir(vpd_kpa=round(vpd_kpa, 2), level=forecast.air_level(vpd_kpa).pull.value)
+    if plot:
+        result.watering = WateringPlanItem.model_validate(watering.plan_watering(
+            now.astimezone(tz).date(), plot.canopy_width_m, plot.emitters_per_tree, plot.emitter_lph,
+            plot.watering_minutes,
+        ))
     if not hours:
         return result
 
@@ -490,6 +496,7 @@ async def get_soil_moisture_forecast(db: AsyncSession, farm_id: UUID, user: User
         # A tenth of a second of plain arithmetic; other requests go on meanwhile.
         results.append(await asyncio.to_thread(
             _forecast_moisture, sensor, plots.get(sensor.plot_id), hours, fmean(vpds) if vpds else None, now,
+            resolve_tz(farm.timezone),
         ))
     return SoilMoistureForecastResponse(
         farm_id=farm_id, calculated_at=now, method=forecast.METHOD, version=forecast.VERSION, sensors=results,

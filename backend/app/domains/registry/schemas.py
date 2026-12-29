@@ -65,6 +65,10 @@ class PlotCreate(BaseModel):
     area_rai: float | None = Field(default=None, ge=0)
     crop_variety: str | None = Field(default=None, max_length=120)
     water_below_pct: float | None = Field(default=None, ge=5, lt=60)
+    canopy_width_m: float | None = Field(default=None, ge=0.5, le=30)
+    emitters_per_tree: int | None = Field(default=None, ge=1, le=50)
+    emitter_lph: float | None = Field(default=None, ge=1, le=5000)
+    watering_minutes: int | None = Field(default=None, ge=1, le=1440)
     notes: str | None = Field(default=None, max_length=2000)
 
 
@@ -73,6 +77,10 @@ class PlotUpdate(BaseModel):
     area_rai: float | None = Field(default=None, ge=0)
     crop_variety: str | None = Field(default=None, max_length=120)
     water_below_pct: float | None = Field(default=None, ge=5, lt=60)
+    canopy_width_m: float | None = Field(default=None, ge=0.5, le=30)
+    emitters_per_tree: int | None = Field(default=None, ge=1, le=50)
+    emitter_lph: float | None = Field(default=None, ge=1, le=5000)
+    watering_minutes: int | None = Field(default=None, ge=1, le=1440)
     notes: str | None = Field(default=None, max_length=2000)
 
 
@@ -84,6 +92,10 @@ class PlotResponse(ORMModel):
     area_rai: float | None
     crop_variety: str | None
     water_below_pct: float | None
+    canopy_width_m: float | None
+    emitters_per_tree: int | None
+    emitter_lph: float | None
+    watering_minutes: int | None
     notes: str | None
     active: bool
     created_at: datetime
