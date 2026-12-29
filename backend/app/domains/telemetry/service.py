@@ -1,5 +1,7 @@
+import asyncio
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
+from statistics import fmean
 from uuid import UUID
 
 from sqlalchemy import desc, func, select
@@ -9,8 +11,11 @@ from app.core.timezones import resolve_tz, utc_offset_seconds
 from app.domains.alerts.models import AlertEvent, AlertRule, AlertSeverity, AlertState
 from app.domains.identity.models import RoleCode, User
 from app.domains.registry.access import check_farm_access
-from app.domains.registry.models import Device, DeviceKind, DeviceStatus, Farm, Plot, SensorAssignment
-from app.domains.telemetry.derived import DERIVED_METRICS, PAIR_SECONDS
+from app.domains.registry.models import (
+    CalibrationRecord, Device, DeviceKind, DeviceStatus, Farm, Plot, SensorAssignment,
+)
+from app.domains.telemetry import forecast
+from app.domains.telemetry.derived import DERIVED_METRICS, PAIR_SECONDS, calculate_vpd_kpa
 from app.domains.telemetry.models import (
     SUMMARY_SECONDS, UNTRUSTED_QUALITIES, DeviceHealthHistory, RawMqttMessage, SensorReading,
 )
@@ -18,6 +23,7 @@ from app.domains.telemetry.queries import (
     TooManyReadingsError,
     air_pairs,
     as_utc,
+    hourly_soil_moisture,
     last_reading_times,
     latest_health,
     latest_readings,
@@ -28,18 +34,24 @@ from app.domains.telemetry.queries import (
 )
 from app.domains.telemetry.schemas import (
     AdminTelemetryOverview,
+    AirLevelItem,
     DataGapItem,
     DataGapReportResponse,
+    DaytimeAir,
     DeviceHealthDetailResponse,
     DeviceHealthHistoryItem,
     DeviceHealthResponse,
+    ExpectedMoisture,
     FarmHealthSummaryResponse,
+    ForecastTrackRecord,
     LatestTelemetryResponse,
     MetricValue,
     OfflineCheckResult,
     QuarantineLogItem,
     SensorHealthSummary,
     SensorTelemetrySummary,
+    SoilMoistureForecast,
+    SoilMoistureForecastResponse,
     StationGapSummary,
     StationHealthSummary,
     StationTelemetrySummary,
@@ -52,6 +64,10 @@ LATE_AFTER = timedelta(minutes=25)
 SERIES_INTERVAL_SECONDS = {"5m": 300, "15m": 900, "1h": 3600, "1d": 86400}
 # More single values than this make the chart on the page slow to use.
 MAX_RAW_POINTS = 20_000
+# Someone may have watered since, so an older value is no ground for advice about watering.
+ADVICE_NEEDS_VALUE_WITHIN = timedelta(hours=6)
+FORECAST_CHECK_DAYS = 30
+FORECAST_CHART_HOURS = 7 * 24
 
 
 def now_utc() -> datetime:
@@ -260,7 +276,7 @@ async def get_time_series(
         seconds = SERIES_INTERVAL_SECONDS[interval]
         unit = derived.unit
         values_of: dict[int, list[float]] = defaultdict(list)
-        for at, air_temp, air_rh in await air_pairs(db, summed_readings(from_time, to_time, selected)):
+        for at, air_temp, air_rh, _ in await air_pairs(db, summed_readings(from_time, to_time, selected)):
             if (value := derived.calculate(air_temp, air_rh)) is not None:
                 values_of[at - (at + utc_offset) % seconds].append(value)
         points = [
@@ -317,6 +333,174 @@ async def get_time_series(
         interval=interval,
         formula=derived.description if derived else None,
         points=points,
+    )
+
+
+async def _comparable_since(db: AsyncSession, sensor_ids: list[UUID]) -> dict[UUID, datetime]:
+    """From when on the moisture of a sensor can be compared with today's: same place and same calibration formula."""
+    since: dict[UUID, datetime] = {}
+    for sensor_id, valid_from in await db.execute(
+        select(SensorAssignment.sensor_id, func.max(SensorAssignment.valid_from))
+        .where(SensorAssignment.sensor_id.in_(sensor_ids), SensorAssignment.valid_to.is_(None))
+        .group_by(SensorAssignment.sensor_id)
+    ):
+        since[sensor_id] = as_utc(valid_from)
+    formula_of: dict[UUID, tuple[float, float]] = {}
+    for record in await db.scalars(
+        select(CalibrationRecord).where(CalibrationRecord.sensor_id.in_(sensor_ids))
+        .order_by(CalibrationRecord.calibrated_at)
+    ):
+        formula = (
+            1.0 if record.scale_factor is None else record.scale_factor,
+            0.0 if record.offset_value is None else record.offset_value,
+        )
+        if formula != formula_of.get(record.sensor_id, (1.0, 0.0)):
+            at = as_utc(record.calibrated_at)
+            since[record.sensor_id] = max(at, since.get(record.sensor_id, at))
+        formula_of[record.sensor_id] = formula
+    return since
+
+
+async def _daytime_vpd(db: AsyncSession, farm: Farm, now: datetime) -> dict[UUID, float]:
+    """Average VPD of each station in the daytime hours of the last 24 hours, so at noon half of it is yesterday's."""
+    tz = resolve_tz(farm.timezone)
+    values: dict[UUID, dict[int, list[float]]] = defaultdict(lambda: defaultdict(list))
+    summed = summed_readings(now - timedelta(hours=24), now, lambda table: [table.farm_id == farm.id])
+    for at, air_temp, air_rh, station_id in await air_pairs(db, summed):
+        hour = datetime.fromtimestamp(at, tz).hour
+        if forecast.AIR_FROM_HOUR <= hour < forecast.AIR_UNTIL_HOUR:
+            values[station_id][hour].append(calculate_vpd_kpa(air_temp, air_rh))
+    # Every hour counts the same, however often the station reported in it.
+    return {
+        station_id: fmean(map(fmean, by_hour.values()))
+        for station_id, by_hour in values.items() if len(by_hour) >= forecast.AIR_NEEDED_HOURS
+    }
+
+
+def _forecast_moisture(
+    sensor: Device, plot: Plot | None, hours: dict[int, float], vpd_kpa: float | None, now: datetime
+) -> SoilMoistureForecast:
+    own_limit = plot.water_below_pct if plot else None
+    limit = forecast.DEFAULT_WATER_BELOW if own_limit is None else own_limit
+    limit_today = forecast.limit_in_air(limit, vpd_kpa)
+    result = SoilMoistureForecast(
+        sensor_id=sensor.id, sensor_code=sensor.device_code, display_name=sensor.display_name,
+        plot_id=sensor.plot_id, plot_name=plot.name if plot else None, status="COLLECTING",
+        water_below=limit, water_below_is_default=own_limit is None, water_below_today=limit_today,
+        hours_needed=forecast.NEEDED_HOURS,
+    )
+    if vpd_kpa is not None:
+        result.air = DaytimeAir(vpd_kpa=round(vpd_kpa, 2), level=forecast.air_level(vpd_kpa).pull.value)
+    if not hours:
+        return result
+
+    first, last = min(hours), max(hours)
+
+    def time_of(index: int) -> datetime:
+        return datetime.fromtimestamp((first + index) * 3600, tz=timezone.utc)
+
+    history = forecast.MoistureHistory([hours.get(hour) for hour in range(first, last + 1)])
+    end = last - first
+    # A value stands for the hour that begins at its time.
+    age = now - time_of(end) - timedelta(hours=1)
+    current = history.levels[end]
+
+    def expected_at(hour: int) -> ExpectedMoisture | None:
+        found = history.expect(hour)
+        return found and ExpectedMoisture(
+            at=time_of(hour + forecast.AHEAD), value=found.value, low=found.low, high=found.high,
+        )
+
+    result.measured_at = time_of(end)
+    result.current = round(current, 1)
+    result.hours_measured = history.measured_hours
+    if history.last_wetting is not None:
+        result.last_wetting_at = time_of(history.last_wetting)
+
+    record = history.track_record(FORECAST_CHECK_DAYS)
+    if record:
+        result.track_record = ForecastTrackRecord(
+            days=FORECAST_CHECK_DAYS, checked=record.checked, mean_error=round(record.mean_error, 2),
+            unchanged_error=round(record.unchanged_error, 2), in_range=record.in_range, wetted=record.wetted,
+        )
+    chart_start = max(0, end - FORECAST_CHART_HOURS)
+    result.measured = [
+        TimeSeriesPoint(timestamp=time_of(hour), value=round(history.levels[hour], 2))
+        for hour in range(chart_start, end + 1) if history.levels[hour] is not None
+    ]
+    # Every third hour is enough for the line, counted back from the last one so that it ends at the newest forecast.
+    starts = reversed(range(end, max(-1, chart_start - forecast.AHEAD - 1), -3))
+    result.expected_line = [item for item in map(expected_at, starts) if item]
+
+    if age >= timedelta(hours=forecast.AHEAD):
+        result.status, result.advice = "NO_NEW_DATA", "CHECK_SENSOR"
+        return result
+    found = history.expect(end)
+    if found:
+        result.status, result.expected = "READY", expected_at(end)
+        result.confidence = (record.confidence if record else forecast.Confidence.LOW).value
+    elif current > forecast.WET_ABOVE:
+        result.status = "SOIL_WET"
+    if age > ADVICE_NEEDS_VALUE_WITHIN:
+        result.advice = "CHECK_SENSOR"
+    else:
+        advice = forecast.advise(result.current, found, limit_today)
+        by_soil_alone = forecast.advise(result.current, found, limit)
+        result.advice = advice.value if advice else None
+        result.advice_by_soil_alone = by_soil_alone.value if by_soil_alone else None
+    return result
+
+
+async def get_soil_moisture_forecast(db: AsyncSession, farm_id: UUID, user: User) -> SoilMoistureForecastResponse | None:
+    farm = await check_farm_access(db, farm_id, user)
+    if not farm:
+        return None
+    sensors = (await db.scalars(
+        select(Device).where(
+            Device.farm_id == farm_id, Device.kind == DeviceKind.SOIL_SENSOR, Device.status == DeviceStatus.ACTIVE,
+        ).order_by(Device.display_name, Device.device_code)
+    )).all()
+    plots = {plot.id: plot for plot in await db.scalars(select(Plot).where(Plot.farm_id == farm_id))}
+
+    stations = (await db.execute(
+        select(Device.id, Device.plot_id).where(
+            Device.farm_id == farm_id, Device.kind == DeviceKind.WEATHER_STATION, Device.status == DeviceStatus.ACTIVE,
+        )
+    )).all()
+
+    now = now_utc()
+    vpd_of = await _daytime_vpd(db, farm, now) if sensors else {}
+    sensor_ids = [sensor.id for sensor in sensors]
+    newest = await last_reading_times(db, sensor_ids)
+    span = timedelta(hours=forecast.MEMORY_HOURS, days=FORECAST_CHECK_DAYS + 1)
+    results: list[SoilMoistureForecast] = []
+    if newest:
+        since = await _comparable_since(db, sensor_ids)
+        # A sensor that has been silent for long still shows how it did before.
+        hours_of = await hourly_soil_moisture(db, farm_id, list(newest), min(newest.values()) - span, now)
+    for sensor in sensors:
+        hours: dict[int, float] = {}
+        if sensor.id in newest:
+            begin = max(newest[sensor.id] - span, since.get(sensor.id, newest[sensor.id] - span)).timestamp()
+            hours = {hour: level for hour, level in hours_of[sensor.id].items() if hour * 3600 >= begin}
+        # The air of the same plot, or else of the whole farm.
+        in_farm = [(station.plot_id, vpd_of[station.id]) for station in stations if station.id in vpd_of]
+        in_plot = [vpd for plot_id, vpd in in_farm if plot_id and plot_id == sensor.plot_id]
+        vpds = in_plot or [vpd for _, vpd in in_farm]
+        # A tenth of a second of plain arithmetic; other requests go on meanwhile.
+        results.append(await asyncio.to_thread(
+            _forecast_moisture, sensor, plots.get(sensor.plot_id), hours, fmean(vpds) if vpds else None, now,
+        ))
+    return SoilMoistureForecastResponse(
+        farm_id=farm_id, calculated_at=now, method=forecast.METHOD, version=forecast.VERSION, sensors=results,
+        air_from_hour=forecast.AIR_FROM_HOUR, air_until_hour=forecast.AIR_UNTIL_HOUR,
+        air_levels=[
+            AirLevelItem(
+                level=level.pull.value, from_kpa=level.from_kpa,
+                default_limit_becomes=forecast.limit_in_air(forecast.DEFAULT_WATER_BELOW, level.from_kpa),
+            )
+            for level in forecast.AIR_LEVELS
+        ],
     )
 
 

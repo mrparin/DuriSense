@@ -64,6 +64,76 @@ class TimeSeriesResponse(BaseModel):
     points: list[TimeSeriesPoint] = Field(default_factory=list)
 
 
+class ExpectedMoisture(BaseModel):
+    at: datetime
+    value: float
+    low: float
+    high: float
+
+
+class ForecastTrackRecord(BaseModel):
+    """Earlier forecasts compared with what was measured afterwards."""
+
+    days: int
+    checked: int
+    mean_error: float
+    unchanged_error: float  # the error of simply expecting no change
+    in_range: int
+    wetted: int  # not compared, because it rained or somebody watered
+
+
+class DaytimeAir(BaseModel):
+    """How strongly the air drew water from the leaves during the daytime hours of the last 24 hours."""
+
+    vpd_kpa: float
+    level: str  # LOW, NORMAL, HIGH, VERY_HIGH
+
+
+class AirLevelItem(BaseModel):
+    level: str
+    from_kpa: float
+    default_limit_becomes: float  # an example: what the default limit for watering is raised to
+
+
+class SoilMoistureForecast(BaseModel):
+    sensor_id: UUID
+    sensor_code: str
+    display_name: str
+    plot_id: UUID | None = None
+    plot_name: str | None = None
+    # READY; SOIL_WET: too wet for one number; COLLECTING: not enough history yet; NO_NEW_DATA: silent for a day
+    status: str
+    measured_at: datetime | None = None
+    current: float | None = None
+    expected: ExpectedMoisture | None = None
+    last_wetting_at: datetime | None = None
+    # WATER_NOW, WATER_BY_TOMORROW, CHECK_TOMORROW, NOT_YET, SOIL_WET, or CHECK_SENSOR when the last value is too old
+    advice: str | None = None
+    advice_by_soil_alone: str | None = None  # the same without looking at the air
+    air: DaytimeAir | None = None
+    confidence: str | None = None  # HIGH, MEDIUM, LOW
+    water_below: float
+    water_below_is_default: bool
+    water_below_today: float  # higher than water_below when the air is dry
+    hours_measured: int = 0
+    hours_needed: int
+    track_record: ForecastTrackRecord | None = None
+    # For the chart: the last week as measured, and what was expected a day earlier, on to tomorrow.
+    measured: list[TimeSeriesPoint] = Field(default_factory=list)
+    expected_line: list[ExpectedMoisture] = Field(default_factory=list)
+
+
+class SoilMoistureForecastResponse(BaseModel):
+    farm_id: UUID
+    calculated_at: datetime
+    method: str
+    version: str
+    air_from_hour: int
+    air_until_hour: int
+    air_levels: list[AirLevelItem]
+    sensors: list[SoilMoistureForecast] = Field(default_factory=list)
+
+
 class DeviceHealthResponse(BaseModel):
     device_id: UUID
     device_code: str

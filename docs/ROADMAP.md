@@ -16,6 +16,7 @@
 
 | วันที่ | งาน | รายละเอียด |
 | --- | --- | --- |
+| 29 ธ.ค. 2026 | พยากรณ์ความชื้นดินล่วงหน้า 24 ชั่วโมง พร้อมคำแนะนำการให้น้ำที่ดูความชื้นดินคู่กับ VPD และตั้งเกณฑ์ให้น้ำแยกแต่ละแปลงได้ | [Phase 3B ขั้นที่ 2](./phase-3/03-phase-3b-soil-moisture-forecast.md) |
 | 29 ธ.ค. 2026 | หน้าอากาศและดินแสดง VPD และจุดน้ำค้างพร้อมสูตร และแก้ VPD ต่อช่วงเวลาในไฟล์รายงานที่เคยต่ำกว่าจริง | [Phase 3B ขั้นที่ 1](./phase-3/02-phase-3b-derived-metrics.md) |
 | 29 ธ.ค. 2026 | ไม่สั่งเปิดปั๊มเมื่อสถานีขาดการติดต่อ แต่ยังสั่งปิดได้ | [Phase 1E ข้อ 2.4](./phase-1/11-phase-1e-delivery.md) |
 | 29 ธ.ค. 2026 | ส่งอีเมลแจ้งเตือน และใช้ระดับกับช่วงเวลาห้ามรบกวนที่ผู้ใช้ตั้งไว้จริง | [Phase 2A ข้อ 4](./phase-2/01-phase-2a-alerts-delivery.md) |
@@ -49,7 +50,7 @@
 | Phase 2B: Device Health & Data Gap | เสร็จ | ตรวจจับสถานีออฟไลน์, รายงานข้อมูลขาดช่วง (Data gap report), data quality, battery/RSSI health |
 | Phase 2C: Export & Summary Reports | เสร็จ | ส่งออกข้อมูล CSV/XLSX แบบหลายชีต, รายงานสรุปภาพรวมรายวัน/สัปดาห์/เดือน, ค่า VPD และประวัติการส่งออก |
 | Phase 3A: Research Data | เสร็จในระบบ local | ความยินยอมของเจ้าของสวน, คำขอและการอนุมัติ, รหัสแทนชื่อ และที่มาของข้อมูล; ข้อความขอความยินยอมยังเป็นฉบับร่าง |
-| Phase 3B: Analytics, Recommendation and Automation | ขั้นที่ 1 เสร็จในระบบ local | ค่าที่คำนวณจากข้อมูลวัดเสร็จแล้ว; forecast/recommendation รอข้อมูลจากเซนเซอร์จริง และ automation ต้องผ่าน risk assessment |
+| Phase 3B: Analytics, Recommendation and Automation | ขั้นที่ 1-2 เสร็จในระบบ local | ค่าที่คำนวณจากข้อมูลวัด และพยากรณ์ความชื้นดินพร้อมคำแนะนำให้น้ำเสร็จแล้ว; เกณฑ์ให้น้ำรอผู้เชี่ยวชาญยืนยัน และ automation ต้องผ่าน risk assessment |
 
 ## Phase 1: Foundation and Vertical Slice
 
@@ -199,9 +200,16 @@ Phase 1 จะถือว่าเสร็จเมื่อ vertical slice �
 
 รายละเอียด: [Phase 3B ค่าที่คำนวณจากข้อมูลวัด](./phase-3/02-phase-3b-derived-metrics.md)
 
+### Phase 3B ขั้นที่ 2: Soil Moisture Forecast — Complete (local)
+
+- พยากรณ์ความชื้นดินล่วงหน้า 24 ชั่วโมง พร้อมช่วงที่เป็นไปได้ ความมั่นใจ และผลที่ผ่านมาของแต่ละเซนเซอร์
+- คำแนะนำการให้น้ำตามเกณฑ์ของแต่ละแปลง โดยไม่สั่งปั๊ม
+
+รายละเอียด: [Phase 3B พยากรณ์ความชื้นดินและคำแนะนำการให้น้ำ](./phase-3/03-phase-3b-soil-moisture-forecast.md)
+
 ### ถัดไป
 
-- Forecast/recommendation พร้อม confidence และเหตุผล เมื่อมีข้อมูลจากเซนเซอร์จริงอย่างน้อย 2-4 สัปดาห์
+- ตรวจพยากรณ์กับเซนเซอร์จริงตัวอื่น และให้ผู้เชี่ยวชาญยืนยันเกณฑ์ให้น้ำของแต่ละแปลงกับเกณฑ์ VPD
 - Safe automation/scheduling หลังผ่าน risk assessment, interlock, maximum runtime,
   manual override และ feedback sensor
 

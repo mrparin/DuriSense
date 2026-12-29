@@ -1,0 +1,347 @@
+"""The forecast must rest on the past alone, and must say so when the past is not enough."""
+from datetime import datetime, timedelta, timezone
+import math
+from uuid import UUID, uuid4
+
+import pytest
+import pytest_asyncio
+
+from app.db.session import SessionLocal
+from app.domains.telemetry import forecast, service
+from app.domains.telemetry.forecast import Advice, Confidence, Expected, MoistureHistory, advise
+from app.domains.telemetry.models import SensorReading
+from tests.test_auth import REGISTRATION, login, register_and_activate
+from tests.test_registry import mutation_headers
+
+
+def drying_soil(hours: int, wet_every: int = 150, last_wetting_ago: int | None = None) -> list[float]:
+    """Jumps to 95% when it rains, is down to about 58% a few hours later, then dries slowly; warmer days add a wave."""
+    offset = 0 if last_wetting_ago is None else (last_wetting_ago - (hours - 1)) % wet_every
+    levels = []
+    for hour in range(hours):
+        dry = (hour + offset) % wet_every
+        levels.append(50 + 8 * math.exp(-dry / 120) + 37 * math.exp(-dry / 2) + 0.2 * math.sin(hour * math.pi / 12))
+    return levels
+
+
+def test_forecast_follows_drying_soil():
+    levels = drying_soil(60 * 24, last_wetting_ago=60)
+    history = MoistureHistory(levels[:-24])
+    now = len(levels) - 25
+    expected = history.expect(now)
+    assert expected.value == pytest.approx(levels[-1], abs=0.2)
+    assert expected.low <= expected.value <= expected.high
+    assert expected.value < levels[now] - 0.5  # it really expects the soil to dry
+
+
+def test_forecast_never_uses_what_was_measured_later():
+    levels = drying_soil(50 * 24)
+    whole = MoistureHistory(levels)
+    for hour in range(20 * 24, 49 * 24, 37):
+        assert whole.expect(hour) == MoistureHistory(levels[:hour + 1]).expect(hour)
+        # Rain on the very next hour must not show either.
+        assert whole.expect(hour) == MoistureHistory(levels[:hour + 1] + [99.0] * 30).expect(hour)
+
+
+def test_track_record_compares_dry_days_only():
+    record = MoistureHistory(drying_soil(60 * 24)).track_record()
+    assert record.checked > 50 and record.wetted > 10
+    assert record.mean_error < 0.3 < record.unchanged_error
+    assert record.in_range >= 0.8 * record.checked
+    assert record.confidence is Confidence.HIGH
+
+
+def test_no_forecast_without_enough_history():
+    assert MoistureHistory(drying_soil(10 * 24)).expect(10 * 24 - 1) is None
+    # Long enough, but it rained every day, so nobody knows how this soil dries.
+    rainy = MoistureHistory(drying_soil(30 * 24, wet_every=20, last_wetting_ago=15))
+    assert rainy.expect(30 * 24 - 1) is None
+    assert MoistureHistory([]).track_record() is None
+
+
+def test_no_single_number_while_the_soil_is_wet():
+    levels = drying_soil(40 * 24, last_wetting_ago=1)
+    assert levels[-1] > forecast.WET_ABOVE
+    assert MoistureHistory(levels).expect(len(levels) - 1) is None
+
+
+def test_a_silence_is_not_taken_for_a_dry_day():
+    levels: list[float | None] = drying_soil(20 * 24)
+    levels[100:110] = [None] * 10
+    history = MoistureHistory(levels)
+    assert history.day_after(99) == "unknown"
+    assert history.day_after(111) == "dry"
+    assert history.day_after(140) == "wet"  # hour 150 brings rain
+    assert history.day_after(len(levels) - 5) == "unknown"
+
+
+def test_guessing_is_called_low_confidence():
+    noisy = [50 + (7919 * hour % 13) / 10 for hour in range(40 * 24)]
+    record = MoistureHistory(noisy).track_record()
+    assert record is None or record.confidence is not Confidence.HIGH or record.mean_error < record.unchanged_error
+
+
+@pytest.mark.parametrize(("current", "expected", "advice"), [
+    (44.9, None, Advice.WATER_NOW),
+    (44.9, Expected(44, 43, 45), Advice.WATER_NOW),
+    (45.4, Expected(44.9, 44.0, 45.2), Advice.WATER_BY_TOMORROW),
+    (45.6, Expected(45.1, 44.6, 45.4), Advice.CHECK_TOMORROW),
+    (45.0, Expected(45.0, 45.0, 45.0), Advice.NOT_YET),
+    (60.0, Expected(58, 57, 59), Advice.NOT_YET),
+    (60.1, None, Advice.SOIL_WET),
+    (52.0, None, None),
+])
+def test_advice(current, expected, advice):
+    assert advise(current, expected, 45.0) is advice
+
+
+@pytest.mark.parametrize(("vpd", "pull", "limit"), [
+    (None, None, 50.0),
+    (0.0, "LOW", 50.0),
+    (0.49, "LOW", 50.0),
+    (0.5, "NORMAL", 50.0),
+    (1.49, "NORMAL", 50.0),
+    (1.5, "HIGH", 51.5),
+    (2.49, "HIGH", 51.5),
+    (2.5, "VERY_HIGH", 53.0),
+    (6.0, "VERY_HIGH", 53.0),
+])
+def test_dry_air_moves_the_limit_up_and_never_down(vpd, pull, limit):
+    if vpd is not None:
+        assert forecast.air_level(vpd).pull == pull
+    assert forecast.limit_in_air(50.0, vpd) == limit
+
+
+def test_dry_air_never_asks_for_water_on_wet_soil():
+    for own_limit in (5.0, 45.0, 59.9):
+        limit = forecast.limit_in_air(own_limit, 9.9)
+        assert own_limit <= limit <= forecast.WET_ABOVE
+        assert advise(60.1, None, limit) is Advice.SOIL_WET
+
+
+HISTORY = 25 * 24
+NOW = datetime.now(timezone.utc).replace(minute=30, second=0, microsecond=0)
+
+
+@pytest_asyncio.fixture
+async def orchard(client, monkeypatch):
+    monkeypatch.setattr(service, "now_utc", lambda: NOW)
+    await register_and_activate(client)
+    signed_in = (await login(client)).json()
+    headers = mutation_headers(signed_in["csrf_token"])
+    farm_id = (await client.get("/api/v1/farms")).json()[0]["id"]
+
+    async def create(path: str, **body) -> str:
+        response = await client.post(f"/api/v1/{path}", json=body, headers=headers)
+        assert response.status_code == 201, response.text
+        return response.json()["id"]
+
+    plot = await create(f"farms/{farm_id}/plots", name="แปลงเหนือ")
+    station = await create("weather-stations", farm_id=farm_id, plot_id=plot, device_code="WS-F", display_name="สถานี", model="WS")
+    sensor = await create("soil-sensors", farm_id=farm_id, plot_id=plot, device_code="SOIL-F", display_name="ดิน", sensor_type="SOIL_7_IN_1", modbus_address=1)
+
+    class Orchard:
+        plot_id, station_id, sensor_id = plot, station, sensor
+
+        @staticmethod
+        async def measure(levels: list[float], hours_ago: int = 0, quality: str = "valid") -> None:
+            """One value an hour, the last one this many hours ago."""
+            async with SessionLocal() as db:
+                for index, level in enumerate(reversed(levels)):
+                    at = NOW - timedelta(hours=hours_ago + index, minutes=10)
+                    db.add(SensorReading(
+                        id=uuid4(), tenant_id=UUID(signed_in["user"]["tenants"][0]["id"]), farm_id=UUID(farm_id),
+                        plot_id=UUID(plot), station_id=UUID(station), sensor_id=UUID(sensor), publisher_type="SOIL_SENSOR",
+                        metric_key="soil_moisture", raw_value=level, unit="%", quality=quality, observed_at=at, received_at=at,
+                    ))
+                await db.commit()
+
+        @staticmethod
+        async def measure_air(temperature_at, humidity: float = 50.0, by: str = station, hours: int = 24) -> None:
+            """Temperature by the hour of the day in Thailand, once an hour; gives humidity along with it."""
+            async with SessionLocal() as db:
+                for ago in range(hours):
+                    at = NOW - timedelta(hours=ago, minutes=10)
+                    air_temp = temperature_at((at.hour + 7) % 24)
+                    for metric, value, unit in (("air_temperature", air_temp, "degC"), ("air_relative_humidity", humidity, "%RH")):
+                        if air_temp is not None:
+                            db.add(SensorReading(
+                                id=uuid4(), tenant_id=UUID(signed_in["user"]["tenants"][0]["id"]), farm_id=UUID(farm_id),
+                                plot_id=UUID(plot), station_id=UUID(by), publisher_type="WEATHER_STATION",
+                                metric_key=metric, raw_value=value, unit=unit, quality="valid", observed_at=at, received_at=at,
+                            ))
+                await db.commit()
+
+        @staticmethod
+        async def forecast() -> dict:
+            response = await client.get(f"/api/v1/farms/{farm_id}/soil-moisture/forecast")
+            assert response.status_code == 200, response.text
+            assert response.json()["version"] == forecast.VERSION
+            return response.json()["sensors"][0]
+
+        @staticmethod
+        async def change_plot(**changes):
+            return await client.patch(f"/api/v1/plots/{plot}", json=changes, headers=headers)
+
+        @staticmethod
+        async def post(path: str, **body):
+            return await client.post(f"/api/v1/{path}", json=body, headers=headers)
+
+    Orchard.farm_id = farm_id
+    return Orchard
+
+
+@pytest.mark.asyncio
+async def test_page_gets_forecast_and_advice(orchard):
+    levels = drying_soil(HISTORY, last_wetting_ago=60)
+    await orchard.measure(levels)
+    # Values that must not be trusted do not count.
+    await orchard.measure([5.0] * 48, quality="error")
+
+    result = await orchard.forecast()
+    assert result["status"] == "READY"
+    assert result["current"] == pytest.approx(levels[-1], abs=0.05)
+    at = datetime.fromisoformat(result["expected"]["at"])
+    assert at - datetime.fromisoformat(result["measured_at"]) == timedelta(hours=24)
+    assert at == NOW.replace(minute=0) + timedelta(hours=24)
+    assert result["expected"]["value"] == pytest.approx(levels[-1] - 0.9, abs=0.4)
+    assert (result["water_below"], result["water_below_is_default"], result["advice"]) == (45.0, True, "NOT_YET")
+    assert result["confidence"] == "HIGH"
+    assert datetime.fromisoformat(result["last_wetting_at"]) == NOW.replace(minute=0) - timedelta(hours=60)
+    assert result["track_record"]["mean_error"] < result["track_record"]["unchanged_error"]
+    # The line of earlier forecasts runs on into tomorrow and ends at the forecast shown.
+    assert result["expected_line"][-1] == result["expected"]
+    assert datetime.fromisoformat(result["expected_line"][0]["at"]) >= NOW - timedelta(days=7, hours=2)
+    assert len(result["measured"]) == 7 * 24 + 1
+
+
+@pytest.mark.asyncio
+async def test_each_plot_has_its_own_limit(orchard):
+    levels = drying_soil(HISTORY, last_wetting_ago=60)
+    await orchard.measure(levels)
+    now = levels[-1]
+    for limit, advice in ((now + 1, "WATER_NOW"), (now - 0.2, "WATER_BY_TOMORROW"), (now - 6, "NOT_YET")):
+        limit = round(limit, 1)
+        assert (await orchard.change_plot(water_below_pct=limit)).json()["water_below_pct"] == limit
+        result = await orchard.forecast()
+        assert (result["water_below"], result["water_below_is_default"], result["advice"]) == (limit, False, advice)
+    assert (await orchard.change_plot(water_below_pct=None)).status_code == 200
+    assert (await orchard.forecast())["water_below_is_default"] is True
+    # A limit in the range that counts as wet would ask for water and forbid it at the same time.
+    for impossible in (60, 4.9, -1):
+        assert (await orchard.change_plot(water_below_pct=impossible)).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_dry_daytime_air_brings_the_advice_forward(orchard):
+    levels = drying_soil(HISTORY, last_wetting_ago=60)
+    await orchard.measure(levels)
+    limit = round(levels[-1] - 1.5, 1)
+    await orchard.change_plot(water_below_pct=limit)
+    without_air = await orchard.forecast()
+    assert (without_air["air"], without_air["water_below_today"]) == (None, limit)
+    assert without_air["advice"] == without_air["advice_by_soil_alone"] != "WATER_NOW"
+
+    # 36 degC and 50% give 2.97 kPa during the day. The cool night must not lower it.
+    await orchard.measure_air(lambda hour: 36.0 if 10 <= hour < 16 else 20.0)
+    result = await orchard.forecast()
+    assert result["air"] == {"vpd_kpa": pytest.approx(2.97, abs=0.01), "level": "VERY_HIGH"}
+    assert result["water_below"] == limit
+    assert result["water_below_today"] == forecast.limit_in_air(limit, 2.97) > limit
+    assert (result["advice"], result["advice_by_soil_alone"]) == ("WATER_NOW", without_air["advice"])
+
+
+@pytest.mark.asyncio
+async def test_wet_soil_needs_no_water_in_dry_air(orchard):
+    await orchard.measure(drying_soil(HISTORY, last_wetting_ago=1))
+    await orchard.measure_air(lambda hour: 38.0)
+    result = await orchard.forecast()
+    assert (result["air"]["level"], result["advice"]) == ("VERY_HIGH", "SOIL_WET")
+
+
+@pytest.mark.asyncio
+async def test_air_needs_most_of_the_daytime(orchard):
+    await orchard.measure(drying_soil(HISTORY, last_wetting_ago=60))
+    await orchard.measure_air(lambda hour: 36.0 if hour < 13 else None)
+    assert (await orchard.forecast())["air"] is None
+
+
+@pytest.mark.asyncio
+async def test_air_of_the_own_plot_comes_first(orchard):
+    await orchard.measure(drying_soil(HISTORY, last_wetting_ago=60))
+    other_plot = (await orchard.post(f"farms/{orchard.farm_id}/plots", name="แปลงใต้")).json()["id"]
+    other = (await orchard.post(
+        "weather-stations", farm_id=orchard.farm_id, plot_id=other_plot, device_code="WS-G", display_name="สถานีใต้", model="WS",
+    )).json()["id"]
+    await orchard.measure_air(lambda hour: 36.0, by=other)
+    # Nothing from the station in the plot, so the rest of the farm has to do.
+    assert (await orchard.forecast())["air"]["level"] == "VERY_HIGH"
+    await orchard.measure_air(lambda hour: 25.0, humidity=80.0)
+    assert (await orchard.forecast())["air"] == {"vpd_kpa": pytest.approx(0.63, abs=0.01), "level": "NORMAL"}
+
+
+@pytest.mark.asyncio
+async def test_old_values_are_no_ground_for_advice(orchard):
+    levels = drying_soil(HISTORY, last_wetting_ago=60)
+    await orchard.measure(levels, hours_ago=8)
+    result = await orchard.forecast()
+    assert (result["status"], result["advice"]) == ("READY", "CHECK_SENSOR")
+
+
+@pytest.mark.asyncio
+async def test_a_sensor_silent_for_a_day_gets_no_forecast(orchard):
+    await orchard.measure(drying_soil(HISTORY, last_wetting_ago=60), hours_ago=26)
+    result = await orchard.forecast()
+    assert (result["status"], result["advice"], result["expected"]) == ("NO_NEW_DATA", "CHECK_SENSOR", None)
+    # How well it did before can still be seen.
+    assert result["track_record"]["checked"] > 10 and result["measured"]
+
+
+@pytest.mark.asyncio
+async def test_new_sensor_collects_first(orchard):
+    empty = await orchard.forecast()
+    assert (empty["status"], empty["advice"], empty["hours_measured"]) == ("COLLECTING", None, 0)
+    await orchard.measure(drying_soil(5 * 24, last_wetting_ago=60))
+    result = await orchard.forecast()
+    assert (result["status"], result["expected"], result["advice"]) == ("COLLECTING", None, None)
+    assert (result["hours_measured"], result["hours_needed"]) == (120, 336)
+
+
+@pytest.mark.asyncio
+async def test_history_starts_again_after_moving_or_calibrating(orchard):
+    await orchard.measure(drying_soil(HISTORY, last_wetting_ago=60))
+    assert (await orchard.forecast())["status"] == "READY"
+
+    async def calibrate(days_ago: int, scale: float):
+        response = await orchard.post(
+            f"soil-sensors/{orchard.sensor_id}/calibrations", calibrated_at=(NOW - timedelta(days=days_ago)).isoformat(),
+            formula_type="LINEAR", scale_factor=scale, offset_value=0,
+        )
+        assert response.status_code == 201, response.text
+
+    # Checked without a change of the formula: the values stay comparable.
+    await calibrate(9, 1.0)
+    assert (await orchard.forecast())["status"] == "READY"
+    await calibrate(3, 1.1)
+    result = await orchard.forecast()
+    assert result["status"] == "COLLECTING" and 70 <= result["hours_measured"] <= 73
+
+    # Another place in the orchard dries in its own way.
+    for days_ago in (20, 2):
+        response = await orchard.post(
+            "sensor-assignments", sensor_id=orchard.sensor_id, station_id=orchard.station_id, plot_id=orchard.plot_id,
+            valid_from=(NOW - timedelta(days=days_ago)).isoformat(),
+        )
+        assert response.status_code == 201, response.text
+    assert 46 <= (await orchard.forecast())["hours_measured"] <= 49
+
+
+@pytest.mark.asyncio
+async def test_forecast_of_someone_elses_farm_is_not_found(client, orchard):
+    path = f"/api/v1/farms/{orchard.farm_id}/soil-moisture/forecast"
+    assert (await client.get(path)).status_code == 200
+    client.cookies.clear()
+    assert (await client.get(path)).status_code == 401
+    await register_and_activate(client, {**REGISTRATION, "email": "farmer2@example.com", "farm_name": "Orchard Two"})
+    assert (await login(client, email="farmer2@example.com")).status_code == 200
+    assert (await client.get(path)).status_code == 404

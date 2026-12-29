@@ -105,7 +105,7 @@ def period_start(summed: Subquery, seconds: int, utc_offset: int = 0) -> ColumnE
     return summed.c.bucket - (summed.c.bucket + offset) % length
 
 
-async def air_pairs(db: AsyncSession, summed: Subquery) -> list[tuple[int, float, float]]:
+async def air_pairs(db: AsyncSession, summed: Subquery) -> list[tuple[int, float, float, UUID]]:
     """Air temperature and humidity of each station per five minutes, oldest first, for calculated values.
 
     These do not follow the readings in a straight line, so they are calculated first and averaged afterwards.
@@ -118,13 +118,34 @@ async def air_pairs(db: AsyncSession, summed: Subquery) -> list[tuple[int, float
     temperature, humidity = average("air_temperature"), average("air_relative_humidity")
     start = period_start(summed, PAIR_SECONDS)
     rows = await db.execute(
-        select(start, temperature, humidity)
+        select(start, temperature, humidity, summed.c.station_id)
         .where(summed.c.metric_key.in_(("air_temperature", "air_relative_humidity")), summed.c.used_count > 0)
         .group_by(summed.c.station_id, start)
         .having(temperature.is_not(None), humidity.is_not(None))
         .order_by(start, func.min(summed.c.first_at), summed.c.station_id)
     )
-    return [(int(at), float(air_temp), float(air_rh)) for at, air_temp, air_rh in rows]
+    return [(int(at), float(air_temp), float(air_rh), station_id) for at, air_temp, air_rh, station_id in rows]
+
+
+async def hourly_soil_moisture(
+    db: AsyncSession, farm_id: UUID, sensor_ids: Sequence[UUID], start: datetime, end: datetime
+) -> dict[UUID, dict[int, float]]:
+    """Average of the usable soil moisture of each sensor per hour, by the number of the hour since 1970."""
+    found: dict[UUID, dict[int, float]] = defaultdict(dict)
+    if not sensor_ids:
+        return found
+    summed = summed_readings(start, end, lambda table: [
+        table.farm_id == farm_id, table.metric_key == "soil_moisture", table.sensor_id.in_(list(sensor_ids)),
+    ])
+    hour = period_start(summed, 3600)
+    rows = await db.execute(
+        select(summed.c.sensor_id, hour, func.sum(summed.c.used_total) / func.sum(summed.c.used_count))
+        .where(summed.c.used_count > 0)
+        .group_by(summed.c.sensor_id, hour)
+    )
+    for sensor_id, begin, level in rows:
+        found[sensor_id][int(begin) // 3600] = float(level)
+    return found
 
 
 async def station_spans(

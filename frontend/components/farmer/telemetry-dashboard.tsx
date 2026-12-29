@@ -20,9 +20,10 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, apiFetch } from "@/lib/api";
 import { DEVICE_STATUS_LABELS } from "./device-labels";
+import { SoilForecast } from "./soil-forecast";
 
 type Farm = { id: string; name: string; timezone: string };
-type Plot = { id: string; name: string };
+type Plot = { id: string; name: string; water_below_pct: number | null };
 
 type MetricValue = {
   metric_key: string;
@@ -86,7 +87,8 @@ type TimeSeriesData = {
 
 type ChartData = { farmId: string; chart: string; deviceId: string | null; from: number; to: number; series: TimeSeriesData[] };
 
-// Used by both the card badge and the chart text. Provisional until a durian specialist confirms it.
+// Used by both the card badge and the chart text, and by the watering advice of the API (telemetry/forecast.py).
+// Provisional until a durian specialist confirms it. A plot can have its own lower limit.
 const SOIL_MOISTURE_RANGE = { min: 45, max: 60 };
 
 const METRIC_LABELS: Record<string, { label: string; unit: string; icon: typeof Thermometer; color: string; desc: string; digits?: number }> = {
@@ -127,6 +129,7 @@ export function TelemetryDashboard() {
   const [loading, setLoading] = useState(true);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [forecastReloads, setForecastReloads] = useState(0);
 
   // Time Series States
   const [selectedMetric, setSelectedMetric] = useState<string>("soil_moisture");
@@ -291,6 +294,14 @@ export function TelemetryDashboard() {
 
   const isAirChart = selectedMetric === AIR_CHART.metric;
 
+  // The same limit as in the watering advice, so that the badge never says otherwise.
+  const driestAllowed = (plotId: string | null | undefined) =>
+    plots.find((plot) => plot.id === plotId)?.water_below_pct ?? SOIL_MOISTURE_RANGE.min;
+  const chartedPlotId = filteredSensors.find((sensor) => sensor.sensor_id === chartDeviceId)?.plot_id;
+  const metricDesc = selectedMetric === "soil_moisture"
+    ? `ช่วงเหมาะสม ${driestAllowed(chartedPlotId)}-${SOIL_MOISTURE_RANGE.max}%`
+    : METRIC_LABELS[selectedMetric]?.desc || "";
+
   const calculatedCard = (key: string, station: StationSummary) => (
     <MetricCard
       icon={METRIC_LABELS[key].icon}
@@ -323,7 +334,7 @@ export function TelemetryDashboard() {
             <Radio style={{ width: 16, color: autoRefresh ? "var(--brand-700)" : "inherit" }} />
             {autoRefresh ? "อัปเดตเองทุก 10 วินาที" : "หยุดอัปเดตอยู่"}
           </button>
-          <button className="button button--secondary" onClick={() => { loadLatestTelemetry(); setRefreshTick((t) => t + 1); }}>
+          <button className="button button--secondary" onClick={() => { loadLatestTelemetry(); setRefreshTick((t) => t + 1); setForecastReloads((n) => n + 1); }}>
             <RefreshCw style={{ width: 16 }} />โหลดข้อมูลใหม่
           </button>
         </div>
@@ -528,7 +539,7 @@ export function TelemetryDashboard() {
                           unit="%"
                           color="#2563eb"
                           quality={m.soil_moisture?.quality}
-                          badge={moisture != null ? (moisture < SOIL_MOISTURE_RANGE.min ? "ดินแห้ง" : moisture > SOIL_MOISTURE_RANGE.max ? "ดินแฉะ" : "เหมาะสม") : undefined}
+                          badge={moisture != null ? (moisture < driestAllowed(sensor.plot_id) ? "ดินแห้ง" : moisture > SOIL_MOISTURE_RANGE.max ? "ดินแฉะ" : "เหมาะสม") : undefined}
                           deviceName={sensor.display_name}
                           active={isCharted("soil_moisture", sensor.sensor_id)}
                           onClick={() => showChart("soil_moisture", sensor.sensor_id)}
@@ -585,6 +596,8 @@ export function TelemetryDashboard() {
             )}
           </section>
 
+          <SoilForecast farmId={farmId} plotId={selectedPlotId} reloads={forecastReloads} />
+
           {/* Section 3: Interactive Time-Series Charts */}
           <section ref={chartRef} className="registry-surface" style={{ padding: "var(--space-5)" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "var(--space-4)", flexWrap: "wrap", gap: "var(--space-3)" }}>
@@ -599,7 +612,7 @@ export function TelemetryDashboard() {
                   </p>
                 )}
                 <p style={{ fontSize: 13, color: "var(--ink-600)", margin: "2px 0 0" }}>
-                  {isAirChart ? AIR_CHART.desc : METRIC_LABELS[selectedMetric]?.desc || ""}
+                  {isAirChart ? AIR_CHART.desc : metricDesc}
                 </p>
               </div>
 

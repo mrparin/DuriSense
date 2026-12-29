@@ -20,7 +20,7 @@
 | Plots | `/farms/{farm_id}/plots`, `/plots/{plot_id}` | Farm scoped |
 | Stations | `/weather-stations`, `/weather-stations/{station_id}` | Farm manager |
 | Sensors | `/soil-sensors`, `/sensor-assignments`, `/calibrations` | Farm manager/technician scope |
-| Telemetry | `/telemetry/latest`, `/telemetry/series`, `/telemetry/export` | Farm member |
+| Telemetry | `/telemetry/latest`, `/telemetry/series`, `/telemetry/export`, `/soil-moisture/forecast` | Farm member |
 | Relays | `/devices/{device_id}/relays` | Farm member/control permission |
 | Commands | `/devices/{device_id}/relays/{channel}/commands` | Control permission |
 | Alerts | `/alerts`, `/alert-rules`, `/notifications` | Farm member/manager |

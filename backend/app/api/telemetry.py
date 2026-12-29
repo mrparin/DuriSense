@@ -17,6 +17,7 @@ from app.domains.telemetry.schemas import (
     FarmHealthSummaryResponse,
     LatestTelemetryResponse,
     OfflineCheckResult,
+    SoilMoistureForecastResponse,
     TimeSeriesResponse,
 )
 
@@ -50,6 +51,18 @@ async def get_farm_time_series(
         result = await service.get_time_series(db, farm_id, metric_key, device_id, from_time, to_time, interval, auth.user)
     except TooManyReadingsError:
         raise APIError(422, "SERIES_TOO_LARGE", "Too many readings for one chart; choose a shorter period or an average")
+    if not result:
+        raise APIError(404, "FARM_NOT_FOUND", "Farm not found or access denied")
+    return result
+
+
+@router.get("/farms/{farm_id}/soil-moisture/forecast", response_model=SoilMoistureForecastResponse)
+async def get_soil_moisture_forecast(
+    farm_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    auth: AuthContext = Depends(current_auth),
+):
+    result = await service.get_soil_moisture_forecast(db, farm_id, auth.user)
     if not result:
         raise APIError(404, "FARM_NOT_FOUND", "Farm not found or access denied")
     return result

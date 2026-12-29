@@ -64,6 +64,7 @@ class PlotCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     area_rai: float | None = Field(default=None, ge=0)
     crop_variety: str | None = Field(default=None, max_length=120)
+    water_below_pct: float | None = Field(default=None, ge=5, lt=60)
     notes: str | None = Field(default=None, max_length=2000)
 
 
@@ -71,6 +72,7 @@ class PlotUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     area_rai: float | None = Field(default=None, ge=0)
     crop_variety: str | None = Field(default=None, max_length=120)
+    water_below_pct: float | None = Field(default=None, ge=5, lt=60)
     notes: str | None = Field(default=None, max_length=2000)
 
 
@@ -81,6 +83,7 @@ class PlotResponse(ORMModel):
     name: str
     area_rai: float | None
     crop_variety: str | None
+    water_below_pct: float | None
     notes: str | None
     active: bool
     created_at: datetime

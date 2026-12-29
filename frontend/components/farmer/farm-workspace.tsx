@@ -38,6 +38,7 @@ type Plot = {
   name: string;
   area_rai?: number | null;
   crop_variety?: string | null;
+  water_below_pct?: number | null;
   notes?: string | null;
   active: boolean;
 };
@@ -172,6 +173,7 @@ export function FarmWorkspace() {
         name: form.get("name"),
         area_rai: form.get("area_rai") ? Number(form.get("area_rai")) : null,
         crop_variety: form.get("crop_variety") || null,
+        water_below_pct: form.get("water_below_pct") ? Number(form.get("water_below_pct")) : null,
         notes: form.get("notes") || null,
       }) });
       setPlots((current) => [...current, plot]);
@@ -193,6 +195,7 @@ export function FarmWorkspace() {
           name: form.get("name"),
           area_rai: form.get("area_rai") ? Number(form.get("area_rai")) : null,
           crop_variety: form.get("crop_variety") || null,
+          water_below_pct: form.get("water_below_pct") ? Number(form.get("water_below_pct")) : null,
           notes: form.get("notes") || null,
         }),
       });
@@ -364,6 +367,7 @@ export function FarmWorkspace() {
                   <div className="form-field"><label htmlFor="plot-name">ชื่อแปลง</label><input id="plot-name" name="name" required /></div>
                   <div className="form-field"><label htmlFor="area-rai">พื้นที่ (ไร่)</label><input id="area-rai" name="area_rai" type="number" min="0" step="0.01" /></div>
                   <div className="form-field"><label htmlFor="crop-variety">พันธุ์ทุเรียน</label><input id="crop-variety" name="crop_variety" placeholder="เช่น หมอนทอง" /></div>
+                  <WaterBelowField id="water-below" />
                   <div className="form-field registry-form__wide"><label htmlFor="plot-notes">หมายเหตุ</label><input id="plot-notes" name="notes" /></div>
                 </div>
                 <div className="registry-form__actions">
@@ -386,6 +390,7 @@ export function FarmWorkspace() {
                   <div className="form-field"><label htmlFor="edit-plot-name">ชื่อแปลง</label><input id="edit-plot-name" name="name" defaultValue={editingPlot.name} required /></div>
                   <div className="form-field"><label htmlFor="edit-area-rai">พื้นที่ (ไร่)</label><input id="edit-area-rai" name="area_rai" type="number" min="0" step="0.01" defaultValue={editingPlot.area_rai ?? ""} /></div>
                   <div className="form-field"><label htmlFor="edit-crop-variety">พันธุ์ทุเรียน</label><input id="edit-crop-variety" name="crop_variety" defaultValue={editingPlot.crop_variety ?? ""} /></div>
+                  <WaterBelowField id="edit-water-below" value={editingPlot.water_below_pct} />
                   <div className="form-field registry-form__wide"><label htmlFor="edit-plot-notes">หมายเหตุ</label><input id="edit-plot-notes" name="notes" defaultValue={editingPlot.notes ?? ""} /></div>
                 </div>
                 <div className="registry-form__actions">
@@ -406,7 +411,7 @@ export function FarmWorkspace() {
                     <span className="plot-row__index">{String(index + 1).padStart(2, "0")}</span>
                     <div>
                       <h3>{plot.name}</h3>
-                      <p>{plot.crop_variety || "ยังไม่ระบุพันธุ์"}{plot.area_rai != null ? ` · ${plot.area_rai} ไร่` : ""}</p>
+                      <p>{plot.crop_variety || "ยังไม่ระบุพันธุ์"}{plot.area_rai != null ? ` · ${plot.area_rai} ไร่` : ""}{plot.water_below_pct != null ? ` · ให้น้ำเมื่อความชื้นดินต่ำกว่า ${plot.water_below_pct}%` : ""}</p>
                       {plot.notes && <small>{plot.notes}</small>}
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: "var(--space-2)" }}>
@@ -446,6 +451,16 @@ export function FarmWorkspace() {
         </div>
       )}
     </>
+  );
+}
+
+function WaterBelowField({ id, value }: { id: string; value?: number | null }) {
+  return (
+    <div className="form-field">
+      <label htmlFor={id}>ให้น้ำเมื่อความชื้นดินต่ำกว่า (%)</label>
+      <input id={id} name="water_below_pct" type="number" min="5" max="59.5" step="0.5" defaultValue={value ?? ""} placeholder="ถ้าไม่ระบุ ใช้ 45" aria-describedby={`${id}-hint`} />
+      <span className="form-field__hint" id={`${id}-hint`}>ใช้ในคำแนะนำให้น้ำของหน้าอากาศและดิน ลองดูจากกราฟว่าปกติคุณให้น้ำตอนความชื้นเท่าไร</span>
+    </div>
   );
 }
 

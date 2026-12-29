@@ -1,0 +1,437 @@
+"use client";
+
+import { CheckCircle2, Clock3, Droplets, LoaderCircle, WifiOff } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import { apiFetch } from "@/lib/api";
+
+type Expected = { at: string; value: number; low: number; high: number };
+
+type Advice = "WATER_NOW" | "WATER_BY_TOMORROW" | "CHECK_TOMORROW" | "NOT_YET" | "SOIL_WET" | "CHECK_SENSOR";
+
+type AirPull = "LOW" | "NORMAL" | "HIGH" | "VERY_HIGH";
+
+type SensorForecast = {
+  sensor_id: string;
+  sensor_code: string;
+  display_name: string;
+  plot_id: string | null;
+  plot_name: string | null;
+  status: "READY" | "SOIL_WET" | "COLLECTING" | "NO_NEW_DATA";
+  measured_at: string | null;
+  current: number | null;
+  expected: Expected | null;
+  last_wetting_at: string | null;
+  advice: Advice | null;
+  advice_by_soil_alone: Advice | null;
+  air: { vpd_kpa: number; level: AirPull } | null;
+  confidence: "HIGH" | "MEDIUM" | "LOW" | null;
+  water_below: number;
+  water_below_is_default: boolean;
+  water_below_today: number;
+  hours_measured: number;
+  hours_needed: number;
+  track_record: {
+    days: number;
+    checked: number;
+    mean_error: number;
+    unchanged_error: number;
+    in_range: number;
+    wetted: number;
+  } | null;
+  measured: Array<{ timestamp: string; value: number | null }>;
+  expected_line: Expected[];
+};
+
+type ForecastData = {
+  farm_id: string;
+  method: string;
+  version: string;
+  air_from_hour: number;
+  air_until_hour: number;
+  air_levels: Array<{ level: AirPull; from_kpa: number; default_limit_becomes: number }>;
+  sensors: SensorForecast[];
+};
+
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+// The forecast changes once an hour, when the average of the next hour is there.
+const RELOAD_MS = HOUR / 6;
+
+const AIR_LABELS: Record<AirPull, { name: string; meaning: string }> = {
+  LOW: { name: "อากาศชื้น", meaning: "ใบเสียน้ำน้อย" },
+  NORMAL: { name: "ปกติ", meaning: "ใบเสียน้ำตามปกติ" },
+  HIGH: { name: "อากาศแห้ง", meaning: "ใบเสียน้ำเร็ว และอาจเริ่มหรี่ปากใบ" },
+  VERY_HIGH: { name: "อากาศแห้งมาก", meaning: "ใบมักหรี่ปากใบเพื่อกันน้ำออก ต้นไม้จึงดูดน้ำไม่ได้มากขึ้นตามอากาศ" },
+};
+
+const CONFIDENCE_LABELS = { HIGH: "สูง", MEDIUM: "ปานกลาง", LOW: "ต่ำ" };
+
+const percent = (value: number) => `${value.toFixed(1)}%`;
+const limitText = (value: number) => `${Number(value.toFixed(1))}%`;
+
+function formatTime(time: number): string {
+  return `${new Date(time).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" })} น.`;
+}
+
+function formatDay(time: number): string {
+  const midnight = (at: number) => new Date(at).setHours(0, 0, 0, 0);
+  const days = Math.round((midnight(time) - midnight(Date.now())) / DAY);
+  if (days === 0) return "วันนี้";
+  if (days === 1) return "พรุ่งนี้";
+  if (days === -1) return "เมื่อวาน";
+  return new Date(time).toLocaleDateString("th-TH", { day: "numeric", month: "short" });
+}
+
+const formatMoment = (at: string) => `${formatDay(Date.parse(at))} ${formatTime(Date.parse(at))}`;
+
+export function SoilForecast({ farmId, plotId, reloads }: { farmId: string; plotId: string; reloads: number }) {
+  const [data, setData] = useState<ForecastData | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    if (!farmId) return;
+    let active = true;
+    const load = () => apiFetch<ForecastData>(`/farms/${farmId}/soil-moisture/forecast`)
+      .then((result) => { if (active) { setData(result); setFailed(false); } })
+      .catch(() => { if (active) setFailed(true); });
+    load();
+    const timer = setInterval(load, RELOAD_MS);
+    return () => { active = false; clearInterval(timer); };
+  }, [farmId, reloads]);
+
+  const shown = data?.farm_id === farmId ? data : null;
+  const sensors = shown?.sensors.filter((sensor) => plotId === "all" || sensor.plot_id === plotId) ?? [];
+  // The section with the sensors themselves already says that there are none.
+  if (shown && sensors.length === 0) return null;
+
+  return (
+    <section className="registry-surface soil-forecast" aria-labelledby="soil-forecast-title">
+      <div className="soil-forecast__heading">
+        <Droplets aria-hidden="true" />
+        <div>
+          <h2 id="soil-forecast-title">พยากรณ์ความชื้นดินและการให้น้ำ</h2>
+          <p>คาดล่วงหน้า 24 ชั่วโมงจากข้อมูลที่ผ่านมาของเซนเซอร์แต่ละตัว ระบบไม่รู้ล่วงหน้าว่าฝนจะตก ตัวเลขจึงหมายถึงกรณีที่ไม่มีฝนและไม่ได้ให้น้ำ ส่วนคำแนะนำดูความชื้นดินคู่กับแรงดึงระเหยน้ำของอากาศ (VPD)</p>
+        </div>
+      </div>
+      {!shown ? (
+        <div className="soil-forecast__loading" role="status">
+          {failed ? "โหลดพยากรณ์ไม่สำเร็จ กรุณากด “โหลดข้อมูลใหม่”" : <><LoaderCircle className="is-spinning" aria-hidden="true" />กำลังคำนวณพยากรณ์</>}
+        </div>
+      ) : (
+        <>
+          {sensors.map((sensor) => <SensorCard key={sensor.sensor_id} sensor={sensor} />)}
+          <AirLevels data={shown} />
+          <p className="soil-forecast__method">
+            วิธีคำนวณ: {shown.method} รุ่น {shown.version} · เป็นคำแนะนำจากค่าที่วัดได้เท่านั้น ระบบไม่ได้สั่งปั๊ม และยังไม่บอกปริมาณน้ำที่ควรให้
+          </p>
+        </>
+      )}
+    </section>
+  );
+}
+
+const ADVICE: Record<Advice, { title: string; tone: "danger" | "warning" | "success" | "info"; icon: typeof Droplets }> = {
+  WATER_NOW: { title: "ควรให้น้ำวันนี้", tone: "danger", icon: Droplets },
+  WATER_BY_TOMORROW: { title: "ควรให้น้ำภายในพรุ่งนี้", tone: "warning", icon: Droplets },
+  CHECK_TOMORROW: { title: "ยังไม่ต้องให้น้ำ แต่ใกล้ถึงเกณฑ์แล้ว", tone: "warning", icon: Clock3 },
+  NOT_YET: { title: "ยังไม่ต้องให้น้ำ", tone: "success", icon: CheckCircle2 },
+  SOIL_WET: { title: "ไม่ต้องให้น้ำ ดินยังเปียกอยู่", tone: "info", icon: Droplets },
+  CHECK_SENSOR: { title: "ไม่มีค่าใหม่จากเซนเซอร์", tone: "danger", icon: WifiOff },
+};
+
+function AirLevels({ data }: { data: ForecastData }) {
+  const { air_levels: levels } = data;
+  return (
+    <details className="soil-forecast__levels">
+      <summary>เกณฑ์ VPD ที่ใช้ประกอบคำแนะนำ</summary>
+      <table>
+        <thead>
+          <tr><th scope="col">VPD กลางวัน</th><th scope="col">ระดับและผลต่อต้นไม้</th><th scope="col">ผลต่อคำแนะนำ</th></tr>
+        </thead>
+        <tbody>
+          {levels.map(({ level, from_kpa: from, default_limit_becomes: limit }, idx) => {
+            const until = levels[idx + 1]?.from_kpa;
+            return (
+              <tr key={level}>
+                <td>{idx === 0 ? `ต่ำกว่า ${until} kPa` : until === undefined ? `ตั้งแต่ ${from} kPa` : `${from} ถึงต่ำกว่า ${until} kPa`}</td>
+                <td><strong>{AIR_LABELS[level].name}</strong> {AIR_LABELS[level].meaning}</td>
+                <td>{limit > levels[0].default_limit_becomes ? `เตือนเร็วขึ้น เช่น เกณฑ์ ${limitText(levels[0].default_limit_becomes)} จะเตือนที่ ${limitText(limit)}` : "ใช้เกณฑ์ที่ตั้งไว้"}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <p>
+        VPD กลางวันคือค่าเฉลี่ยช่วง {data.air_from_hour}:00-{data.air_until_hour}:00 น. ใน 24 ชั่วโมงล่าสุด
+        เรายังไม่พบงานวิจัยที่กำหนดช่วงของทุเรียนโดยตรง เกณฑ์นี้เทียบจากงานวิจัยแมคคาเดเมีย จึงเป็นค่าชั่วคราวจนกว่าผู้เชี่ยวชาญทุเรียนจะยืนยัน
+        เมื่ออากาศแห้ง ให้น้ำเร็วขึ้นได้ แต่ไม่ต้องเพิ่มปริมาณน้ำต่อครั้ง
+      </p>
+    </details>
+  );
+}
+
+// What the air adds to the reason; nothing when it changes nothing.
+function airReasonFor(sensor: SensorForecast): string {
+  const { advice, air } = sensor;
+  if (!advice || advice === "CHECK_SENSOR") return "";
+  if (!air) return "ไม่มีค่าอากาศช่วงกลางวันล่าสุด คำแนะนำนี้จึงดูจากความชื้นดินอย่างเดียว";
+  if (sensor.water_below_today <= sensor.water_below) return "";
+  const dry = `${AIR_LABELS[air.level].name} (VPD ${air.vpd_kpa.toFixed(2)} kPa)`;
+  if (advice === "SOIL_WET") return `แม้${dry} ก็ไม่ควรเติมน้ำ เพราะรากต้องการอากาศในดินด้วย`;
+  const earlier = `${dry} ระบบจึงเตือนเร็วขึ้น จากเกณฑ์ที่ตั้งไว้ ${limitText(sensor.water_below)} เป็น ${limitText(sensor.water_below_today)}`;
+  return advice === sensor.advice_by_soil_alone ? earlier : `${earlier} ถ้าดูความชื้นดินอย่างเดียว ยังไม่ถึงขั้นนี้`;
+}
+
+function reasonFor(sensor: SensorForecast): string {
+  const { advice, current, expected } = sensor;
+  const limit = limitText(sensor.water_below_today);
+  const now = current === null ? "" : `ความชื้นดินตอนนี้ ${percent(current)}`;
+  const then = expected ? `${formatMoment(expected.at)} คาดว่าจะอยู่ที่ ${percent(expected.value)}` : "";
+  switch (advice) {
+    case "WATER_NOW": return `${now} ต่ำกว่าเกณฑ์ ${limit} แล้ว`;
+    case "WATER_BY_TOMORROW": return `${then} ต่ำกว่าเกณฑ์ ${limit}`;
+    case "CHECK_TOMORROW": return `${then} แต่อาจลดลงถึง ${percent(expected?.low ?? 0)} ซึ่งต่ำกว่าเกณฑ์ ${limit} ควรดูอีกครั้งก่อนตัดสินใจ`;
+    case "NOT_YET": return `${then} ยังไม่ต่ำกว่าเกณฑ์ ${limit}`;
+    case "SOIL_WET": return `${now} หลังดินเพิ่งเปียก ค่าจะขึ้นลงเร็ว ระบบจะคาดเป็นตัวเลขเมื่อลดลงถึง 60%`;
+    case "CHECK_SENSOR": return `ค่าล่าสุดวัดได้${sensor.measured_at ? ` ${formatMoment(sensor.measured_at)}` : "นานแล้ว"} ตรวจไฟเลี้ยงและสัญญาณของสถานีก่อนตัดสินใจเรื่องน้ำ`;
+    default: return "";
+  }
+}
+
+function SensorCard({ sensor }: { sensor: SensorForecast }) {
+  const advice = sensor.advice && ADVICE[sensor.advice];
+  const { expected, track_record: record } = sensor;
+  const AdviceIcon = advice?.icon ?? Clock3;
+  const airReason = airReasonFor(sensor);
+  const raised = sensor.water_below_today > sensor.water_below;
+  // Red is for soil that really is below the limit of the plot.
+  const tone = sensor.advice === "WATER_NOW" && sensor.advice_by_soil_alone !== "WATER_NOW"
+    ? "warning"
+    : advice?.tone ?? "info";
+  const daysMeasured = Math.floor(sensor.hours_measured / 24);
+  const daysNeeded = sensor.hours_needed / 24;
+
+  return (
+    <article className="soil-forecast__sensor">
+      <header>
+        <strong>{sensor.display_name}</strong>
+        <span>{sensor.plot_name ? `แปลง ${sensor.plot_name}` : "ยังไม่ได้ระบุแปลง"} · รหัสอุปกรณ์ {sensor.sensor_code}</span>
+      </header>
+
+      <div className={`form-status form-status--${tone}`}>
+        <AdviceIcon aria-hidden="true" />
+        <div>
+          <strong>{advice?.title ?? "กำลังเก็บข้อมูล ยังพยากรณ์ไม่ได้"}</strong>
+          <span>
+            {advice
+              ? reasonFor(sensor)
+              : daysMeasured < daysNeeded
+                ? `วัดได้แล้ว ${daysMeasured} วัน ต้องมีอย่างน้อย ${daysNeeded} วัน เพื่อให้ระบบรู้ว่าดินตรงนี้แห้งเร็วแค่ไหน`
+                : "มีข้อมูลนานพอแล้ว แต่ยังมีวันที่ไม่มีฝนน้อยเกินไป ระบบจึงยังไม่รู้ว่าดินตรงนี้แห้งเร็วแค่ไหน"}
+          </span>
+          {airReason && <span>{airReason}</span>}
+          {sensor.confidence === "LOW" && <span>ที่ผ่านมาพยากรณ์ของเซนเซอร์ตัวนี้ยังไม่แม่น ควรตรวจดินจริงประกอบ</span>}
+        </div>
+      </div>
+
+      <dl className="soil-forecast__numbers">
+        {sensor.current !== null && sensor.measured_at && (
+          <div>
+            <dt>ค่าล่าสุด</dt>
+            <dd>{percent(sensor.current)}</dd>
+            <dd>{formatMoment(sensor.measured_at)}</dd>
+          </div>
+        )}
+        {expected && (
+          <div>
+            <dt>คาดการณ์</dt>
+            <dd>{percent(expected.value)}</dd>
+            <dd>{formatMoment(expected.at)} (ช่วง {expected.low.toFixed(1)}-{percent(expected.high)})</dd>
+          </div>
+        )}
+        <div>
+          <dt>{raised ? "เกณฑ์ให้น้ำวันนี้" : "เกณฑ์ให้น้ำ"}</dt>
+          <dd>ต่ำกว่า {limitText(sensor.water_below_today)}</dd>
+          <dd>
+            {raised && `ปรับจาก ${limitText(sensor.water_below)} เพราะ${AIR_LABELS[sensor.air?.level ?? "HIGH"].name} · `}
+            {sensor.water_below_is_default ? "ค่าเริ่มต้นของระบบ " : "ตั้งไว้สำหรับแปลงนี้ "}
+            <Link href="/farms">{sensor.water_below_is_default ? "ตั้งให้ตรงกับแปลง" : "เปลี่ยน"}</Link>
+          </dd>
+        </div>
+        {sensor.air && (
+          <div>
+            <dt>VPD กลางวัน</dt>
+            <dd>{sensor.air.vpd_kpa.toFixed(2)} kPa</dd>
+            <dd>{AIR_LABELS[sensor.air.level].name}</dd>
+          </div>
+        )}
+        {sensor.confidence && (
+          <div>
+            <dt>ความมั่นใจ</dt>
+            <dd>{CONFIDENCE_LABELS[sensor.confidence]}</dd>
+            <dd>ดูจากผลที่ผ่านมา</dd>
+          </div>
+        )}
+      </dl>
+
+      {sensor.expected_line.length > 1 && <ForecastChart sensor={sensor} />}
+
+      {record && (
+        <p className="soil-forecast__record">
+          <strong>ที่ผ่านมาแม่นแค่ไหน:</strong> ใน {record.days} วันล่าสุด ระบบเทียบค่าที่คาดกับค่าที่วัดได้จริง {record.checked} ครั้ง
+          คลาดเคลื่อนเฉลี่ย {record.mean_error.toFixed(2)} จุด (ถ้าเดาว่าค่าไม่เปลี่ยนเลย จะคลาดเคลื่อน {record.unchanged_error.toFixed(2)} จุด)
+          และค่าจริงอยู่ในช่วงที่คาดไว้ {record.in_range} ครั้ง
+          {record.wetted > 0 && ` อีก ${record.wetted} ครั้งไม่ได้นำมานับ เพราะดินเปียกจากฝนหรือการให้น้ำ`}
+        </p>
+      )}
+    </article>
+  );
+}
+
+const COLORS = { measured: "#2563eb", expected: "#c2410c", limit: "#405149" };
+const PAD = { left: 44, right: 14, top: 14, bottom: 28 };
+const PLOT_HEIGHT = 190;
+
+type Spot = { time: number; value: number };
+
+// The line stops where nothing was measured or expected.
+function linePath(spots: Spot[], longestStep: number, x: (time: number) => number, y: (value: number) => number): string {
+  return spots.map((spot, idx) => {
+    const connected = idx > 0 && spot.time - spots[idx - 1].time <= longestStep;
+    return `${connected ? "L" : "M"} ${x(spot.time).toFixed(1)} ${y(spot.value).toFixed(1)}`;
+  }).join(" ");
+}
+
+function niceStep(range: number): number {
+  return [0.5, 1, 2, 5, 10, 20].find((step) => range / step <= 5) ?? 25;
+}
+
+function ForecastChart({ sensor }: { sensor: SensorForecast }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  const [pointed, setPointed] = useState<number | null>(null);
+
+  // Drawn at the size of the screen, so that the text stays readable on a phone.
+  useEffect(() => {
+    if (!box.current) return;
+    const observer = new ResizeObserver(([entry]) => setWidth(Math.round(entry.contentRect.width)));
+    observer.observe(box.current);
+    return () => observer.disconnect();
+  }, []);
+
+  const measured = sensor.measured.flatMap((p) => (p.value === null ? [] : [{ time: Date.parse(p.timestamp), value: p.value }]));
+  const line = sensor.expected_line.map((p) => ({ ...p, time: Date.parse(p.at) }));
+  const newest = measured[measured.length - 1]?.time ?? 0;
+  const start = Math.min(measured[0]?.time ?? Infinity, line[0].time);
+  const end = Math.max(newest, line[line.length - 1].time);
+
+  const values = [...measured.map((p) => p.value), ...line.flatMap((p) => [p.low, p.high])];
+  const limit = sensor.water_below_today;
+  // Far away, the limit would flatten everything else.
+  const showLimit = limit > Math.min(...values) - 4 && limit < Math.max(...values) + 4;
+  if (showLimit) values.push(limit);
+  const step = niceStep(Math.max(...values) - Math.min(...values));
+  const low = Math.floor((Math.min(...values) - step * 0.1) / step) * step;
+  const high = Math.ceil((Math.max(...values) + step * 0.1) / step) * step;
+
+  const plotWidth = Math.max(0, width - PAD.left - PAD.right);
+  const bottom = PAD.top + PLOT_HEIGHT;
+  const x = (time: number) => PAD.left + ((time - start) / (end - start)) * plotWidth;
+  const y = (value: number) => bottom - ((value - low) / (high - low)) * PLOT_HEIGHT;
+
+  const scale = Array.from({ length: Math.round((high - low) / step) + 1 }, (_, idx) => low + idx * step);
+  const days: number[] = [];
+  for (let day = new Date(start).setHours(24, 0, 0, 0); day <= end; day += DAY) days.push(day);
+  const everyDay = plotWidth / Math.max(1, days.length) >= 52 ? 1 : 2;
+
+  const stretches = line.reduce<Array<typeof line>>((all, p) => {
+    const last = all[all.length - 1];
+    if (last && p.time - last[last.length - 1].time <= 3 * HOUR) last.push(p);
+    else all.push([p]);
+    return all;
+  }, []);
+
+  const near = <T extends { time: number }>(items: T[], time: number, within: number) => {
+    const best = items.reduce<T | null>((found, p) => (!found || Math.abs(p.time - time) < Math.abs(found.time - time) ? p : found), null);
+    return best && Math.abs(best.time - time) <= within ? best : null;
+  };
+  const moment = pointed === null ? null : near([...line, ...measured], pointed, 6 * HOUR)?.time ?? null;
+  const pointedMeasured = moment === null ? null : near(measured, moment, HOUR / 2);
+  const pointedExpected = moment === null ? null : near(line, moment, 1.5 * HOUR);
+
+  const follow = (event: React.PointerEvent<SVGSVGElement>) => {
+    const left = event.clientX - event.currentTarget.getBoundingClientRect().left;
+    setPointed(start + ((left - PAD.left) / plotWidth) * (end - start));
+  };
+
+  return (
+    <figure className="soil-forecast__chart">
+      <figcaption>
+        <span><i style={{ background: COLORS.measured }} />ค่าที่วัดได้จริง</span>
+        <span><i style={{ background: `repeating-linear-gradient(90deg, ${COLORS.expected} 0 5px, transparent 5px 8px)` }} />ค่าที่คาดไว้ล่วงหน้า 1 วัน แถบสีคือช่วงที่เป็นไปได้</span>
+        {showLimit && <span><i style={{ background: COLORS.limit, height: 1 }} />เกณฑ์ให้น้ำ {limitText(limit)}</span>}
+      </figcaption>
+      <div ref={box} style={{ position: "relative", minHeight: bottom + PAD.bottom }}>
+        {plotWidth > 0 && (
+          <svg
+            width={width}
+            height={bottom + PAD.bottom}
+            role="img"
+            aria-label={`กราฟความชื้นดิน 7 วันล่าสุดของ ${sensor.display_name} เทียบกับค่าที่คาดไว้ และค่าที่คาดสำหรับ 24 ชั่วโมงข้างหน้า`}
+            onPointerMove={follow}
+            onPointerDown={follow}
+            onPointerLeave={() => setPointed(null)}
+          >
+            {newest < end && <rect x={x(newest)} y={PAD.top} width={x(end) - x(newest)} height={PLOT_HEIGHT} fill="var(--canvas-muted)" />}
+            {scale.map((value) => (
+              <g key={value}>
+                <line x1={PAD.left} x2={width - PAD.right} y1={y(value)} y2={y(value)} stroke="var(--line)" />
+                <text x={PAD.left - 6} y={y(value) + 4} textAnchor="end">{Number(value.toFixed(1))}%</text>
+              </g>
+            ))}
+            {days.filter((_, idx) => idx % everyDay === 0).map((day) => (
+              <text key={day} x={x(day)} y={bottom + 18} textAnchor={x(day) > width - 40 ? "end" : "middle"}>
+                {new Date(day).toLocaleDateString("th-TH", { day: "numeric", month: "short" })}
+              </text>
+            ))}
+            {newest < end && plotWidth > 420 && (
+              <text x={x(end) - 6} y={PAD.top + 14} textAnchor="end">24 ชั่วโมงข้างหน้า</text>
+            )}
+            {stretches.filter((s) => s.length > 1).map((s) => (
+              <path
+                key={s[0].time}
+                d={`M ${s.map((p) => `${x(p.time).toFixed(1)} ${y(p.high).toFixed(1)}`).join(" L ")} L ${[...s].reverse().map((p) => `${x(p.time).toFixed(1)} ${y(p.low).toFixed(1)}`).join(" L ")} Z`}
+                fill={COLORS.expected}
+                fillOpacity="0.16"
+              />
+            ))}
+            {showLimit && <line x1={PAD.left} x2={width - PAD.right} y1={y(limit)} y2={y(limit)} stroke={COLORS.limit} />}
+            <path d={linePath(measured, HOUR, x, y)} fill="none" stroke={COLORS.measured} strokeWidth="2" strokeLinejoin="round" />
+            <path d={linePath(line, 3 * HOUR, x, y)} fill="none" stroke={COLORS.expected} strokeWidth="2" strokeDasharray="5 3" strokeLinejoin="round" />
+            {sensor.expected && <circle cx={x(Date.parse(sensor.expected.at))} cy={y(sensor.expected.value)} r="4.5" fill={COLORS.expected} stroke="#fff" strokeWidth="2" />}
+            {moment !== null && (
+              <g pointerEvents="none">
+                <line x1={x(moment)} x2={x(moment)} y1={PAD.top} y2={bottom} stroke="var(--ink-500)" />
+                {pointedMeasured && <circle cx={x(pointedMeasured.time)} cy={y(pointedMeasured.value)} r="4.5" fill={COLORS.measured} stroke="#fff" strokeWidth="2" />}
+                {pointedExpected && <circle cx={x(pointedExpected.time)} cy={y(pointedExpected.value)} r="4.5" fill={COLORS.expected} stroke="#fff" strokeWidth="2" />}
+              </g>
+            )}
+          </svg>
+        )}
+        {moment !== null && (
+          <div
+            className="soil-forecast__tooltip"
+            style={x(moment) > width / 2 ? { right: width - x(moment) + 10 } : { left: x(moment) + 10 }}
+          >
+            <span>{new Date(moment).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span>
+            {pointedMeasured && <span><i style={{ background: COLORS.measured }} />วัดได้ <strong>{percent(pointedMeasured.value)}</strong></span>}
+            {pointedExpected && (
+              <span><i style={{ background: COLORS.expected }} />คาดไว้ <strong>{percent(pointedExpected.value)}</strong> ({pointedExpected.low.toFixed(1)}-{percent(pointedExpected.high)})</span>
+            )}
+          </div>
+        )}
+      </div>
+    </figure>
+  );
+}

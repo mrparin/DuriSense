@@ -390,7 +390,7 @@ async def get_farm_summary_report(
 
     metric_latest = await _latest_values(db, farm_id, plot_id, metric_newest)
 
-    for at, air_temp, air_rh in await air_pairs(db, summed):
+    for at, air_temp, air_rh, _ in await air_pairs(db, summed):
         for metric in DERIVED_METRICS.values():
             value = metric.calculate(air_temp, air_rh)
             if value is not None:

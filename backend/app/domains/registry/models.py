@@ -66,6 +66,7 @@ class Plot(IdMixin, TimestampMixin, Base):
     __table_args__ = (
         UniqueConstraint("farm_id", "name"),
         CheckConstraint("area_rai IS NULL OR area_rai >= 0", name="area_rai_nonnegative"),
+        CheckConstraint("water_below_pct IS NULL OR (water_below_pct >= 5 AND water_below_pct < 60)", name="water_below_range"),
     )
 
     tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
@@ -73,6 +74,8 @@ class Plot(IdMixin, TimestampMixin, Base):
     name: Mapped[str] = mapped_column(String(200))
     area_rai: Mapped[float | None] = mapped_column(Float)
     crop_variety: Mapped[str | None] = mapped_column(String(120))
+    # Soil moisture (%) below which this plot should be watered. Empty means the default, see telemetry/forecast.py.
+    water_below_pct: Mapped[float | None] = mapped_column(Float)
     notes: Mapped[str | None] = mapped_column(Text)
     active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
 
