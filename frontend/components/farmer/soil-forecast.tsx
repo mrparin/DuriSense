@@ -53,8 +53,6 @@ type SensorForecast = {
 
 type ForecastData = {
   farm_id: string;
-  method: string;
-  version: string;
   air_from_hour: number;
   air_until_hour: number;
   air_levels: Array<{ level: AirPull; from_kpa: number; default_limit_becomes: number }>;
@@ -152,11 +150,6 @@ export function SoilForecast({ farmId, plotId, reloads, acidity }: { farmId: str
         <>
           {sensors.map((sensor) => <SensorCard key={sensor.sensor_id} sensor={sensor} acidity={acidity[sensor.sensor_id]} airHours={`${shown.air_from_hour}:00-${shown.air_until_hour}:00 น.`} />)}
           <AirLevels data={shown} newest={new Set(sensors.flatMap((sensor) => sensor.air?.level ?? []))} />
-          <WaterMethod />
-          <p className="soil-forecast__method">
-            วิธีคำนวณ: {shown.method} รุ่น {shown.version} · เป็นคำแนะนำจากค่าที่วัดได้เท่านั้น ระบบไม่ได้สั่งปั๊ม
-            ถ้ากำลังงดน้ำเพื่อให้ต้นออกดอก ให้ยึดตามแผนของสวน
-          </p>
         </>
       )}
     </section>
@@ -201,25 +194,6 @@ function AirLevels({ data, newest }: { data: ForecastData; newest: Set<AirPull> 
         VPD กลางวันคือค่าเฉลี่ยช่วง {data.air_from_hour}:00-{data.air_until_hour}:00 น. ใน 24 ชั่วโมงล่าสุด
         เรายังไม่พบงานวิจัยที่กำหนดช่วงของทุเรียนโดยตรง เกณฑ์นี้เทียบจากงานวิจัยแมคคาเดเมีย จึงเป็นค่าชั่วคราวจนกว่าผู้เชี่ยวชาญทุเรียนจะยืนยัน
         เมื่ออากาศแห้ง ให้น้ำเร็วขึ้นได้ แต่ไม่ต้องเพิ่มปริมาณน้ำต่อครั้ง
-      </p>
-    </details>
-  );
-}
-
-function WaterMethod() {
-  return (
-    <details className="soil-forecast__levels">
-      <summary>วิธีคิดปริมาณน้ำต่อต้น</summary>
-      <p>
-        น้ำที่ต้นหนึ่งได้คิดจากจำนวนหัวจ่ายน้ำ น้ำที่ออกต่อหัว และเวลาที่เปิด ตามที่กรอกไว้ของแต่ละแปลง
-        ส่วนน้ำที่ต้นไม้ใช้คิดจากพื้นที่พุ่มใบ กับค่าเฉลี่ยรายเดือนของจังหวัดจันทบุรีจาก{" "}
-        <a href="https://buuir.buu.ac.th/handle/1234567890/3948" target="_blank" rel="noreferrer">รายงานวิจัยของมหาวิทยาลัยบูรพาเรื่องความต้องการน้ำของทุเรียนหมอนทอง</a>{" "}
-        สวนในจังหวัดอื่นจึงอาจต่างไปบ้าง
-        เวลาที่ควรเปิดคือเวลาที่หัวจ่ายให้น้ำได้เท่ากับที่ต้นไม้ใช้ไปจนถึงรอบถัดไป
-      </p>
-      <p>
-        ตัวเลขนี้เป็นค่าประมาณสำหรับวางแผน ยังไม่ได้หักน้ำฝน น้ำที่ระเหยระหว่างทาง หรือน้ำที่ซึมลึกเกินราก
-        ถ้าเปลี่ยนเวลาเปิดน้ำ ให้ค่อย ๆ ปรับแล้วดูความชื้นดินก่อนให้น้ำรอบถัดไป ถ้าต่ำลงเรื่อย ๆ แปลว่าน้ำยังไม่พอ
       </p>
     </details>
   );
