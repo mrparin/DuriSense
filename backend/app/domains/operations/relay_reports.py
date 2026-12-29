@@ -4,7 +4,7 @@ The MQTT ingestor imports this module, so it must not depend on the web layer.
 Nothing here commits; the caller owns the transaction.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, tzinfo
 from uuid import UUID
 
 from sqlalchemy import and_, func, select
@@ -22,10 +22,16 @@ from app.domains.operations.models import (
 RELAY_ACK_TIMEOUT = RELAY_COMMAND_TTL + timedelta(seconds=5)
 # Allowed gap between the end of a pulse and the device reporting OFF.
 PULSE_REPORT_GRACE = timedelta(seconds=20)
+THAI_MONTHS = ("ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค.")
 
 
 def ensure_utc(value: datetime) -> datetime:
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+
+def thai_moment(moment: datetime, tz: tzinfo) -> str:
+    local = moment.astimezone(tz)
+    return f"{local:%H:%M} น. วันที่ {local.day} {THAI_MONTHS[local.month - 1]}"
 
 
 def _event(command_id: UUID, event_type: str, details: str, at: datetime) -> RelayCommandEvent:

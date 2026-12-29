@@ -344,7 +344,7 @@ async def test_a_late_answer_closes_the_alert(client, run_at, no_ack_at, sent_re
     await no_ack_at(bangkok(4, 6, 0, 30))
     assert len(await bell(client)) == 1
 
-    await device_ack(ch1, str((await commands())[0].id))
+    await device_ack(ch1, str((await commands())[0].id), at=bangkok(4, 6, 0, 35).astimezone(timezone.utc))
     await run_at(bangkok(4, 6, 0, 40))
     assert await bell(client) == []
     (alert,) = await alerts(client, farm_id)
@@ -356,7 +356,7 @@ async def test_a_missed_run_stays_until_someone_has_seen_it(client, run_at, sent
     await backdate((await add(client, farm_id, ch1, headers)).json()["id"], bangkok(4, 0))
     await run_at(bangkok(4, 6, 6))
     await run_at(bangkok(5, 6))
-    await device_ack(ch1, str((await commands())[0].id))
+    await device_ack(ch1, str((await commands())[0].id), at=bangkok(5, 6, 0, 1).astimezone(timezone.utc))
     await run_at(bangkok(5, 6, 0, 10))
     (alert,) = await bell(client)  # Today's run is fine, but yesterday the trees got no water.
     assert (alert["state"], "วันที่ 4 ม.ค." in alert["message"]) == ("OPEN", True)
@@ -375,9 +375,11 @@ async def test_a_good_run_never_rings_the_bell(client, run_at, sent_relay_messag
     farm_id, headers, (ch1, *_) = await set_up_station(client)
     await backdate((await add(client, farm_id, ch1, headers)).json()["id"], bangkok(4, 0))
     await run_at(bangkok(4, 6))
-    await device_ack(ch1, str((await commands())[0].id))
+    await device_ack(ch1, str((await commands())[0].id), at=bangkok(4, 6, 0, 1).astimezone(timezone.utc))
     await run_at(bangkok(4, 6, 0, 10))
-    assert (await send(client, farm_id, ch1, headers, state="OFF")).status_code == 202
+    stop = await send(client, farm_id, ch1, headers, state="OFF")
+    assert stop.status_code == 202, stop.text
+    await device_ack(ch1, stop.json()["id"], reported="OFF", at=bangkok(4, 6, 20).astimezone(timezone.utc))
     await run_at(bangkok(4, 6, 40))
     assert await alerts(client, farm_id) == []
 

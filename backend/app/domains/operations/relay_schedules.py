@@ -19,7 +19,7 @@ from app.core.timezones import resolve_tz
 from app.domains.alerts.models import AlertEvent, AlertSeverity, AlertState
 from app.domains.operations.models import RelayChannel, RelayCommand, RelayCommandState, RelaySchedule
 from app.domains.operations.relay_dispatch import IssuedRelayCommand, create_relay_command
-from app.domains.operations.relay_reports import ensure_utc
+from app.domains.operations.relay_reports import ensure_utc, thai_moment
 from app.domains.registry.models import Device, DeviceStatus, Farm, FarmStatus
 
 START_GRACE = timedelta(minutes=5)
@@ -27,7 +27,6 @@ MIN_RUN = timedelta(seconds=30)  # Not worth starting a pump for less than this.
 MISSED_REASON = "ระบบไม่พร้อมทำงานในเวลาที่ตั้งไว้"
 DAY_MINUTES = 24 * 60
 WEEK_MINUTES = 7 * DAY_MINUTES
-THAI_MONTHS = ("ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค.")
 
 
 def minute_of_day(value: str) -> int:
@@ -182,11 +181,6 @@ async def last_run_results(
     return results
 
 
-def _thai_moment(moment: datetime, tz: tzinfo) -> str:
-    local = moment.astimezone(tz)
-    return f"{local:%H:%M} น. วันที่ {local.day} {THAI_MONTHS[local.month - 1]}"
-
-
 async def report_last_runs(db: AsyncSession, now: datetime) -> list[AlertEvent]:
     """Open one alert per planned run that was not confirmed as switched on. The caller commits.
 
@@ -222,7 +216,7 @@ async def report_last_runs(db: AsyncSession, now: datetime) -> list[AlertEvent]:
             .join(Farm, Farm.id == RelayChannel.farm_id)
             .where(RelayChannel.id == schedule.channel_id)
         )).one()
-        planned = _thai_moment(run_at, resolve_tz(tz_name))
+        planned = thai_moment(run_at, resolve_tz(tz_name))
         if not opened:
             event = AlertEvent(
                 tenant_id=schedule.tenant_id,
