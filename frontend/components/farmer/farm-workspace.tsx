@@ -504,7 +504,7 @@ function WateringFields({ id, plot }: { id: string; plot?: Plot }) {
           {Object.entries(GROWTH_STAGES).map(([stage, name]) => <option key={stage} value={stage}>{name}</option>)}
         </select>
         <span className="form-field__hint" id={`${id}-stage-hint`}>
-          แต่ละระยะใช้น้ำไม่เท่ากัน จึงต้องกลับมาเปลี่ยนเมื่อต้นเข้าระยะใหม่ ถ้าเลือก “{GROWTH_STAGES.FLOWER_INDUCTION}” หน้าอากาศและดินจะหยุดเตือนให้น้ำจนกว่าจะเปลี่ยนระยะ
+          แต่ละระยะใช้น้ำไม่เท่ากัน จึงต้องกลับมาเปลี่ยนเมื่อต้นเข้าระยะใหม่ ช่วงกักโศก ระบบจะไม่เตือนให้น้ำ และเตือนให้ดูใบเมื่อครบ 10 วัน
           แต่เวลาเปิดปิดปั๊มและการแจ้งเตือนที่ตั้งเองยังทำงานตามเดิม
         </span>
       </div>

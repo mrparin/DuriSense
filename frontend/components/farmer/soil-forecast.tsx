@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCircle2, Clock3, Droplets, DropletOff, LoaderCircle, WifiOff } from "lucide-react";
+import { CheckCircle2, Clock3, Droplets, DropletOff, Flower2, Leaf, LoaderCircle, TriangleAlert, WifiOff } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
@@ -8,7 +8,10 @@ import { GROWTH_STAGES, type GrowthStage } from "@/lib/growth-stages";
 
 type Expected = { at: string; value: number; low: number; high: number };
 
-type Advice = "WATER_NOW" | "WATER_BY_TOMORROW" | "CHECK_TOMORROW" | "NOT_YET" | "SOIL_WET" | "WITHHELD" | "CHECK_SENSOR";
+type Advice =
+  | "WATER_NOW" | "WATER_BY_TOMORROW" | "CHECK_TOMORROW" | "NOT_YET" | "SOIL_WET"
+  | "WITHHELD" | "LOOK_AT_LEAVES" | "FIRST_WATERING" | "WAIT_FOR_BUDS" | "LOOK_FOR_BUDS"
+  | "CHECK_READING" | "CHECK_SENSOR";
 
 type AirPull = "LOW" | "NORMAL" | "HIGH" | "VERY_HIGH";
 
@@ -18,7 +21,7 @@ type SensorForecast = {
   display_name: string;
   plot_id: string | null;
   plot_name: string | null;
-  status: "READY" | "SOIL_WET" | "COLLECTING" | "NO_NEW_DATA";
+  status: "READY" | "SOIL_WET" | "COLLECTING" | "NO_NEW_DATA" | "DOUBTFUL";
   measured_at: string | null;
   current: number | null;
   expected: Expected | null;
@@ -38,9 +41,15 @@ type SensorForecast = {
     lasts_days: number | null;
     every_days: number | null;
     should_take_minutes: number | null;
+    first_litres_low: number | null;
+    first_litres_high: number | null;
+    first_minutes_low: number | null;
+    first_minutes_high: number | null;
   } | null;
   growth_stage: GrowthStage | null;
   growth_stage_since: string | null;
+  stage_days_from: string | null;
+  pump_schedules_on: number;
   hours_measured: number;
   hours_needed: number;
   track_record: {
@@ -173,7 +182,12 @@ const ADVICE: Record<Advice, { title: string; tone: "danger" | "warning" | "succ
   CHECK_TOMORROW: { title: "ยังไม่ต้องให้น้ำ แต่ใกล้ถึงเกณฑ์แล้ว", tone: "warning", icon: Clock3 },
   NOT_YET: { title: "ยังไม่ต้องให้น้ำ", tone: "success", icon: CheckCircle2 },
   SOIL_WET: { title: "ไม่ต้องให้น้ำ ดินยังเปียกอยู่", tone: "info", icon: Droplets },
-  WITHHELD: { title: "อยู่ในระยะงดน้ำก่อนออกดอก", tone: "info", icon: DropletOff },
+  WITHHELD: { title: "กำลังกักโศก งดให้น้ำ", tone: "info", icon: DropletOff },
+  LOOK_AT_LEAVES: { title: "กักโศกครบ 10 วันแล้ว ดูใบที่ปลายกิ่ง", tone: "warning", icon: Leaf },
+  FIRST_WATERING: { title: "ให้น้ำครั้งแรกเพื่อกระตุ้นตาดอก", tone: "warning", icon: Droplets },
+  WAIT_FOR_BUDS: { title: "งดน้ำต่อ รอดูตาดอก", tone: "info", icon: DropletOff },
+  LOOK_FOR_BUDS: { title: "ถึงเวลาดูตาดอกใต้ท้องกิ่ง", tone: "warning", icon: Flower2 },
+  CHECK_READING: { title: "ค่าความชื้นดินผิดปกติ อย่าเพิ่งใช้ตัดสินใจให้น้ำ", tone: "danger", icon: TriangleAlert },
   CHECK_SENSOR: { title: "ไม่มีค่าใหม่จากเซนเซอร์", tone: "danger", icon: WifiOff },
 };
 
@@ -258,6 +272,23 @@ function WaterNumbers({ watering, stage }: { watering: NonNullable<SensorForecas
   );
 }
 
+// From the Department of Agriculture's "การปลูกทุเรียน", pages 23-25, https://www.doa.go.th/share/attachment.php?aid=2973.
+const STAGE_TIPS: Partial<Record<GrowthStage, string>> = {
+  FLOWERING: "ค่อย ๆ เพิ่มน้ำทีละน้อย ถ้าให้มากเกินไป ตาดอกอาจกลายเป็นกิ่งแขนง และลดน้ำลงช่วง 4-7 วันก่อนดอกบาน",
+  FRUIT_SET: "หลังดอกบานให้ค่อย ๆ เพิ่มน้ำ ถ้าให้มากเกินไป ผลอ่อนอาจร่วง",
+  RIPENING: "งดน้ำอย่างน้อย 3-4 วันก่อนเก็บเกี่ยว",
+};
+
+// Once, after water was held back. An amount for a tree that bears fruit already.
+function firstWateringText(watering: SensorForecast["watering"]): string {
+  if (!watering || watering.first_litres_low === null) return "";
+  const { first_litres_low: litres, first_litres_high: most, first_minutes_low: low, first_minutes_high: high } = watering;
+  const minutes = low !== null && high !== null && high <= 24 * 60
+    ? ` เปิดน้ำ${durationText(low)} ถึง ${durationText(high).replace("ราว ", "")}`
+    : "";
+  return `ให้ครั้งเดียวราว ${litres}-${most} ลิตรต่อต้น${minutes} แล้วงดน้ำต่ออีก 4-5 วัน ปริมาณนี้สำหรับต้นที่ให้ผลผลิตแล้ว ต้นเล็กให้น้อยลง`;
+}
+
 // How long to water, for the days on which the advice is to water.
 function howLongFor(watering: SensorForecast["watering"]): string {
   if (!watering) return "";
@@ -269,10 +300,12 @@ function howLongFor(watering: SensorForecast["watering"]): string {
   return `เปิดน้ำครั้งละ ${minutes} นาทีตามที่ตั้งไว้ ต้นหนึ่งได้น้ำราว ${litresText(litres)}${days !== null ? ` ${daysText(days)}` : ""}`;
 }
 
+const BY_MOISTURE = new Set<Advice>(["WATER_NOW", "WATER_BY_TOMORROW", "CHECK_TOMORROW", "NOT_YET", "SOIL_WET"]);
+
 // What the air adds to the reason; nothing when it changes nothing.
 function airReasonFor(sensor: SensorForecast): string {
   const { advice, air } = sensor;
-  if (!advice || advice === "CHECK_SENSOR" || advice === "WITHHELD") return "";
+  if (!advice || !BY_MOISTURE.has(advice)) return "";
   if (!air) return "ไม่มีค่าอากาศช่วงกลางวันล่าสุด คำแนะนำนี้จึงดูจากความชื้นดินอย่างเดียว";
   if (sensor.water_below_today <= sensor.water_below) return "";
   const dry = `${AIR_LABELS[air.level].name} (VPD ${air.vpd_kpa.toFixed(2)} kPa)`;
@@ -281,11 +314,9 @@ function airReasonFor(sensor: SensorForecast): string {
   return advice === sensor.advice_by_soil_alone ? earlier : `${earlier} ถ้าดูความชื้นดินอย่างเดียว ยังไม่ถึงขั้นนี้`;
 }
 
-function withheldFor(since: string | null): string {
-  if (!since) return "";
-  const midnight = (at: number) => new Date(at).setHours(0, 0, 0, 0);
-  const days = Math.round((midnight(Date.now()) - midnight(Date.parse(since))) / DAY);
-  return days > 0 ? `ตั้งระยะนี้ไว้ ${days} วันแล้ว ` : "ตั้งระยะนี้ไว้วันนี้ ";
+function daysSince(at: string): number {
+  const midnight = (time: number) => new Date(time).setHours(0, 0, 0, 0);
+  return Math.round((midnight(Date.now()) - midnight(Date.parse(at))) / DAY);
 }
 
 function reasonFor(sensor: SensorForecast): string {
@@ -299,9 +330,28 @@ function reasonFor(sensor: SensorForecast): string {
     case "CHECK_TOMORROW": return `${then} แต่อาจลดลงถึง ${percent(expected?.low ?? 0)} ซึ่งต่ำกว่าเกณฑ์ ${limit} ควรดูอีกครั้งก่อนตัดสินใจ`;
     case "NOT_YET": return `${then} ยังไม่ต่ำกว่าเกณฑ์ ${limit}`;
     case "SOIL_WET": return `${now} หลังดินเพิ่งเปียก ค่าจะขึ้นลงเร็ว ระบบจะคาดเป็นตัวเลขเมื่อลดลงถึง 60%`;
-    case "WITHHELD": return [now, then].filter(Boolean).join(" ");
+    case "WITHHELD":
+    case "LOOK_AT_LEAVES":
+    case "FIRST_WATERING": return now;
+    case "WAIT_FOR_BUDS":
+    case "LOOK_FOR_BUDS": return sensor.stage_days_from ? `ให้น้ำครั้งแรกเมื่อ${formatMoment(sensor.stage_days_from)} ${now}` : now;
+    case "CHECK_READING": return `ค่าล่าสุด ${percent(current ?? 0)} เปลี่ยนเร็วเกินกว่าที่ดินจะแห้งได้ หรือไม่ขยับเลยมา 2 วัน ตรวจว่าหัววัดยังฝังแน่นในดินและสายไม่หลุด`;
     case "CHECK_SENSOR": return `ค่าล่าสุดวัดได้${sensor.measured_at ? ` ${formatMoment(sensor.measured_at)}` : "นานแล้ว"} ตรวจไฟเลี้ยงและสัญญาณของสถานีก่อนตัดสินใจเรื่องน้ำ`;
     default: return "";
+  }
+}
+
+function StageAdvice({ sensor }: { sensor: SensorForecast }) {
+  const { advice, stage_days_from: from } = sensor;
+  const change = <Link href="/farms">เปลี่ยนระยะของต้น</Link>;
+  const days = from ? daysSince(from) : null;
+  switch (advice) {
+    case "WITHHELD": return <span>{days !== null && (days > 0 ? `กักโศกมา ${days} วันแล้ว ` : "เริ่มนับวันนี้ ")}ปกติงดน้ำ 10-14 วัน ถ้าดินเปียก ระบบจะเริ่มนับใหม่ เมื่อครบ 10 วันจะเตือนให้ดูใบ</span>;
+    case "LOOK_AT_LEAVES": return <span>{days !== null && `กักโศกมา ${days} วันแล้ว `}ดูใบที่ปลายกิ่งช่วง 10:00 และ 14:30 น. ถ้าใบตกแล้ว ให้{change}เป็น “ชักนำตาดอก” ถ้าปล่อยให้แห้งนานเกินไป ต้นอาจโทรมและออกดอกน้อยลง</span>;
+    case "FIRST_WATERING": return <span>{firstWateringText(sensor.watering)} ถ้าให้แล้วแต่ดินที่หัววัดไม่เปียก ระบบจะยังขึ้นข้อความนี้อยู่ ไม่ต้องให้ซ้ำ</span>;
+    case "WAIT_FOR_BUDS": return <span>งดน้ำต่อให้ครบ 4-5 วัน แล้วดูใต้ท้องกิ่งว่ามีตาดอกหรือไม่</span>;
+    case "LOOK_FOR_BUDS": return <span>ถ้ามีตาดอก ให้น้ำทีละน้อยแต่สม่ำเสมอ แล้ว{change}เป็น “ดอกกำลังพัฒนา” ถ้ายังไม่มี ให้เปลี่ยนกลับเป็น “กักโศก”</span>;
+    default: return null;
   }
 }
 
@@ -320,7 +370,9 @@ function SensorCard({ sensor, acidity, airNow, airHours }: { sensor: SensorForec
   const { air } = sensor;
   // Without a level: the levels are for the average of the daytime, and at night every value would look harmless.
   const latestAir = airNow && `ล่าสุด ${airNow.kpa.toFixed(2)} kPa · วัด${formatMoment(airNow.at)}`;
-  const withheld = sensor.growth_stage === "FLOWER_INDUCTION";
+  // Water is then given by the stage and not by the limit.
+  const byStage = sensor.growth_stage === "FLOWER_INDUCTION" || sensor.growth_stage === "FIRST_WATERING";
+  const tip = sensor.growth_stage && STAGE_TIPS[sensor.growth_stage];
   const soil = acidity && acidityLevel(acidity.ph);
   const advice = sensor.advice && ADVICE[sensor.advice];
   const { expected, track_record: record } = sensor;
@@ -353,11 +405,13 @@ function SensorCard({ sensor, acidity, airNow, airHours }: { sensor: SensorForec
                 ? `วัดได้แล้ว ${daysMeasured} วัน ต้องมีอย่างน้อย ${daysNeeded} วัน เพื่อให้ระบบรู้ว่าดินตรงนี้แห้งเร็วแค่ไหน`
                 : "มีข้อมูลนานพอแล้ว แต่ยังมีวันที่ไม่มีฝนน้อยเกินไป ระบบจึงยังไม่รู้ว่าดินตรงนี้แห้งเร็วแค่ไหน"}
           </span>
-          {sensor.advice === "WITHHELD" && (
-            <span>{withheldFor(sensor.growth_stage_since)}ระบบจึงยังไม่เตือนให้น้ำ เมื่อเริ่มให้น้ำอีกครั้ง อย่าลืม<Link href="/farms">เปลี่ยนระยะของต้น</Link></span>
+          <StageAdvice sensor={sensor} />
+          {byStage && sensor.pump_schedules_on > 0 && (
+            <span><strong>แปลงนี้ยังเปิดใช้เวลาปั๊มอยู่ {sensor.pump_schedules_on} รายการ</strong> ปั๊มจะเปิดเองตามเวลา ถ้าเป็นปั๊มให้น้ำ <Link href="/relays">ปิดเวลานั้นก่อน</Link></span>
           )}
           {airReason && <span>{airReason}</span>}
           {howLong && <span>{howLong}</span>}
+          {(sensor.advice === "WATER_NOW" || sensor.advice === "FIRST_WATERING") && <span>ตรวจดินจริงก่อนเปิดน้ำ ระบบไม่ได้สั่งปั๊มให้</span>}
           {sensor.confidence === "LOW" && <span>ที่ผ่านมาพยากรณ์ของเซนเซอร์ตัวนี้ยังไม่แม่น ควรตรวจดินจริงประกอบ</span>}
         </div>
       </div>
@@ -371,9 +425,9 @@ function SensorCard({ sensor, acidity, airNow, airHours }: { sensor: SensorForec
           tone={air ? AIR_TONES[air.level] : undefined}
         >
           {air
-            ? withheld ? AIR_LABELS[air.level].meaning : AIR_MEANS[air.level]
+            ? byStage || sensor.advice === "CHECK_READING" ? AIR_LABELS[air.level].meaning : AIR_MEANS[air.level]
             : `คำแนะนำดูจาก VPD เฉลี่ยช่วง ${airHours} ที่ต้นเสียน้ำมาก แต่ใน 24 ชั่วโมงล่าสุดมีค่าช่วงนั้นไม่พอ จึงยังบอกระดับไม่ได้`}
-          {air?.level === "VERY_HIGH" && !withheld && <span className="level-card__tip">{MIST_ADVICE}</span>}
+          {air?.level === "VERY_HIGH" && !byStage && <span className="level-card__tip">{MIST_ADVICE}</span>}
           {air && latestAir && <span className="level-card__latest">{latestAir}</span>}
         </LevelCard>
         <LevelCard about="ดินรอบราก" title="คำแนะนำจาก pH" level={soil?.name ?? "ยังไม่มีค่า"} value={acidity && `pH ${acidity.ph.toFixed(1)} · วัด${formatMoment(acidity.at)}`} tone={soil?.tone}>
@@ -401,7 +455,7 @@ function SensorCard({ sensor, acidity, airNow, airHours }: { sensor: SensorForec
           <dd>ต่ำกว่า {limitText(sensor.water_below_today)}</dd>
           <dd>
             {raised && `ปรับจาก ${limitText(sensor.water_below)} เพราะ${AIR_LABELS[sensor.air?.level ?? "HIGH"].name} · `}
-            {withheld && "ยังไม่ใช้ระหว่างงดน้ำ · "}
+            {byStage && "ยังไม่ใช้ในระยะนี้ · "}
             {sensor.water_below_is_default ? "ค่าเริ่มต้นของระบบ " : "ตั้งไว้สำหรับแปลงนี้ "}
             <Link href="/farms">{sensor.water_below_is_default ? "ตั้งให้ตรงกับแปลง" : "เปลี่ยน"}</Link>
           </dd>
@@ -414,7 +468,8 @@ function SensorCard({ sensor, acidity, airNow, airHours }: { sensor: SensorForec
           </div>
         )}
       </dl>
-      {sensor.watering && !withheld && <WaterNumbers watering={sensor.watering} stage={sensor.growth_stage} />}
+      {sensor.watering && !byStage && <WaterNumbers watering={sensor.watering} stage={sensor.growth_stage} />}
+      {tip && <p className="soil-forecast__record"><strong>การให้น้ำในระยะนี้:</strong> {tip} (คำแนะนำของกรมวิชาการเกษตร)</p>}
 
       {sensor.expected_line.length > 1 && <ForecastChart sensor={sensor} />}
 

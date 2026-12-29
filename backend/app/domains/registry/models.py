@@ -37,7 +37,8 @@ class SoilSensorType(str, enum.Enum):
 
 class GrowthStage(str, enum.Enum):
     BRANCH = "BRANCH"
-    FLOWER_INDUCTION = "FLOWER_INDUCTION"  # water is held back on purpose
+    FLOWER_INDUCTION = "FLOWER_INDUCTION"  # water is held back on purpose (กักโศก)
+    FIRST_WATERING = "FIRST_WATERING"  # watering starts again, to bring out the flower buds (ชักนำตาดอก)
     FLOWERING = "FLOWERING"
     FRUIT_SET = "FRUIT_SET"
     YOUNG_FRUIT = "YOUNG_FRUIT"

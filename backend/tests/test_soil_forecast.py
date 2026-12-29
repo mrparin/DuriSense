@@ -7,7 +7,7 @@ import pytest
 import pytest_asyncio
 
 from app.db.session import SessionLocal
-from app.domains.registry.models import GrowthStage
+from app.domains.registry.models import GrowthStage, Plot
 from app.domains.telemetry import forecast, service, watering
 from app.domains.telemetry.forecast import Advice, Confidence, Expected, MoistureHistory, advise
 from app.domains.telemetry.models import SensorReading
@@ -188,6 +188,10 @@ async def orchard(client, monkeypatch):
         async def post(path: str, **body):
             return await client.post(f"/api/v1/{path}", json=body, headers=headers)
 
+        @staticmethod
+        async def get(path: str):
+            return await client.get(f"/api/v1/{path}")
+
     Orchard.farm_id = farm_id
     return Orchard
 
@@ -364,10 +368,57 @@ def test_growth_stage_goes_before_the_month():
         assert plan.litres == 120
     # A trial in Chanthaburi: 0.85 while the flowers develop, 1.0 while the fruit grows.
     assert seen[GrowthStage.FLOWERING].needs_litres_a_day == pytest.approx(118 * 0.85 / 31 * 28.274, abs=0.05)
-    assert max(seen, key=lambda stage: seen[stage].give_litres_a_day) is GrowthStage.FRUIT_GROWTH
+    by_the_day = {stage: plan for stage, plan in seen.items() if stage is not GrowthStage.FIRST_WATERING}
+    assert max(by_the_day, key=lambda stage: by_the_day[stage].give_litres_a_day) is GrowthStage.FRUIT_GROWTH
+    assert set(watering.STAGE_NAMES) == set(GrowthStage)
     held_back = seen[GrowthStage.FLOWER_INDUCTION]
     assert (held_back.needs_litres_a_day, held_back.give_litres_a_day) == (0, 0)
     assert (held_back.lasts_days, held_back.should_take_minutes) == (None, None)
+
+
+def test_first_watering_after_holding_back_is_given_once():
+    plan = watering.plan_watering(date(2026, 12, 29), 6, 2, 120, 30, 3, GrowthStage.FIRST_WATERING)
+    # 300-400 litres a tree at 4 litres a minute. No amount by the day and no rounds.
+    assert (plan.first_litres_low, plan.first_litres_high) == (300, 400)
+    assert (plan.first_minutes_low, plan.first_minutes_high) == (75, 100)
+    assert (plan.needs_litres_a_day, plan.give_litres_a_day, plan.should_take_minutes, plan.lasts_days) == (None,) * 4
+    without_emitters = watering.plan_watering(date(2026, 12, 29), None, None, None, None, None, GrowthStage.FIRST_WATERING)
+    assert (without_emitters.first_litres_low, without_emitters.first_minutes_low) == (300, None)
+    assert watering.plan_watering(date(2026, 12, 29), 6, 2, 120, 30, 3, GrowthStage.FLOWERING).first_litres_low is None
+
+
+def test_soil_that_only_dries_and_drains_is_believed():
+    levels = drying_soil(60 * 24)
+    assert max(levels) - min(levels) > 40  # rain drains away fast, which is no fault
+    assert forecast.impossible_hours(levels) == set()
+    assert not forecast.is_stuck(levels)
+    # A new sensor in wet sand sees most of the water run off at once.
+    assert forecast.impossible_hours([92.0] * 20 + [70.0, 48.0, 33.0, 25.0] + [22 - hour / 50 for hour in range(200)]) == set()
+    # Dry as never before, but step by step.
+    assert forecast.impossible_hours([60 - hour / 6 for hour in range(300)]) == set()
+
+
+@pytest.mark.parametrize("fault", [lambda level: 0.0, lambda level: level / 2, lambda level: level - 14])
+def test_values_no_soil_can_cause_are_found_and_end_with_the_fault(fault):
+    levels: list[float | None] = drying_soil(40 * 24)
+    broken = range(700, 760)
+    for hour in broken:
+        levels[hour] = fault(50.0)
+    assert forecast.impossible_hours(levels) == set(broken)
+
+
+def test_soil_may_dry_on_during_a_silence():
+    before = [50.0] * 100
+    # Six points lower after an hour cannot be; after five days without a value it can.
+    assert forecast.impossible_hours(before + [44.0]) == {100}
+    assert forecast.impossible_hours(before + [None] * 5 * 24 + [44.0]) == set()
+
+
+def test_a_value_that_never_moves_is_no_soil():
+    assert forecast.is_stuck([50.0] * 48)
+    assert not forecast.is_stuck([50.0] * 30)  # too short to tell
+    assert not forecast.is_stuck([50.0] * 47 + [50.1])
+    assert not forecast.is_stuck([50.0] * 100 + [None] * 40 + [50.0] * 8)
 
 
 def test_water_table_covers_the_year():
@@ -417,6 +468,78 @@ async def test_no_advice_to_water_while_water_is_held_back(orchard):
 
     await orchard.change_plot(growth_stage=None)
     assert (await orchard.forecast())["advice"] == "WATER_NOW"
+
+
+@pytest.mark.parametrize("fault", ["reads nothing", "stands still"])
+@pytest.mark.asyncio
+async def test_faulty_sensor_gives_no_advice_to_water(orchard, fault):
+    levels = drying_soil(HISTORY, last_wetting_ago=60)
+    levels[-5:] = [0.0] * 5
+    if fault == "stands still":
+        levels[-60:] = [44.0] * 60
+        levels[:-60] = [level - 9 for level in levels[:-60]]  # so that 44 is a value this soil can have
+    await orchard.measure(levels)
+    result = await orchard.forecast()
+    # Far below the limit, and still not a word about watering.
+    assert result["current"] < result["water_below"]
+    assert (result["status"], result["advice"]) == ("DOUBTFUL", "CHECK_READING")
+    assert (result["expected"], result["confidence"], result["advice_by_soil_alone"]) == (None, None, None)
+    assert result["measured"][-1]["value"] == result["current"]  # the chart shows what came in
+
+
+@pytest.mark.asyncio
+async def test_fault_of_the_past_is_no_rain(orchard):
+    levels = drying_soil(HISTORY, last_wetting_ago=60)
+    levels[-40:-30] = [0.0] * 10
+    await orchard.measure(levels)
+    result = await orchard.forecast()
+    # Coming back from 0 to 55% looks like a downpour, but the last rain was 60 hours ago.
+    assert datetime.fromisoformat(result["last_wetting_at"]) == NOW.replace(minute=0) - timedelta(hours=60)
+    assert (result["status"], result["advice"]) == ("READY", "NOT_YET")
+
+
+async def set_stage(orchard, stage: str, days_ago: float) -> None:
+    assert (await orchard.change_plot(growth_stage=stage)).status_code == 200
+    async with SessionLocal() as db:
+        plot = await db.get(Plot, UUID(orchard.plot_id))
+        plot.growth_stage_since = NOW - timedelta(days=days_ago)
+        await db.commit()
+
+
+@pytest.mark.parametrize(("stage", "set_days_ago", "wet_hours_ago", "advice"), [
+    ("FLOWER_INDUCTION", 9, 300, "WITHHELD"),
+    ("FLOWER_INDUCTION", 11, 300, "LOOK_AT_LEAVES"),
+    ("FLOWER_INDUCTION", 20, 100, "WITHHELD"),  # rain: the days are counted from it
+    ("FIRST_WATERING", 1, 300, "FIRST_WATERING"),
+    ("FIRST_WATERING", 2, 30, "WAIT_FOR_BUDS"),
+    ("FIRST_WATERING", 1, 40, "WAIT_FOR_BUDS"),  # watered in the morning, stage changed in the evening
+    ("FIRST_WATERING", 5, 100, "LOOK_FOR_BUDS"),
+    ("FIRST_WATERING", 9, 300, "FIRST_WATERING"),  # wet long before the stage does not count
+])
+@pytest.mark.asyncio
+async def test_bringing_on_the_flowers_step_by_step(orchard, stage, set_days_ago, wet_hours_ago, advice):
+    levels = drying_soil(HISTORY, wet_every=310, last_wetting_ago=wet_hours_ago)
+    await orchard.measure(levels)
+    # The soil is below the limit all the time, but the stage decides.
+    await orchard.change_plot(water_below_pct=59, canopy_width_m=6, emitters_per_tree=2, emitter_lph=120)
+    await set_stage(orchard, stage, set_days_ago)
+    result = await orchard.forecast()
+    assert (result["advice"], result["advice_by_soil_alone"]) == (advice, advice)
+    if advice in ("WAIT_FOR_BUDS", "LOOK_FOR_BUDS") or wet_hours_ago == 100:
+        assert datetime.fromisoformat(result["stage_days_from"]) == NOW.replace(minute=0) - timedelta(hours=wet_hours_ago)
+
+
+@pytest.mark.asyncio
+async def test_pump_times_are_told_while_water_is_held_back(orchard):
+    await orchard.measure(drying_soil(HISTORY, last_wetting_ago=60))
+    channel = (await orchard.get(f"farms/{orchard.farm_id}/relays")).json()[0]
+    planned = await orchard.post(
+        f"farms/{orchard.farm_id}/relays/{channel['id']}/schedules", start_time="06:00", end_time="06:30", days=[0, 1, 2], enabled=True,
+    )
+    assert planned.status_code == 201, planned.text
+    assert (await orchard.forecast())["pump_schedules_on"] == 0  # nothing wrong with it in other stages
+    await orchard.change_plot(growth_stage="FLOWER_INDUCTION")
+    assert (await orchard.forecast())["pump_schedules_on"] == 1
 
 
 @pytest.mark.parametrize(("levels", "hours_ago", "advice"), [

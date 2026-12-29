@@ -6,6 +6,7 @@ rain is coming, so every forecast means "without rain or watering".
 
 Whoever changes the method must give it a new version, because the page names the version used.
 """
+from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass
 import enum
@@ -13,7 +14,7 @@ from heapq import nsmallest
 import math
 
 METHOD = "เทียบกับช่วงเวลาที่คล้ายกันในอดีตของเซนเซอร์ตัวเดียวกัน (k-nearest neighbours)"
-VERSION = "1.0"
+VERSION = "1.1"  # 1.1 leaves out readings that no soil can cause
 
 AHEAD = 24  # hours
 # How far back similar hours are looked for. Soil and roots change, so not further.
@@ -25,6 +26,16 @@ SIMILAR = 60
 # Moisture that goes up by more than this within an hour or two means rain or watering; day and night change it less.
 WETTING_RISE = 1.5
 LONG_AGO = 240  # hours after which it no longer matters how long ago the soil got wet
+
+# Soil dries slowly. In five months of a real sensor no hour went more than 0.43 points below everything measured in the
+# two weeks before it, so a step of more than this is the sensor: out of the soil, a broken cable, no supply.
+IMPOSSIBLE_FALL = 5.0
+FALL_PER_SILENT_DAY = 3.0  # allowed on top for every day without a value, in which the soil went on drying
+COMPARED_HOURS = 14 * 24
+# Water runs out of wet soil within hours, and how far is only known after that much time at or below WET_ABOVE.
+DRAINED_HOURS = 3 * 24
+# The same sensor never kept one value for longer than 16 hours.
+STUCK_HOURS = 48
 
 # The page uses the same two numbers, see SOIL_MOISTURE_RANGE. Provisional until a durian specialist confirms them.
 DEFAULT_WATER_BELOW = 45.0
@@ -82,7 +93,14 @@ class Advice(str, enum.Enum):
     CHECK_TOMORROW = "CHECK_TOMORROW"
     NOT_YET = "NOT_YET"
     SOIL_WET = "SOIL_WET"
-    WITHHELD = "WITHHELD"  # the grower holds water back on purpose; not for advise() to say
+    # Not for advise() to say. The next five follow the stage of the trees, see watering.advise_in_stage().
+    WITHHELD = "WITHHELD"
+    LOOK_AT_LEAVES = "LOOK_AT_LEAVES"
+    FIRST_WATERING = "FIRST_WATERING"
+    WAIT_FOR_BUDS = "WAIT_FOR_BUDS"
+    LOOK_FOR_BUDS = "LOOK_FOR_BUDS"
+    CHECK_READING = "CHECK_READING"  # the sensor sends values that no soil can cause
+    CHECK_SENSOR = "CHECK_SENSOR"  # the last value is too old
 
 
 class Confidence(str, enum.Enum):
@@ -124,6 +142,41 @@ def _percentile(ordered: Sequence[float], share: float) -> float:
     return ordered[below] + (ordered[above] - ordered[below]) * (position - below)
 
 
+def impossible_hours(levels: Sequence[float | None]) -> set[int]:
+    """Hours with a level so far below the two weeks before them that soil cannot have dried that much.
+
+    A sensor that goes wrong slowly is not found this way, nor is one that shows too much.
+    """
+    found: set[int] = set()
+    lowest: deque[tuple[int, float]] = deque()  # of the hours to compare with, the first is the lowest
+    drained: deque[int] = deque()
+    last = 0
+    for hour, level in enumerate(levels):
+        if level is None:
+            continue
+        while lowest and lowest[0][0] < hour - COMPARED_HOURS:
+            lowest.popleft()
+        while drained and drained[0] < hour - COMPARED_HOURS:
+            drained.popleft()
+        allowed = IMPOSSIBLE_FALL + FALL_PER_SILENT_DAY * (hour - last - 1) / 24
+        if len(drained) >= DRAINED_HOURS and level < lowest[0][1] - allowed:
+            found.add(hour)
+            continue
+        if level <= WET_ABOVE:
+            drained.append(hour)
+        while lowest and lowest[-1][1] >= level:
+            lowest.pop()
+        lowest.append((hour, level))
+        last = hour
+    return found
+
+
+def is_stuck(levels: Sequence[float | None]) -> bool:
+    """Whether the value has not moved at all for two days."""
+    newest = [level for level in levels[-STUCK_HOURS:] if level is not None]
+    return len(newest) >= 0.8 * STUCK_HOURS and max(newest) - min(newest) < 0.001
+
+
 class MoistureHistory:
     """Average moisture per hour of one sensor, None where nothing usable was measured. The last hour is now."""
 
@@ -148,6 +201,9 @@ class MoistureHistory:
             self._state.append((level, 0.0 if earlier is None else level - earlier, 2 * math.log1p(dry_hours)))
         self.last_wetting = last_wetting
         self._dry_day_after = [self.day_after(hour) == "dry" for hour in range(len(levels))]
+
+    def first_wetting_from(self, hour: int) -> int | None:
+        return next((at for at in range(max(0, hour), len(self.wetted)) if self.wetted[at]), None)
 
     def day_after(self, hour: int) -> str:
         """dry, wet, or unknown when too much of the 24 hours after it is missing or still to come."""

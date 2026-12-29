@@ -1,6 +1,7 @@
 import asyncio
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone, tzinfo
+import math
 from statistics import fmean
 from uuid import UUID
 
@@ -10,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.timezones import resolve_tz, utc_offset_seconds
 from app.domains.alerts.models import AlertEvent, AlertRule, AlertSeverity, AlertState
 from app.domains.identity.models import RoleCode, User
+from app.domains.operations.models import RelayChannel, RelaySchedule
 from app.domains.registry.access import check_farm_access
 from app.domains.registry.models import (
     CalibratedMetric, CalibrationRecord, Device, DeviceKind, DeviceStatus, Farm, GrowthStage, Plot,
@@ -72,6 +74,8 @@ MAX_RAW_POINTS = 20_000
 ADVICE_NEEDS_VALUE_WITHIN = timedelta(hours=6)
 FORECAST_CHECK_DAYS = 30
 FORECAST_CHART_HOURS = 7 * 24
+# Stages in which water is given by the stage and not when the soil reaches its limit.
+WITHOUT_USUAL_WATERING = (GrowthStage.FLOWER_INDUCTION, GrowthStage.FIRST_WATERING)
 
 
 def now_utc() -> datetime:
@@ -433,8 +437,8 @@ def _forecast_moisture(
 ) -> SoilMoistureForecast:
     own_limit = plot.water_below_pct if plot else None
     limit = forecast.DEFAULT_WATER_BELOW if own_limit is None else own_limit
-    withheld = plot is not None and plot.growth_stage is GrowthStage.FLOWER_INDUCTION
-    limit_today = limit if withheld else forecast.limit_in_air(limit, vpd_kpa)
+    stage = plot.growth_stage if plot else None
+    limit_today = limit if stage in WITHOUT_USUAL_WATERING else forecast.limit_in_air(limit, vpd_kpa)
     result = SoilMoistureForecast(
         sensor_id=sensor.id, sensor_code=sensor.device_code, display_name=sensor.display_name,
         plot_id=sensor.plot_id, plot_name=plot.name if plot else None, status="COLLECTING",
@@ -448,7 +452,7 @@ def _forecast_moisture(
             now.astimezone(tz).date(), plot.canopy_width_m, plot.emitters_per_tree, plot.emitter_lph,
             plot.watering_minutes, plot.watering_every_days, plot.growth_stage,
         ))
-        result.growth_stage = plot.growth_stage.value if plot.growth_stage else None
+        result.growth_stage = stage.value if stage else None
         result.growth_stage_since = plot.growth_stage_since and as_utc(plot.growth_stage_since)
     if not hours:
         return result
@@ -458,11 +462,13 @@ def _forecast_moisture(
     def time_of(index: int) -> datetime:
         return datetime.fromtimestamp((first + index) * 3600, tz=timezone.utc)
 
-    history = forecast.MoistureHistory([hours.get(hour) for hour in range(first, last + 1)])
+    levels = [hours.get(hour) for hour in range(first, last + 1)]
+    impossible = forecast.impossible_hours(levels)
+    history = forecast.MoistureHistory([None if hour in impossible else level for hour, level in enumerate(levels)])
     end = last - first
     # A value stands for the hour that begins at its time.
     age = now - time_of(end) - timedelta(hours=1)
-    current = history.levels[end]
+    current = levels[end]
 
     def expected_at(hour: int) -> ExpectedMoisture | None:
         found = history.expect(hour)
@@ -475,6 +481,12 @@ def _forecast_moisture(
     result.hours_measured = history.measured_hours
     if history.last_wetting is not None:
         result.last_wetting_at = time_of(history.last_wetting)
+    if result.growth_stage_since and stage is GrowthStage.FLOWER_INDUCTION:
+        result.stage_days_from = max(filter(None, (result.growth_stage_since, result.last_wetting_at)))
+    elif result.growth_stage_since and stage is GrowthStage.FIRST_WATERING:
+        begin = result.growth_stage_since - watering.STAGE_SET_LATE
+        watered = history.first_wetting_from(math.ceil((begin - time_of(0)) / timedelta(hours=1)))
+        result.stage_days_from = None if watered is None else time_of(watered)
 
     record = history.track_record(FORECAST_CHECK_DAYS)
     if record:
@@ -484,15 +496,18 @@ def _forecast_moisture(
         )
     chart_start = max(0, end - FORECAST_CHART_HOURS)
     result.measured = [
-        TimeSeriesPoint(timestamp=time_of(hour), value=round(history.levels[hour], 2))
-        for hour in range(chart_start, end + 1) if history.levels[hour] is not None
+        TimeSeriesPoint(timestamp=time_of(hour), value=round(levels[hour], 2))
+        for hour in range(chart_start, end + 1) if levels[hour] is not None
     ]
     # Every third hour is enough for the line, counted back from the last one so that it ends at the newest forecast.
     starts = reversed(range(end, max(-1, chart_start - forecast.AHEAD - 1), -3))
     result.expected_line = [item for item in map(expected_at, starts) if item]
 
     if age >= timedelta(hours=forecast.AHEAD):
-        result.status, result.advice = "NO_NEW_DATA", "CHECK_SENSOR"
+        result.status, result.advice = "NO_NEW_DATA", forecast.Advice.CHECK_SENSOR.value
+        return result
+    if end in impossible or forecast.is_stuck(levels):
+        result.status, result.advice = "DOUBTFUL", forecast.Advice.CHECK_READING.value
         return result
     found = history.expect(end)
     if found:
@@ -501,21 +516,34 @@ def _forecast_moisture(
     elif current > forecast.WET_ABOVE:
         result.status = "SOIL_WET"
     if age > ADVICE_NEEDS_VALUE_WITHIN:
-        result.advice = "CHECK_SENSOR"
+        result.advice = forecast.Advice.CHECK_SENSOR.value
     else:
-        advice = forecast.advise(result.current, found, limit_today)
-        by_soil_alone = forecast.advise(result.current, found, limit)
-        if withheld and advice is not forecast.Advice.SOIL_WET:
-            advice = by_soil_alone = forecast.Advice.WITHHELD
+        advice, by_soil_alone = (
+            watering.advise_in_stage(stage, forecast.advise(result.current, found, below), result.stage_days_from, now)
+            for below in (limit_today, limit)
+        )
         result.advice = advice.value if advice else None
         result.advice_by_soil_alone = by_soil_alone.value if by_soil_alone else None
     return result
 
 
-async def get_soil_moisture_forecast(db: AsyncSession, farm_id: UUID, user: User) -> SoilMoistureForecastResponse | None:
-    farm = await check_farm_access(db, farm_id, user)
-    if not farm:
-        return None
+async def _pump_schedules_on(db: AsyncSession, plot_ids: list[UUID]) -> dict[UUID, int]:
+    if not plot_ids:
+        return {}
+    plot_id = func.coalesce(RelayChannel.plot_id, Device.plot_id)
+    rows = await db.execute(
+        select(plot_id, func.count(RelaySchedule.id))
+        .join(RelayChannel, RelayChannel.id == RelaySchedule.channel_id)
+        .join(Device, Device.id == RelayChannel.station_id)
+        .where(RelaySchedule.enabled.is_(True), Device.status == DeviceStatus.ACTIVE, plot_id.in_(plot_ids))
+        .group_by(plot_id)
+    )
+    return dict(rows.tuples().all())
+
+
+async def soil_moisture_forecasts(db: AsyncSession, farm: Farm, now: datetime) -> list[SoilMoistureForecast]:
+    """Forecast and advice for every soil sensor in use on the farm."""
+    farm_id = farm.id
     sensors = (await db.scalars(
         select(Device).where(
             Device.farm_id == farm_id, Device.kind == DeviceKind.SOIL_SENSOR, Device.status == DeviceStatus.ACTIVE,
@@ -529,7 +557,9 @@ async def get_soil_moisture_forecast(db: AsyncSession, farm_id: UUID, user: User
         )
     )).all()
 
-    now = now_utc()
+    schedules_of = await _pump_schedules_on(
+        db, [plot.id for plot in plots.values() if plot.growth_stage in WITHOUT_USUAL_WATERING]
+    )
     vpd_of = await _daytime_vpd(db, farm, now) if sensors else {}
     sensor_ids = [sensor.id for sensor in sensors]
     newest = await last_reading_times(db, sensor_ids)
@@ -553,8 +583,18 @@ async def get_soil_moisture_forecast(db: AsyncSession, farm_id: UUID, user: User
             _forecast_moisture, sensor, plots.get(sensor.plot_id), hours, fmean(vpds) if vpds else None, now,
             resolve_tz(farm.timezone),
         ))
+        results[-1].pump_schedules_on = schedules_of.get(sensor.plot_id, 0)
+    return results
+
+
+async def get_soil_moisture_forecast(db: AsyncSession, farm_id: UUID, user: User) -> SoilMoistureForecastResponse | None:
+    farm = await check_farm_access(db, farm_id, user)
+    if not farm:
+        return None
+    now = now_utc()
     return SoilMoistureForecastResponse(
-        farm_id=farm_id, calculated_at=now, method=forecast.METHOD, version=forecast.VERSION, sensors=results,
+        farm_id=farm_id, calculated_at=now, method=forecast.METHOD, version=forecast.VERSION,
+        sensors=await soil_moisture_forecasts(db, farm, now),
         air_from_hour=forecast.AIR_FROM_HOUR, air_until_hour=forecast.AIR_UNTIL_HOUR,
         air_levels=[
             AirLevelItem(

@@ -51,7 +51,7 @@ async def assign_recipients(db: AsyncSession, now: datetime) -> None:
     )).all()
     for event, channels in rows:
         event.recipients_assigned_at = now
-        # Alerts without a rule (a pump that did not start or stop as planned) have no channels to choose, so they are always sent.
+        # Alerts without a rule (a pump that did not start or stop as planned, advice on watering) have no channels to choose, so they are always sent.
         if channels is not None and "EMAIL" not in channels:
             continue
         people = await db.execute(

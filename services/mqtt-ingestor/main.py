@@ -23,6 +23,7 @@ from app.domains.operations.relay_reports import apply_relay_ack, apply_relay_st
 from app.domains.operations.relay_schedules import find_due_schedules, report_last_runs, start_due_schedule
 from app.domains.operations.relay_stops import report_unconfirmed_stops
 from app.domains.telemetry.service import check_farm_offline_devices, farms_with_offline_rules
+from app.domains.telemetry.watering_alerts import farms_to_advise, report_watering
 from packages.contracts.relay import RelayAckPayload, RelayStatePayload
 
 # Setup logging
@@ -35,6 +36,7 @@ MQTT_TOPIC_ROOT = os.environ.get("DURISENSE_MQTT_TOPIC", "durian/#")
 
 MAINTENANCE_INTERVAL_SECONDS = 30
 SCHEDULE_INTERVAL_SECONDS = 10
+WATERING_INTERVAL_SECONDS = 15 * 60
 
 engine = create_async_engine(DATABASE_URL, echo=False)
 SessionLocal = async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
@@ -522,6 +524,31 @@ async def run_schedules():
         await asyncio.sleep(SCHEDULE_INTERVAL_SECONDS)
 
 
+async def run_watering_once():
+    """Tell people which plots need water. Nothing is sent to a pump."""
+    async with SessionLocal() as db:
+        farm_ids = await farms_to_advise(db)
+    for farm_id in farm_ids:
+        # One session each: trouble with one farm must not keep the advice from the others.
+        try:
+            async with SessionLocal() as db:
+                events = await report_watering(db, farm_id, now_utc())
+                await db.commit()
+            for event in events:
+                logger.info(f"Farm {farm_id}: watering notice {event.watering_notice} {event.state.value}")
+        except Exception:
+            logger.exception(f"Farm {farm_id}: watering advice failed")
+
+
+async def run_watering():
+    while True:
+        try:
+            await run_watering_once()
+        except Exception:
+            logger.exception("Watering run failed")
+        await asyncio.sleep(WATERING_INTERVAL_SECONDS)
+
+
 class MqttIngestorWorker:
     def __init__(self, loop: asyncio.AbstractEventLoop):
         self.loop = loop
@@ -570,7 +597,7 @@ async def main():
     worker = MqttIngestorWorker(loop)
     worker.start()
     logger.info("MQTT Ingestion Service is running...")
-    await asyncio.gather(run_maintenance(), run_schedules())
+    await asyncio.gather(run_maintenance(), run_schedules(), run_watering())
 
 
 if __name__ == "__main__":

@@ -120,6 +120,11 @@ class WateringPlanItem(BaseModel):
     lasts_days: float | None = None
     every_days: int | None = None
     should_take_minutes: float | None = None  # to give enough for those days
+    # Only while the flower buds are brought out: one watering, given once.
+    first_litres_low: float | None = None
+    first_litres_high: float | None = None
+    first_minutes_low: float | None = None
+    first_minutes_high: float | None = None
 
 
 class SoilMoistureForecast(BaseModel):
@@ -128,14 +133,14 @@ class SoilMoistureForecast(BaseModel):
     display_name: str
     plot_id: UUID | None = None
     plot_name: str | None = None
-    # READY; SOIL_WET: too wet for one number; COLLECTING: not enough history yet; NO_NEW_DATA: silent for a day
+    # READY; SOIL_WET: too wet for one number; COLLECTING: not enough history yet; NO_NEW_DATA: silent for a day;
+    # DOUBTFUL: the newest value cannot come from the soil
     status: str
     measured_at: datetime | None = None
     current: float | None = None
     expected: ExpectedMoisture | None = None
     last_wetting_at: datetime | None = None
-    # WATER_NOW, WATER_BY_TOMORROW, CHECK_TOMORROW, NOT_YET, SOIL_WET, or CHECK_SENSOR when the last value is too old
-    advice: str | None = None
+    advice: str | None = None  # one of forecast.Advice
     advice_by_soil_alone: str | None = None  # the same without looking at the air
     air: DaytimeAir | None = None
     confidence: str | None = None  # HIGH, MEDIUM, LOW
@@ -145,6 +150,10 @@ class SoilMoistureForecast(BaseModel):
     watering: WateringPlanItem | None = None  # only for a sensor in a plot
     growth_stage: str | None = None
     growth_stage_since: datetime | None = None
+    # While water is held back: since when the soil has not got wet. After that: when the first watering was.
+    stage_days_from: datetime | None = None
+    # Pump times that are switched on for the plot, told while they would spoil the stage.
+    pump_schedules_on: int = 0
     hours_measured: int = 0
     hours_needed: int
     track_record: ForecastTrackRecord | None = None
