@@ -6,9 +6,11 @@ import os
 import sys
 from uuid import UUID
 
+import asyncpg
 from paho.mqtt import client as mqtt_client
 from pydantic import ValidationError
 from sqlalchemy import desc, select
+from sqlalchemy.exc import DBAPIError, TimeoutError as PoolTimeoutError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 # Ensure identity models are loaded in SQLAlchemy metadata
@@ -39,14 +41,29 @@ MQTT_TOPIC_ROOT = os.environ.get("DURISENSE_MQTT_TOPIC", "durian/#")
 MAINTENANCE_INTERVAL_SECONDS = 30
 SCHEDULE_INTERVAL_SECONDS = 10
 WATERING_INTERVAL_SECONDS = 15 * 60
+DATABASE_RETRY_SECONDS = 3
+# Errors that pass by themselves: no connection, no room (connections, disk, memory), a restart, a deadlock.
+DATABASE_AWAY = (
+    OSError,
+    PoolTimeoutError,
+    asyncpg.PostgresConnectionError,
+    asyncpg.InsufficientResourcesError,
+    asyncpg.OperatorInterventionError,
+    asyncpg.TransactionRollbackError,
+)
 
 engine = create_async_engine(DATABASE_URL, echo=False)
 SessionLocal = async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
 
-# Messages are handled concurrently. Relay reports must be applied in arrival order (asyncio.Lock is FIFO),
-# and two evaluations of one breach must not both open an alert.
+# Messages are handled one by one in arrival order (asyncio.Lock is FIFO): the broker can deliver one twice, and an older
+# relay report must not replace a newer one. Relay reports have their own line, so that they need not wait for readings.
+readings_lock = asyncio.Lock()
 relay_lock = asyncio.Lock()
+# Two evaluations of one breach must not both open an alert.
 alert_lock = asyncio.Lock()
+
+# Since when messages reach us directly. One that was sent before has waited at the broker.
+connected_since: datetime | None = None
 
 # Metric limits
 METRIC_RANGE_LIMITS = {
@@ -103,13 +120,23 @@ async def find_device(db: AsyncSession, tenant_id: UUID | None, code: str, kind)
     return await db.scalar(select(Device).where(Device.tenant_id == tenant_id, matches, Device.kind == kind))
 
 
+def reported_at(device_time: datetime | None, received_at: datetime) -> datetime:
+    """When a relay was in the reported state. The device's own clock counts only for a report that has waited."""
+    if device_time is None or connected_since is None:
+        return received_at
+    device_time = device_time if device_time.tzinfo else device_time.replace(tzinfo=timezone.utc)
+    # A clock that was never set starts in 1970.
+    waited = connected_since - timedelta(days=30) < device_time < connected_since
+    return device_time if waited else received_at
+
+
 async def process_relay_report(topic: str, payload: dict, received_at: datetime):
     """Apply `relay/command_ack` and `relay/state` messages from a station."""
     from app.domains.registry.models import DeviceKind
     from app.domains.telemetry.models import RawMqttMessage
 
     _, tenant_part, farm_part, _, station_code, _, report_type = topic.strip("/").split("/")
-    async with relay_lock, SessionLocal() as db:
+    async with SessionLocal() as db:
         station = await find_device(db, parse_uuid(tenant_part), station_code, DeviceKind.WEATHER_STATION)
         if station is not None and station.farm_id != parse_uuid(farm_part):
             station = None
@@ -129,7 +156,7 @@ async def process_relay_report(topic: str, payload: dict, received_at: datetime)
                         reported_state=ack.reported_state,
                         error_code=ack.error_code,
                         message=ack.message,
-                        received_at=received_at,
+                        received_at=reported_at(ack.executed_at, received_at),
                     )
                 else:
                     snapshot = RelayStatePayload.model_validate(payload)
@@ -140,7 +167,7 @@ async def process_relay_report(topic: str, payload: dict, received_at: datetime)
                             db,
                             station_id=station.id,
                             states={item.relay_channel: item.reported_state for item in snapshot.channels},
-                            received_at=received_at,
+                            received_at=reported_at(snapshot.observed_at, received_at),
                         )
             except ValidationError as exc:
                 rejection = f"Invalid relay payload: {exc.errors(include_url=False, include_input=False)}"
@@ -184,8 +211,8 @@ async def watch_battery(db: AsyncSession, station, report):
         logger.exception("Battery check failed")
 
 
-async def process_mqtt_message(topic: str, payload_raw: bytes):
-    received_at = now_utc()
+async def process_mqtt_message(topic: str, payload_raw: bytes, received_at: datetime | None = None):
+    received_at = received_at or now_utc()
     try:
         payload_str = payload_raw.decode("utf-8")
         payload = json.loads(payload_str)
@@ -476,12 +503,27 @@ async def process_mqtt_message(topic: str, payload_raw: bytes):
             )
 
 
+def database_is_away(exc: Exception) -> bool:
+    if isinstance(exc, DBAPIError):
+        # SQLAlchemy wraps the error of asyncpg twice.
+        return exc.connection_invalidated or isinstance(exc.orig and exc.orig.__cause__, DATABASE_AWAY)
+    return isinstance(exc, DATABASE_AWAY)
+
+
 async def handle_message(topic: str, payload: bytes):
-    try:
-        await process_mqtt_message(topic, payload)
-    except Exception:
-        # run_coroutine_threadsafe would otherwise swallow this.
-        logger.exception(f"Failed to process message on {topic}")
+    """Returns when the message is dealt with. The broker keeps it until then."""
+    received_at = now_utc()
+    async with relay_lock if "/relay/" in topic else readings_lock:
+        while True:
+            try:
+                return await process_mqtt_message(topic, payload, received_at)
+            except Exception as exc:
+                if not database_is_away(exc):
+                    # Trying again would not help, and would hold up all messages behind this one.
+                    logger.exception(f"Failed to process message on {topic}")
+                    return
+                logger.warning(f"The database is away, messages wait: {type(exc).__name__}")
+            await asyncio.sleep(DATABASE_RETRY_SECONDS)
 
 
 async def run_maintenance_once(monitoring_since: datetime):
@@ -580,7 +622,14 @@ class MqttIngestorWorker:
         self.loop = loop
         self.settings = get_settings()
         self.broker = f"{self.settings.mqtt_host}:{self.settings.mqtt_port}"
-        self.client = mqtt_client.Client(mqtt_client.CallbackAPIVersion.VERSION2, client_id="durisense_ingestor_worker")
+        # The broker keeps messages for this client id while the ingestor is away (clean_session), and until each is
+        # stored (manual_ack). A station takes the broker's word for it and does not send again.
+        self.client = mqtt_client.Client(
+            mqtt_client.CallbackAPIVersion.VERSION2,
+            client_id="durisense_ingestor_worker",
+            clean_session=False,
+            manual_ack=True,
+        )
         if login := broker_login(self.settings):
             self.client.username_pw_set(**login)
         if tls := broker_tls(self.settings):
@@ -590,7 +639,9 @@ class MqttIngestorWorker:
         self.client.on_disconnect = self.on_disconnect
 
     def on_connect(self, client, userdata, flags, reason_code, properties=None):
+        global connected_since
         if reason_code == 0:
+            connected_since = now_utc()
             logger.info(f"Connected to Mosquitto Broker at {self.broker}")
             client.subscribe(MQTT_TOPIC_ROOT, qos=1)
             logger.info(f"Subscribed to topic pattern: {MQTT_TOPIC_ROOT}")
@@ -601,9 +652,13 @@ class MqttIngestorWorker:
         logger.warning(f"Disconnected from MQTT broker: reason_code={reason_code}")
 
     def on_message(self, client, userdata, message):
-        topic = message.topic
-        payload = message.payload
-        asyncio.run_coroutine_threadsafe(handle_message(topic, payload), self.loop)
+        handled = asyncio.run_coroutine_threadsafe(handle_message(message.topic, message.payload), self.loop)
+
+        def confirm(future):
+            if not future.cancelled() and future.exception() is None:
+                client.ack(message.mid, message.qos)
+
+        handled.add_done_callback(confirm)
 
     def start(self):
         while True:

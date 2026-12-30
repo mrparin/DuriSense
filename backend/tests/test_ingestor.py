@@ -1,15 +1,19 @@
 """Messages go through the real ingestor entry point, so a missing hook-up fails here."""
 
+import asyncio
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import importlib.util
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
+import asyncpg
 import pytest
 from sqlalchemy import select
+from sqlalchemy.exc import DBAPIError
 
 from app.db.session import SessionLocal
 from app.domains.alerts.models import AlertEvent
@@ -350,3 +354,111 @@ async def test_station_cannot_report_for_another_station_or_farm(client, ingesto
     await publish(ingestor, f"{mine['topic']}/weather", weather(None))
     async with SessionLocal() as db:
         assert str(await db.scalar(select(SensorReading.station_id))) == mine["station"]["id"]
+
+
+class Broker:
+    """Stands in for the connection: what was confirmed, and to which message."""
+
+    def __init__(self):
+        self.confirmed = []
+
+    def ack(self, mid, qos):
+        self.confirmed.append((mid, qos))
+
+
+def deliver(worker, broker, mid, topic, payload):
+    worker.on_message(broker, None, SimpleNamespace(topic=topic, payload=json.dumps(payload).encode(), mid=mid, qos=1))
+
+
+async def until(condition):
+    async with asyncio.timeout(10):
+        while not condition():
+            await asyncio.sleep(0.01)
+
+
+def temperature(value=30.0):
+    return {
+        "message_id": uuid4().hex, "observed_at": datetime.now(timezone.utc).isoformat(),
+        "readings": {"air_temperature": {"value": value, "unit": "degC"}},
+    }
+
+
+async def test_a_message_is_confirmed_only_after_it_is_stored(client, ingestor, monkeypatch):
+    farm, headers = await set_up_farm(client)
+    site = await add_station(client, headers, farm, "Plot", "A")
+    topic, broker = f"{site['topic']}/weather", Broker()
+    worker = ingestor.MqttIngestorWorker(asyncio.get_running_loop())
+    assert not worker.client._clean_session  # the broker keeps what arrives while we are away
+
+    tries = []
+
+    def away():
+        tries.append(1)
+        raise ConnectionRefusedError("the database restarts")
+
+    sessions = ingestor.SessionLocal
+    monkeypatch.setattr(ingestor, "DATABASE_RETRY_SECONDS", 0.01)
+    monkeypatch.setattr(ingestor, "SessionLocal", away)
+    first, second = temperature(31.0), temperature(32.0)
+    deliver(worker, broker, 1, topic, first)
+    deliver(worker, broker, 2, topic, second)
+    await until(lambda: len(tries) > 3)
+    assert broker.confirmed == []
+
+    monkeypatch.setattr(ingestor, "SessionLocal", sessions)
+    deliver(worker, broker, 1, topic, first)  # the broker sends it again after a new connection
+    await until(lambda: len(broker.confirmed) == 3)
+    assert broker.confirmed == [(1, 1), (2, 1), (1, 1)]
+    async with SessionLocal() as db:
+        stored = (await db.scalars(select(SensorReading.raw_value).order_by(SensorReading.raw_value))).all()
+    assert [float(value) for value in stored] == [31.0, 32.0]
+
+
+async def test_a_message_that_can_never_be_stored_does_not_hold_up_the_others(client, ingestor, monkeypatch):
+    farm, headers = await set_up_farm(client)
+    site = await add_station(client, headers, farm, "Plot", "A")
+    topic, broker = f"{site['topic']}/weather", Broker()
+    errors = []
+    monkeypatch.setattr(ingestor.logger, "exception", errors.append)
+    worker = ingestor.MqttIngestorWorker(asyncio.get_running_loop())
+    deliver(worker, broker, 1, topic, {**temperature(), "readings": {"air_temperature": {"value": "warm"}}})
+    deliver(worker, broker, 2, topic, temperature(32.0))
+    await until(lambda: len(broker.confirmed) == 2)
+    assert errors == [f"Failed to process message on {topic}"]
+    async with SessionLocal() as db:
+        assert [float(value) for value in await db.scalars(select(SensorReading.raw_value))] == [32.0]
+
+
+async def test_a_relay_report_that_waited_keeps_its_own_time(client, ingestor, monkeypatch, sent_relay_messages):
+    farm_id, headers, (ch1, *_) = await set_up_station(client)
+    await send(client, farm_id, ch1, headers)
+    base = sent_relay_messages[0][0].removesuffix("/command")
+    now = datetime.now(timezone.utc)
+    monkeypatch.setattr(ingestor, "connected_since", now)
+
+    async def last_report(device_time):
+        await publish(ingestor, f"{base}/state", {
+            "station_id": "WS-ZONEA-01", "observed_at": device_time.isoformat(),
+            "channels": [{"relay_channel": 1, "reported_state": "OFF"}],
+        })
+        return datetime.fromisoformat((await relay(client, farm_id, ch1))["last_ack_at"])
+
+    ten_minutes_ago = now - timedelta(minutes=10)
+    assert await last_report(ten_minutes_ago) == ten_minutes_ago
+    assert await last_report(now + timedelta(seconds=1)) >= now
+    assert await last_report(datetime(1970, 1, 1, tzinfo=timezone.utc)) >= now  # a clock that was never set
+
+
+@pytest.mark.parametrize("passes_by, error", [
+    (True, ConnectionRefusedError()),
+    (True, asyncpg.CannotConnectNowError("the database system is starting up")),
+    (True, asyncpg.TooManyConnectionsError("too many clients")),
+    (True, asyncpg.DiskFullError("no space left")),
+    (False, asyncpg.UniqueViolationError("duplicate key")),
+    (False, ValueError("no number")),
+])
+def test_only_a_database_that_is_away_is_waited_for(ingestor, passes_by, error):
+    assert ingestor.database_is_away(error) is passes_by
+    wrapped = Exception("asyncpg adapter")
+    wrapped.__cause__ = error
+    assert ingestor.database_is_away(DBAPIError("INSERT", {}, wrapped)) is passes_by

@@ -21,7 +21,8 @@ durian/{tenant_id}/{farm_id}/{plot_id}/{station_id}/relay/state
 - Subscribe ได้เฉพาะ relay command/config ที่อนุญาตภายใต้ station prefix ของตน
 - QoS 1 สำหรับ telemetry/command/ACK; retained ใช้กับ status/state snapshot ตามที่กำหนด
 - LWT ใช้ประกาศสถานะ offline
-- ข้อความเกิน 16 KB ถูกทิ้ง; รับได้ 500 สถานี และข้อความค้างส่ง 20 ข้อความต่อการเชื่อมต่อ; Mosquitto ไม่มีตัวจำกัดจำนวนข้อความต่อวินาที
+- ข้อความเกิน 16 KB ถูกทิ้ง; รับได้ 500 สถานี และส่งต่อครั้งละไม่เกิน 20 ข้อความที่ยังไม่ยืนยันต่อการเชื่อมต่อ; Mosquitto ไม่มีตัวจำกัดจำนวนข้อความต่อวินาที
+- Ingestor ใช้ session ถาวรและยืนยันหลังบันทึกแล้ว broker จึงเก็บข้อความ QoS 1 ไว้ให้ระหว่างที่ Ingestor หยุดทำงาน (สูงสุด 10,000 ข้อความ)
 - ส่วน `{plot_id}` ใน topic เป็นค่าใดก็ได้ในสิทธิ์ของสถานี เพื่อให้ย้ายแปลงได้โดยไม่ต้องออกรหัสใหม่ สถานีจึงควร subscribe ด้วย `durian/{tenant_id}/{farm_id}/+/{station_id}/relay/command`
 
 วิธีทำงานจริงอยู่ใน [services/mqtt-access](../../services/mqtt-access/README.md) และ [infrastructure](../../infrastructure/README.md)
