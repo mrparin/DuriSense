@@ -4,14 +4,15 @@ A farm that reports all day stores millions of readings a week, so they must nev
 Everything here runs on PostgreSQL and on SQLite, which the tests use.
 """
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Sequence
-from datetime import datetime, timezone
+from collections.abc import Awaitable, Callable, Iterable, Sequence
+from datetime import datetime, timedelta, timezone
 import math
+from typing import TypeVar
 from uuid import UUID
 
 from sqlalchemy import (
     BigInteger, ColumnElement, Integer, ScalarSelect, Select, Subquery, and_, case, cast, extract, func,
-    literal_column, select, union_all,
+    literal_column, or_, select, union_all,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -21,6 +22,10 @@ from app.domains.telemetry.derived import PAIR_SECONDS
 from app.domains.telemetry.models import (
     NORMAL_QUALITIES, SUMMARY_SECONDS, UNTRUSTED_QUALITIES, DeviceHealthHistory, ReadingSummary, SensorReading,
 )
+
+Found = TypeVar("Found")
+# How far back to look first for what a device sent last.
+RECENT = timedelta(days=28)
 
 
 class TooManyReadingsError(Exception):
@@ -171,18 +176,30 @@ async def station_spans(
     return spans
 
 
-def _newest_reading_at(device_column: str) -> ScalarSelect[datetime | None]:
-    """Looks at the last summary of a device only, so a device that has been silent for months costs no more."""
+def _newest_reading_at(device_column: str, since: datetime | None) -> ScalarSelect[datetime | None]:
+    """Looks at the last summary of a device only, so a device with many readings costs no more."""
+    def in_range(row) -> list[ColumnElement[bool]]:
+        return [] if since is None else [row.bucket >= math.floor(since.timestamp())]
+
     summary, any_summary = aliased(ReadingSummary), aliased(ReadingSummary)
     last_bucket = (
-        select(func.max(any_summary.bucket)).where(getattr(any_summary, device_column) == Device.id)
+        select(func.max(any_summary.bucket)).where(getattr(any_summary, device_column) == Device.id, *in_range(any_summary))
         .correlate(Device).scalar_subquery()
     )
     return (
         select(func.max(summary.last_at))
-        .where(getattr(summary, device_column) == Device.id, summary.bucket == last_bucket)
+        .where(getattr(summary, device_column) == Device.id, summary.bucket == last_bucket, *in_range(summary))
         .correlate(Device).scalar_subquery()
     )
+
+
+async def _recent_first(
+    find: Callable[[Sequence[UUID], datetime | None], Awaitable[dict[UUID, Found]]], device_ids: Sequence[UUID]
+) -> dict[UUID, Found]:
+    """Most devices sent something lately. Only for the others are the older parts of the table opened as well."""
+    found = await find(device_ids, datetime.now(timezone.utc) - RECENT)
+    silent = [device_id for device_id in device_ids if device_id not in found]
+    return {**found, **await find(silent, None)} if silent else found
 
 
 async def last_reading_times(db: AsyncSession, device_ids: Sequence[UUID]) -> dict[UUID, datetime]:
@@ -190,31 +207,40 @@ async def last_reading_times(db: AsyncSession, device_ids: Sequence[UUID]) -> di
 
     For a station this includes the readings of soil sensors that it passed on.
     """
-    if not device_ids:
-        return {}
-    newest = case(
-        (Device.kind == DeviceKind.SOIL_SENSOR, _newest_reading_at("sensor_id")),
-        else_=_newest_reading_at("station_id"),
-    )
-    rows = await db.execute(select(Device.id, newest).where(Device.id.in_(list(device_ids))))
-    return {device_id: as_utc(at) for device_id, at in rows if at is not None}
+    async def find(ids: Sequence[UUID], since: datetime | None) -> dict[UUID, datetime]:
+        newest = case(
+            (Device.kind == DeviceKind.SOIL_SENSOR, _newest_reading_at("sensor_id", since)),
+            else_=_newest_reading_at("station_id", since),
+        )
+        rows = await db.execute(select(Device.id, newest).where(Device.id.in_(list(ids))))
+        return {device_id: as_utc(at) for device_id, at in rows if at is not None}
+
+    return await _recent_first(find, device_ids) if device_ids else {}
 
 
 async def latest_health(db: AsyncSession, station_ids: Sequence[UUID]) -> dict[UUID, DeviceHealthHistory]:
     """The last battery and signal report of each station."""
-    if not station_ids:
+    report = DeviceHealthHistory
+
+    async def find_times(ids: Sequence[UUID], since: datetime | None) -> dict[UUID, tuple[UUID, datetime]]:
+        newest_at = (
+            select(func.max(report.recorded_at)).where(
+                report.tenant_id == Device.tenant_id, report.station_id == Device.id,
+                *([] if since is None else [report.recorded_at >= since]),
+            )
+            .correlate(Device).scalar_subquery()
+        )
+        rows = await db.execute(select(Device.id, Device.tenant_id, newest_at).where(Device.id.in_(list(ids))))
+        return {station_id: (tenant_id, at) for station_id, tenant_id, at in rows if at is not None}
+
+    found = await _recent_first(find_times, station_ids) if station_ids else {}
+    if not found:
         return {}
-    report = aliased(DeviceHealthHistory)
-    newest_id = (
-        select(report.id).where(report.tenant_id == Device.tenant_id, report.station_id == Device.id)
-        .order_by(report.recorded_at.desc()).limit(1)
-        .correlate(Device).scalar_subquery()
-    )
-    rows = await db.scalars(
-        select(DeviceHealthHistory).select_from(Device)
-        .join(DeviceHealthHistory, DeviceHealthHistory.id == newest_id)
-        .where(Device.id.in_(list(station_ids)))
-    )
+    # With the times known, only the parts of the table that hold these reports are opened.
+    rows = await db.scalars(select(report).where(or_(*(
+        and_(report.tenant_id == tenant_id, report.station_id == station_id, report.recorded_at == at)
+        for station_id, (tenant_id, at) in found.items()
+    ))).order_by(report.id))
     return {row.station_id: row for row in rows}
 
 
@@ -239,14 +265,17 @@ async def latest_readings(
     first, following, newest = aliased(SensorReading), aliased(SensorReading), aliased(SensorReading)
     keys = select(
         Device.id.label("device_id"),
-        select(func.min(first.metric_key)).where(*of_device(first, Device.id))
+        select(func.min(first.metric_key)).where(*of_device(first, Device.id), first.observed_at >= since)
         .correlate(Device).scalar_subquery().label("metric_key"),
     ).where(Device.id.in_(list(device_ids))).cte("device_metrics", recursive=True)
     keys = keys.union_all(
         select(
             keys.c.device_id,
             select(func.min(following.metric_key))
-            .where(*of_device(following, keys.c.device_id), following.metric_key > keys.c.metric_key)
+            .where(
+                *of_device(following, keys.c.device_id), following.metric_key > keys.c.metric_key,
+                following.observed_at >= since,
+            )
             .correlate(keys).scalar_subquery(),
         ).where(keys.c.metric_key.is_not(None))
     )
@@ -263,7 +292,9 @@ async def latest_readings(
     )
     rows = await db.execute(
         select(keys.c.device_id, SensorReading)
-        .join(SensorReading, and_(keys.c.metric_key.is_not(None), SensorReading.id == newest_id))
+        .join(SensorReading, and_(
+            keys.c.metric_key.is_not(None), SensorReading.id == newest_id, SensorReading.observed_at >= since,
+        ))
         .order_by(keys.c.device_id, keys.c.metric_key)
     )
     found: dict[UUID, list[SensorReading]] = {}

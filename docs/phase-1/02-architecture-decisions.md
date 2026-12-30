@@ -51,7 +51,7 @@ first-party web application และ Admin ต้อง revoke session ได�
 ข้อมูลผู้ใช้/สวน/สิทธิ์ใช้ relational tables และ telemetry ใช้ hypertables ในฐานเดียว
 เพื่อรักษา foreign key, transaction boundary และ query scope โดยไม่ใช้ InfluxDB หรือ Supabase
 
-> 30 ธันวาคม 2026: ระบบที่ใช้งานอยู่ยังเป็น PostgreSQL ปกติ ทดลอง TimescaleDB ในฐานข้อมูลแยกแล้ว ดู[ผลการทดลอง](./12-timescaledb-trial.md)
+> ก่อน 30 ธันวาคม 2026 ระบบใช้ PostgreSQL ปกติ ตอนนี้ใช้ TimescaleDB ตามที่กำหนดแล้ว ดู[ผลการทดลองและการเปลี่ยนระบบ](./12-timescaledb-trial.md)
 
 ## ADR-006: ใช้ Eclipse Mosquitto และ Production Schema 2.0
 

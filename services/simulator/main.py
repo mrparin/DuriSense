@@ -111,7 +111,10 @@ class DryingSoil:
         if sensor_id not in self.levels:
             # Goes on where it was before the simulator started again.
             newest = await db.scalar(
-                select(SensorReading.raw_value).where(SensorReading.sensor_id == sensor_id, SensorReading.metric_key == "soil_moisture")
+                select(SensorReading.raw_value).where(
+                    SensorReading.sensor_id == sensor_id, SensorReading.metric_key == "soil_moisture",
+                    SensorReading.observed_at > now - timedelta(days=28),
+                )
                 .order_by(SensorReading.observed_at.desc()).limit(1)
             )
             self.levels[sensor_id] = (self.USUAL if newest is None else float(newest), now)

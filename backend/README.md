@@ -24,8 +24,19 @@ One-time tokens are included in API responses only when
 docker compose --profile test run --rm api-test
 ```
 
-The test profile uses SQLite only as an isolated test database. PostgreSQL is the
+The test profile uses SQLite only as an isolated test database. PostgreSQL with TimescaleDB is the
 runtime database and all production schema changes are managed by Alembic.
+
+To run the same tests on TimescaleDB, with the tables made by the migrations:
+
+```powershell
+docker compose --profile test up -d db-test
+docker compose --profile test run --rm --no-deps -e DURISENSE_DATABASE_URL=postgresql+asyncpg://test:test@db-test:5432/test api-test
+docker compose --profile test rm -sf db-test
+```
+
+Do this after a change to a query on `sensor_readings`, `reading_summaries`, `device_health_history` or
+`raw_mqtt_messages`. Such a query needs a time range, or it opens every compressed part of the table.
 
 ## Provision an administrator
 

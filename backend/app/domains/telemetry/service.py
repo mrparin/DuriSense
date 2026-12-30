@@ -23,6 +23,7 @@ from app.domains.telemetry.models import (
     SUMMARY_SECONDS, UNTRUSTED_QUALITIES, DeviceHealthHistory, RawMqttMessage, SensorReading,
 )
 from app.domains.telemetry.queries import (
+    RECENT,
     TooManyReadingsError,
     air_pairs,
     as_utc,
@@ -673,6 +674,7 @@ async def get_admin_telemetry_overview(db: AsyncSession, user: User) -> AdminTel
     recent_quarantine = (await db.scalars(
         select(RawMqttMessage).where(
             RawMqttMessage.validation_status == "QUARANTINED",
+            RawMqttMessage.received_at >= now_utc() - RECENT,
         ).order_by(desc(RawMqttMessage.received_at)).limit(20)
     )).all()
 
@@ -840,13 +842,14 @@ async def get_device_health_detail(
     if device.plot_id:
         plot = await db.scalar(select(Plot).where(Plot.id == device.plot_id))
 
+    health = (await latest_health(db, [device_id])).get(device_id)
     history_records = (await db.scalars(
         select(DeviceHealthHistory).where(
             DeviceHealthHistory.tenant_id == device.tenant_id,
             DeviceHealthHistory.station_id == device_id,
+            DeviceHealthHistory.recorded_at >= as_utc(health.recorded_at) - RECENT,
         ).order_by(desc(DeviceHealthHistory.recorded_at)).limit(50)
-    )).all()
-    health = history_records[0] if history_records else None
+    )).all() if health else []
 
     last_reading = (await last_reading_times(db, [device_id])).get(device_id)
     last_seen = last_reading or (as_utc(health.recorded_at) if health else None)

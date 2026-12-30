@@ -31,6 +31,9 @@ test = [
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+# One event loop for all tests: connections to PostgreSQL cannot be moved to another one.
+asyncio_default_test_loop_scope = "session"
+asyncio_default_fixture_loop_scope = "session"
 testpaths = ["tests"]
 
 [tool.setuptools.packages.find]

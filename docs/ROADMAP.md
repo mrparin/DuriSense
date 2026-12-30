@@ -16,6 +16,7 @@
 
 | วันที่ | งาน | รายละเอียด |
 | --- | --- | --- |
+| 30 ธ.ค. 2026 | เปลี่ยนฐานข้อมูลเป็น TimescaleDB ตามแบบสถาปัตยกรรม ข้อมูลเซนเซอร์ที่เก่ากว่าราว 6 สัปดาห์ถูกบีบอัดเหลือราว 1 ใน 10 | [TimescaleDB](./phase-1/12-timescaledb-trial.md) |
 | 30 ธ.ค. 2026 | หน้าปั๊มน้ำบอกเวลาให้น้ำที่คำนวณตามระยะของต้น และขึ้นว่า "ยังไม่เคยแจ้งสถานะ" พร้อมล็อกการสั่งเปิด จนกว่ากล่องควบคุมจะแจ้งสถานะครั้งแรก | [Phase 3B ขั้นที่ 2 ข้อ 8](./phase-3/03-phase-3b-soil-moisture-forecast.md), [Phase 1E ข้อ 2.7](./phase-1/11-phase-1e-delivery.md) |
 | 30 ธ.ค. 2026 | เลือกได้แยกแต่ละแปลงว่าคนสั่งให้น้ำเองหรือให้ระบบสั่งปั๊ม แบบระบบสั่งใช้ได้เฉพาะสวนข้อมูลจำลอง และกลับเป็นคนสั่งเองเมื่อปั๊มไม่ตอบหรือดินไม่เปียก | [Phase 3B ขั้นที่ 2 ข้อ 8](./phase-3/03-phase-3b-soil-moisture-forecast.md) |
 | 30 ธ.ค. 2026 | แจ้งที่กระดิ่งและอีเมลเมื่อถึงเวลาให้น้ำ พร้อมจำนวนนาทีจากหัวจ่ายและระยะของต้น เพิ่มระยะกักโศกและชักนำตาดอก และหยุดแนะนำเมื่อค่าความชื้นดินผิดปกติ ระบบบอกคน ไม่สั่งปั๊มเอง | [Phase 3B ขั้นที่ 2 ข้อ 3.1, 4.1 และ 7](./phase-3/03-phase-3b-soil-moisture-forecast.md) |
@@ -124,7 +125,7 @@ Phase 1 จะถือว่าเสร็จเมื่อ vertical slice �
 
 - Eclipse Mosquitto 2.0 MQTT/TLS Broker (`8883` สำหรับสถานี, `8884` ภายใน) พร้อมรหัสผ่านและสิทธิ์รายสถานี และ Docker Compose Integration
 - Data Contracts สำหรับ WeatherPayloadV2, SoilPayloadV2 (7-in-1 NPK), DeviceStatusPayload และ Range Limits
-- Alembic migration `20260822_09_telemetry_hypertables` สำหรับ `sensor_readings`, `device_health_history`, `raw_mqtt_messages` เป็นตาราง PostgreSQL ปกติ แม้ชื่อไฟล์จะมีคำว่า hypertables
+- ตาราง `sensor_readings`, `device_health_history`, `raw_mqtt_messages` และ `reading_summaries` เป็น TimescaleDB hypertable ตั้งแต่ migration `20261230_30`
 - ตาราง `reading_summaries` เก็บค่าสรุปทุก 5 นาที ใช้กับกราฟและรายงานแทน continuous aggregate
 - MQTT Ingestor Engine พร้อม deduplication, validation, hardware calibration formula offset ($y = ax + b$), quarantine queue และ DB logging
 - Field Simulator Service จำลองสภาพอากาศตามวงรอบดวงอาทิตย์ และโพรบวัดดิน 7-in-1 ครบทุกแปลงสตรีมข้อมูลสดทุก 10 วินาที
@@ -199,13 +200,13 @@ Phase 1 จะถือว่าเสร็จเมื่อ vertical slice �
 | --- | --- |
 | 1B | หน้าดู `audit_logs` (มีการบันทึกแล้ว แต่ยังไม่มี API และหน้าจอ); การขอสำเนาหรือลบข้อมูลส่วนตัวตาม PDPA |
 | 1C | หน้าให้ผู้ดูแลระบบจัดการสวนและอุปกรณ์; วันครบกำหนดสอบเทียบครั้งถัดไป; ตั้งจำนวนเซนเซอร์ดินสูงสุดต่อสถานี |
-| 1D | TimescaleDB hypertable และ continuous aggregate; รับ Payload แบบ Legacy และ `2.0-batch` ที่ Ingestor (ตอนนี้แปลงใน Node-RED); SSE ([ADR-004](./phase-1/02-architecture-decisions.md) ให้ใช้การโหลดซ้ำแทนได้ หน้าเว็บโหลดใหม่ทุก 10 วินาที) |
+| 1D | รับ Payload แบบ Legacy และ `2.0-batch` ที่ Ingestor (ตอนนี้แปลงใน Node-RED); SSE ([ADR-004](./phase-1/02-architecture-decisions.md) ให้ใช้การโหลดซ้ำแทนได้ หน้าเว็บโหลดใหม่ทุก 10 วินาที) |
 | 1E | ทดสอบกับบอร์ดรีเลย์จริง; ชนิดหน้าสัมผัส `NO`/`NC` และสถานะหลังไฟดับของแต่ละช่อง |
 | 2A | เตือนเมื่อแบตเตอรี่ต่ำ (ค่าแบตเตอรี่แสดงในหน้าอุปกรณ์แล้ว); LINE และ SMS อยู่นอกขอบเขตรอบแรก |
 | 3A | ข้อความขอความยินยอมที่ผ่านการตรวจด้าน PDPA และจริยธรรม |
 | 3B | หักน้ำฝนจากคำแนะนำให้น้ำ, เกณฑ์ให้น้ำที่ระบบหาเอง, ET0 และให้ระบบสั่งปั๊มกับบอร์ดจริง ([เงื่อนไข](./phase-3/03-phase-3b-soil-moisture-forecast.md)) |
 
-ทดลอง TimescaleDB ในฐานข้อมูลแยกแล้วเมื่อ 30 ธันวาคม 2026 ข้อมูลเก่าเล็กลงราว 10 เท่า แต่ต้องแก้คำสั่งค้นหาก่อน รอตัดสินใจว่าจะเปลี่ยนเมื่อไร ([ผลการทดลอง](./phase-1/12-timescaledb-trial.md))
+Continuous aggregate ใช้ตาราง `reading_summaries` แทน เพราะบันทึกพร้อมค่าดิบในขั้นเดียวกัน ([เหตุผล](./phase-1/12-timescaledb-trial.md))
 
 ### ก่อนติดตั้งบน server จริง
 

@@ -1,6 +1,6 @@
 # Infrastructure
 
-ค่าตั้งของ Mosquitto และการสำรองข้อมูล ส่วน Nginx และชุดติดตั้งบน server จริงยังไม่มี
+ค่าตั้งของ Mosquitto ฐานข้อมูล และการสำรองข้อมูล ส่วน Nginx และชุดติดตั้งบน server จริงยังไม่มี
 
 ## Mosquitto
 
@@ -22,6 +22,35 @@
 4. simulator จะหยุดจำลองทั้งสวนที่สถานีนั้นอยู่ ส่วนสวนอื่นยังจำลองต่อ ถ้ายังไม่เคยมีค่าจากบอร์ดเข้ามา กด "ยกเลิกรหัส" แล้วสวนจะกลับมาจำลอง
 
 บอร์ดต้องตั้งเวลาให้ถูกต้อง (NTP) ก่อนเชื่อมต่อ เพราะการตรวจใบรับรองใช้เวลาปัจจุบัน
+
+## ฐานข้อมูล
+
+ใช้ PostgreSQL 17 ที่มี TimescaleDB 2.32.3 เก็บข้อมูลทั้งหมดในฐานเดียว ค่าจากเซนเซอร์แบ่งเก็บเป็นช่วงละ 28 วัน
+และระบบบีบอัดช่วงที่จบไปแล้วเกิน 14 วันเองวันละ 1-2 ครั้ง ผลการทดสอบอยู่ใน [TimescaleDB](../docs/phase-1/12-timescaledb-trial.md)
+
+- **ห้ามเปลี่ยนรุ่นของ image `db` โดยไม่เตรียมการ** ข้อมูลสำรองกู้คืนได้เฉพาะด้วย TimescaleDB รุ่นเดียวกับตอนสำรอง
+- เมื่อเปลี่ยนรุ่น ให้สำรองก่อน เปลี่ยนเลขรุ่นใน `docker-compose.yml` สั่ง `docker compose up -d db db-backup`
+  แล้วสั่งบรรทัดล่างนี้ จากนั้นสำรองใหม่ทันที
+
+  ```bash
+  docker compose exec db sh -c 'psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "ALTER EXTENSION timescaledb UPDATE"'
+  ```
+
+### เปลี่ยนจาก PostgreSQL ปกติ
+
+เครื่องที่ติดตั้งก่อน 30 ธันวาคม 2026 ใช้ `postgres:17.6-alpine` อยู่ ใช้ volume เดิมต่อได้ ระหว่างแปลงจะบันทึกค่าใหม่ไม่ได้
+ข้อมูล 2.5 ล้านค่าใช้เวลาไม่ถึง 2 นาที
+
+```bash
+docker compose exec db-backup bash /backup.sh now              # สำรองก่อน
+docker compose stop api mqtt-ingestor simulator mqtt-access db-backup
+docker compose up -d db                                        # เปิดข้อมูลเดิมด้วย image ใหม่
+docker compose run --rm --no-deps api alembic upgrade head     # แปลงตาราง
+docker compose up -d
+```
+
+ถ้าต้องการกลับไปใช้ตารางปกติ ให้หยุดบริการชุดเดียวกัน แล้วสั่ง `alembic downgrade 20261230_29`
+ค่าที่บันทึกหลังเปลี่ยนจะยังอยู่ครบ จากนั้นต้องใช้โค้ดรุ่นก่อนเปลี่ยนด้วย
 
 ## สำรองและกู้คืนข้อมูล
 

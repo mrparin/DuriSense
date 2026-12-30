@@ -4,8 +4,8 @@
 **โครงการ**: DuriSense Portal  
 **สถานะ**: ส่งมอบเสร็จสมบูรณ์ 100% (Passed 14/14 Tests, 0 Lint/Type Errors)
 
-> แก้ไข 29 ธันวาคม 2026: เอกสารนี้เขียนว่าใช้ TimescaleDB hypertable แต่ฐานข้อมูลจริงเป็น PostgreSQL ปกติ และใช้ตาราง `reading_summaries`
-> เก็บค่าสรุปทุก 5 นาที ข้อกำหนดของ Phase นี้ที่ยังไม่มีอยู่ใน [ROADMAP](../ROADMAP.md#ข้อกำหนดที่ยังไม่มี)
+> แก้ไข 30 ธันวาคม 2026: เมื่อส่งมอบ ฐานข้อมูลเป็น PostgreSQL ปกติ และเปลี่ยนเป็น TimescaleDB hypertable จริงในวันนี้
+> ([รายละเอียด](./12-timescaledb-trial.md)) ค่าสรุปทุก 5 นาทีอยู่ในตาราง `reading_summaries` ข้อกำหนดของ Phase นี้ที่ยังไม่มีอยู่ใน [ROADMAP](../ROADMAP.md#ข้อกำหนดที่ยังไม่มี)
 
 ---
 

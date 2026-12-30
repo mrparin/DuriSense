@@ -21,6 +21,9 @@ SUMMARY_SECONDS = 300
 SUMMARY_KEY = ("farm_id", "bucket", "station_id", "sensor_id", "metric_key", "plot_id")
 
 
+# The four tables below are TimescaleDB hypertables in PostgreSQL: stored in parts of 28 days, the old ones compressed.
+# The time is in their primary key because every unique index of a hypertable needs it. Always give a query a time range,
+# or it has to open every part: seconds instead of milliseconds. See docs/phase-1/12-timescaledb-trial.md.
 class SensorReading(IdMixin, TimestampMixin, Base):
     __tablename__ = "sensor_readings"
 
@@ -39,7 +42,7 @@ class SensorReading(IdMixin, TimestampMixin, Base):
     unit: Mapped[str] = mapped_column(String(32))
     quality: Mapped[str] = mapped_column(String(32), default="valid")  # valid, degraded, suspect, out_of_bounds, missing, error
 
-    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True, index=True)
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     message_id: Mapped[str | None] = mapped_column(String(64), index=True)
 
@@ -72,7 +75,7 @@ class ReadingSummary(IdMixin, Base):
     sensor_id: Mapped[UUID | None]
     metric_key: Mapped[str] = mapped_column(String(64))
     unit: Mapped[str] = mapped_column(String(32))
-    bucket: Mapped[int] = mapped_column(BigInteger)  # epoch second (UTC) at which the five minutes begin
+    bucket: Mapped[int] = mapped_column(BigInteger, primary_key=True)  # epoch second (UTC) at which the five minutes begin
 
     readings: Mapped[int] = mapped_column(Integer)
     normal_count: Mapped[int] = mapped_column(Integer)  # readings with a value and a quality in NORMAL_QUALITIES
@@ -170,7 +173,7 @@ class DeviceHealthHistory(IdMixin, TimestampMixin, Base):
     firmware_version: Mapped[str | None] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(String(32), default="ONLINE")  # ONLINE, OFFLINE, DEGRADED
 
-    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True, index=True)
 
     __table_args__ = (
         Index("ix_health_station_time", "tenant_id", "station_id", "recorded_at"),
@@ -188,7 +191,7 @@ class RawMqttMessage(IdMixin, TimestampMixin, Base):
     payload: Mapped[dict] = mapped_column(JSON)
     validation_status: Mapped[str] = mapped_column(String(32), index=True)  # VALID, QUARANTINED, DUPLICATE
     quarantine_reason: Mapped[str | None] = mapped_column(Text)
-    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True, index=True)
 
     __table_args__ = (
         Index("ix_raw_mqtt_status_time", "validation_status", "received_at"),

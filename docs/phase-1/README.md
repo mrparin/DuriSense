@@ -25,7 +25,7 @@
 9. [Phase 1C Delivery](./09-phase-1c-progress.md)
 10. [Phase 1D Delivery](./10-phase-1d-delivery.md)
 11. [Phase 1E Delivery](./11-phase-1e-delivery.md)
-12. [ผลการทดลองใช้ TimescaleDB](./12-timescaledb-trial.md)
+12. [TimescaleDB: ผลการทดลองและการเปลี่ยนระบบ](./12-timescaledb-trial.md)
 
 ## สถานะ
 

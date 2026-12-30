@@ -93,8 +93,19 @@ remove_old() {
 }
 
 fill_database() {
-  pg_restore --exit-on-error --no-owner --no-privileges --jobs=2 --dbname="$PGDATABASE" "$1/database.dump"
+  local restore=(pg_restore --exit-on-error --no-owner --no-privileges --dbname="$PGDATABASE" "$1/database.dump")
+  # Backups from before TimescaleDB do not have it in them.
+  if ! pg_restore --list "$1/database.dump" | grep ' EXTENSION - timescaledb ' > /dev/null; then
+    "${restore[@]}" --jobs=2
+    return
+  fi
+  # Its background jobs have to wait, and its own tables must come in order, so without --jobs.
+  run_sql -c "CREATE EXTENSION IF NOT EXISTS timescaledb" -c "SELECT timescaledb_pre_restore()" &&
+    "${restore[@]}" &&
+    run_sql -c "SELECT timescaledb_post_restore()"
 }
+
+run_sql() { psql --no-psqlrc --quiet --set ON_ERROR_STOP=1 "$@" > /dev/null; }
 
 compare_rows() {
   psql --no-psqlrc --quiet --tuples-only --no-align --set ON_ERROR_STOP=1 <<< "$COUNT_ROWS" | diff "$1/rows.txt" -
@@ -111,15 +122,17 @@ test_backup() (
   rm -rf "$TEST_DATA"
   mkdir -p "$TEST_DATA/socket"
   chown -R postgres "$TEST_DATA"
-  gosu postgres initdb --pgdata="$TEST_DATA/data" --username=postgres --encoding=UTF8 --locale=C --auth=trust \
+  # The same user name as in the real database: the jobs of TimescaleDB belong to it.
+  gosu postgres initdb --pgdata="$TEST_DATA/data" --username="$PGUSER" --encoding=UTF8 --locale=C --auth=trust \
     > "$TEST_DATA/initdb.log" 2>&1 || { cat "$TEST_DATA/initdb.log"; fail "could not create the test database"; }
   # Reachable through a file inside this container only.
-  export PGHOST=$TEST_DATA/socket PGPORT=5432 PGUSER=postgres PGDATABASE=postgres
+  export PGHOST=$TEST_DATA/socket PGPORT=5432 PGDATABASE=postgres
   unset PGPASSWORD
   trap 'gosu postgres pg_ctl --pgdata="$TEST_DATA/data" --mode=immediate stop > /dev/null 2>&1 || true; rm -rf "$TEST_DATA"' EXIT
   gosu postgres pg_ctl --pgdata="$TEST_DATA/data" --wait --log="$TEST_DATA/log" --options="-c listen_addresses='' \
     -c unix_socket_directories=$TEST_DATA/socket -c fsync=off -c full_page_writes=off -c wal_level=minimal \
-    -c max_wal_senders=0 -c max_wal_size=4GB -c maintenance_work_mem=256MB" start > /dev/null || { cat "$TEST_DATA/log"; fail "could not start the test database"; }
+    -c max_wal_senders=0 -c shared_preload_libraries=timescaledb -c timescaledb.telemetry_level=off \
+    -c max_locks_per_transaction=256 -c max_wal_size=4GB -c maintenance_work_mem=256MB" start > /dev/null || { cat "$TEST_DATA/log"; fail "could not start the test database"; }
   fill_database "$dir" || fail "backup $1 could not be restored"
   compare_rows "$dir" || fail "backup $1 does not contain all rows"
   log "Backup $1 was restored in full: $(wc -l < "$dir/rows.txt") tables, $(row_total "$dir/rows.txt") rows," \

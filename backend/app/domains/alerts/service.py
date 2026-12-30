@@ -577,8 +577,9 @@ async def _breach_lasted(
         return True
     window_start = observed_at - timedelta(seconds=rule.duration_seconds)
     readings = _trusted_readings(source, metric_key)
+    # A value from more than a week before says nothing about the time just before the window.
     before_window = await db.scalar(
-        readings.where(SensorReading.observed_at <= window_start)
+        readings.where(SensorReading.observed_at <= window_start, SensorReading.observed_at > window_start - timedelta(days=7))
         .order_by(desc(SensorReading.observed_at)).limit(1)
     )
     if before_window is None or not is_breach(rule, before_window.normalized_value):

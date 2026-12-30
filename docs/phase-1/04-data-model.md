@@ -78,9 +78,9 @@ Index หลัก:
 - `(tenant_id, plot_id, observed_at DESC)`
 - `(farm_id, observed_at)`
 
-Continuous aggregates เริ่มต้น: 5 นาที, 1 ชั่วโมง และ 1 วัน ปัจจุบันยังไม่ใช้ TimescaleDB จึงเก็บค่าสรุป 5 นาที
-ในตาราง `reading_summaries` และรวมเป็นช่วงที่ยาวขึ้นตอนอ่าน โดยค่า retention/compression
-ยังไม่กำหนดถาวรจนกว่าจะทราบโหลดและนโยบายวิจัย
+ค่าสรุปทุก 5 นาทีเก็บในตาราง `reading_summaries` แทน continuous aggregate และรวมเป็นช่วงที่ยาวขึ้นตอนอ่าน
+ตารางในหัวข้อนี้และ `reading_summaries` แบ่งเป็นช่วงละ 28 วัน และบีบอัดเมื่อช่วงจบไปแล้ว 14 วัน
+([รายละเอียด](./12-timescaledb-trial.md)) ส่วนอายุการเก็บข้อมูลยังไม่กำหนดจนกว่าจะทราบนโยบายวิจัย
 
 ### `device_health_history`
 

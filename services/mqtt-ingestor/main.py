@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import logging
 import os
@@ -210,10 +210,15 @@ async def process_mqtt_message(topic: str, payload_raw: bytes):
         from app.domains.registry.models import CalibrationRecord, DeviceKind, SensorAssignment
         from app.domains.telemetry.models import DeviceHealthHistory, RawMqttMessage, SensorReading
 
-        # Check deduplication
+        # A message that is sent again has the same time as well. With the time, only one part of the table is searched.
+        observed_at = parse_datetime(payload.get("observed_at"))
         if message_id:
+            same_time = (
+                SensorReading.observed_at == observed_at if payload.get("observed_at")
+                else SensorReading.observed_at > received_at - timedelta(days=1)
+            )
             dup = await db.scalar(
-                select(SensorReading.id).where(SensorReading.message_id == message_id).limit(1)
+                select(SensorReading.id).where(SensorReading.message_id == message_id, same_time).limit(1)
             )
             if dup:
                 logger.info(f"Duplicate message_id {message_id} on {topic} ignored.")
@@ -246,7 +251,6 @@ async def process_mqtt_message(topic: str, payload_raw: bytes):
         tenant_id = station.tenant_id
         farm_id = station.farm_id
         plot_id = station.plot_id
-        observed_at = parse_datetime(payload.get("observed_at"))
 
         # Process Status Payload
         if msg_type == "status":

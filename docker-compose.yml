@@ -9,7 +9,12 @@ services:
     security_opt: ["no-new-privileges:true"]
 
   db:
-    image: postgres:17.6-alpine
+    # A backup can only be restored with the same TimescaleDB version, so change the version here on purpose only.
+    image: &database-image timescale/timescaledb:2.32.3-pg17
+    # jit and plan_cache_mode: without them, queries over many parts of a table take seconds instead of milliseconds.
+    command: >-
+      postgres -c shared_preload_libraries=timescaledb -c timescaledb.telemetry_level=off
+      -c max_locks_per_transaction=256 -c jit=off -c plan_cache_mode=force_custom_plan
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-durisense}
       POSTGRES_USER: ${POSTGRES_USER:-durisense}
@@ -26,7 +31,7 @@ services:
 
   # A backup of the database and the broker's certificate authority every day, tested every week.
   db-backup: &db-backup
-    image: postgres:17.6-alpine
+    image: *database-image
     entrypoint: ["bash", "/backup.sh"]
     command: ["run"]
     environment:
@@ -201,6 +206,20 @@ services:
       mosquitto:
         condition: service_started
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+
+  # An empty database in memory, to run the tests on TimescaleDB instead of SQLite. See backend/README.md.
+  db-test:
+    profiles: ["test"]
+    image: *database-image
+    command: >-
+      postgres -c shared_preload_libraries=timescaledb -c timescaledb.telemetry_level=off -c fsync=off
+      -c max_locks_per_transaction=256 -c jit=off -c plan_cache_mode=force_custom_plan
+    environment:
+      POSTGRES_USER: test
+      POSTGRES_PASSWORD: test
+    tmpfs: ["/var/lib/postgresql/data"]
+    networks: [app_net]
     security_opt: ["no-new-privileges:true"]
 
   api-test:
