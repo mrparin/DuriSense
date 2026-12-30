@@ -93,7 +93,7 @@ class AlertEvent(Base):
     relay_channel_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("relay_channels.id", ondelete="SET NULL"), nullable=True, index=True
     )
-    watering_notice: Mapped[str | None] = mapped_column(String(24))  # see telemetry/watering_alerts.py
+    watering_notice: Mapped[str | None] = mapped_column(String(24))  # see telemetry/watering_alerts.py and auto_watering.py
     station_id: Mapped[UUID | None] = mapped_column(ForeignKey("devices.id", ondelete="SET NULL"), nullable=True, index=True)
     # Device that measured the value: a soil sensor, or the station itself.
     source_device_id: Mapped[UUID | None] = mapped_column(ForeignKey("devices.id", ondelete="SET NULL"), nullable=True, index=True)

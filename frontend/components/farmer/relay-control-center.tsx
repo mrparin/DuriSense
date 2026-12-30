@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RelaySchedules, type RelaySchedule } from "@/components/farmer/relay-schedules";
+import { WateringModes } from "@/components/farmer/watering-modes";
 import { ApiError, apiFetch } from "@/lib/api";
 import { farmLabel, farmToOpen, rememberFarm } from "@/lib/farms";
 
@@ -610,6 +611,18 @@ export function RelayControlCenter() {
         </div>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: "1.75rem" }}>
+          <WateringModes
+            key={farmId}
+            farmId={farmId}
+            timeZone={farms.find((farm) => farm.id === farmId)?.timezone ?? "Asia/Bangkok"}
+            channels={channels}
+            onChanged={(title, message) => {
+              addToast("success", title, message);
+              loadRelayChannels();
+            }}
+            onError={(message) => addToast("error", "เปลี่ยนไม่สำเร็จ", message)}
+          />
+
           {/* Grouped by Plot / Zone / Station */}
           {groupedChannels.map((grp) => {
             const activeCount = grp.channels.filter((c) => c.state_confirmed && c.reported_state === "ON").length;

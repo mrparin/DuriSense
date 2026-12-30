@@ -69,7 +69,7 @@ async def test_made_up_values_never_enter_a_farm_with_a_real_board(client, simul
     async def simulate():
         """The farms that got made-up values, and those shown as simulated."""
         sent.clear()
-        await simulator.simulate_iteration(connected, 1)
+        await simulator.simulate_iteration(connected, 1, simulator.DryingSoil())
         farms = (await client.get("/api/v1/farms")).json()
         assert [(await client.get(f"/api/v1/farms/{farm['id']}")).json()["simulated"] for farm in farms] == [f["simulated"] for f in farms]
         return {topic.split("/")[2] for topic in sent}, {farm["id"] for farm in farms if farm["simulated"]}

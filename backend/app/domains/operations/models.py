@@ -85,6 +85,45 @@ class RelaySchedule(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc, nullable=False)
 
 
+class AutoRunState(str, enum.Enum):
+    """How far the last watering by the system got."""
+
+    OPENING = "OPENING"  # the pump has not answered yet
+    SOAKING = "SOAKING"  # the pump did open, and the soil has to get wet
+    WETTED = "WETTED"
+    FAILED = "FAILED"
+    LEFT = "LEFT"  # a person took over
+
+
+class AutoWatering(Base):
+    """Lets the system order the pump of a plot. A plot without a row, or with `enabled` off, is watered by people."""
+
+    __tablename__ = "auto_waterings"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    farm_id: Mapped[UUID] = mapped_column(ForeignKey("farms.id", ondelete="CASCADE"), nullable=False, index=True)
+    plot_id: Mapped[UUID] = mapped_column(ForeignKey("plots.id", ondelete="CASCADE"), nullable=False, index=True, unique=True)
+    channel_id: Mapped[UUID] = mapped_column(ForeignKey("relay_channels.id", ondelete="CASCADE"), nullable=False, index=True)
+    max_minutes: Mapped[int] = mapped_column(Integer, nullable=False)  # for one run, and there is one run a day
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # Set when the system gave the plot back to people, and not when a person switched it off.
+    stop_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    stopped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_run_command_id: Mapped[UUID | None] = mapped_column(ForeignKey("relay_commands.id", ondelete="SET NULL"), nullable=True, index=True)
+    last_run_state: Mapped[str | None] = mapped_column(String(16), nullable=True)  # AutoRunState
+    last_run_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_run_from_pct: Mapped[float | None] = mapped_column(nullable=True)  # soil moisture before and after
+    last_run_to_pct: Mapped[float | None] = mapped_column(nullable=True)
+
+    # The person behind the commands the system sends.
+    updated_by_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc, nullable=False)
+
+
 class RelayCommand(Base):
     __tablename__ = "relay_commands"
 

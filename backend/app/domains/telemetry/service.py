@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.timezones import resolve_tz, utc_offset_seconds
 from app.domains.alerts.models import AlertEvent, AlertRule, AlertSeverity, AlertState
 from app.domains.identity.models import RoleCode, User
-from app.domains.operations.models import RelayChannel, RelaySchedule
+from app.domains.operations.models import AutoWatering, RelayChannel, RelaySchedule
 from app.domains.registry.access import check_farm_access
 from app.domains.registry.models import (
     CalibratedMetric, CalibrationRecord, Device, DeviceKind, DeviceStatus, Farm, GrowthStage, Plot,
@@ -560,6 +560,9 @@ async def soil_moisture_forecasts(db: AsyncSession, farm: Farm, now: datetime) -
     schedules_of = await _pump_schedules_on(
         db, [plot.id for plot in plots.values() if plot.growth_stage in WITHOUT_USUAL_WATERING]
     )
+    auto_plots = set(await db.scalars(
+        select(AutoWatering.plot_id).where(AutoWatering.farm_id == farm_id, AutoWatering.enabled.is_(True))
+    ))
     vpd_of = await _daytime_vpd(db, farm, now) if sensors else {}
     sensor_ids = [sensor.id for sensor in sensors]
     newest = await last_reading_times(db, sensor_ids)
@@ -584,6 +587,7 @@ async def soil_moisture_forecasts(db: AsyncSession, farm: Farm, now: datetime) -
             resolve_tz(farm.timezone),
         ))
         results[-1].pump_schedules_on = schedules_of.get(sensor.plot_id, 0)
+        results[-1].auto_watering = sensor.plot_id in auto_plots
     return results
 
 

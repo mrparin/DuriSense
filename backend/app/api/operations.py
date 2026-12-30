@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_db
 from app.api.dependencies import AuthContext, csrf_protected, current_auth
 from app.domains.identity.service import audit
-from app.domains.operations import service
+from app.domains.operations import service, watering_modes
 from app.domains.operations.schemas import (
     DispatchRelayCommandRequest,
     FarmActivityCreate,
@@ -16,6 +16,8 @@ from app.domains.operations.schemas import (
     RelayCommandResponse,
     RelayScheduleResponse,
     RelayScheduleWrite,
+    WateringModesResponse,
+    WateringModeWrite,
 )
 from app.api.errors import APIError
 
@@ -164,6 +166,54 @@ async def delete_relay_schedule(
     )
     await db.commit()
     return None
+
+
+@router.get("/farms/{farm_id}/watering-modes", response_model=WateringModesResponse)
+async def get_watering_modes(
+    farm_id: UUID = Path(...),
+    db: AsyncSession = Depends(get_db),
+    auth: AuthContext = Depends(current_auth),
+):
+    modes = await watering_modes.get_watering_modes(db, farm_id, auth.user)
+    if modes is None:
+        raise APIError(404, "FARM_NOT_FOUND", "Farm not found or access denied")
+    return modes
+
+
+@router.put("/farms/{farm_id}/plots/{plot_id}/watering-mode", response_model=WateringModesResponse)
+async def save_watering_mode(
+    request: Request,
+    farm_id: UUID = Path(...),
+    plot_id: UUID = Path(...),
+    req: WateringModeWrite = ...,
+    db: AsyncSession = Depends(get_db),
+    auth: AuthContext = Depends(csrf_protected),
+):
+    saved = await watering_modes.save_watering_mode(db, farm_id, plot_id, req, auth.user)
+    if saved is None:
+        raise APIError(404, "FARM_NOT_FOUND", "Farm not found or access denied")
+    await audit(
+        db,
+        request.state.request_id,
+        "operations.watering_mode_changed",
+        "plot",
+        plot_id,
+        actor_id=auth.user.id,
+        tenant_id=saved.farm.tenant_id,
+        detail={"farm_id": str(farm_id), **req.model_dump(mode="json")},
+    )
+    await db.commit()
+    if saved.still_open:
+        try:
+            issued = await service.issue_relay_command(
+                db, farm_id, saved.still_open, DispatchRelayCommandRequest(target_state="OFF"), auth.user
+            )
+            await db.commit()
+            await service.send_relay_command(db, issued)
+        except APIError:
+            # The order to open is seconds old and still waits for its answer. The pump closes by itself, and the page shows it.
+            await db.rollback()
+    return await watering_modes.get_watering_modes(db, farm_id, auth.user)
 
 
 @router.get("/farms/{farm_id}/activities", response_model=list[FarmActivityResponse])

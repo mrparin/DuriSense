@@ -154,6 +154,7 @@ class SoilMoistureForecast(BaseModel):
     stage_days_from: datetime | None = None
     # Pump times that are switched on for the plot, told while they would spoil the stage.
     pump_schedules_on: int = 0
+    auto_watering: bool = False  # the system orders the pump of this plot by itself
     hours_measured: int = 0
     hours_needed: int
     track_record: ForecastTrackRecord | None = None

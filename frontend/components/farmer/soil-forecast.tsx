@@ -50,6 +50,7 @@ type SensorForecast = {
   growth_stage_since: string | null;
   stage_days_from: string | null;
   pump_schedules_on: number;
+  auto_watering: boolean;
   hours_measured: number;
   hours_needed: number;
   track_record: {
@@ -411,7 +412,9 @@ function SensorCard({ sensor, acidity, airNow, airHours }: { sensor: SensorForec
           )}
           {airReason && <span>{airReason}</span>}
           {howLong && <span>{howLong}</span>}
-          {(sensor.advice === "WATER_NOW" || sensor.advice === "FIRST_WATERING") && <span>ตรวจดินจริงก่อนเปิดน้ำ ระบบไม่ได้สั่งปั๊มให้</span>}
+          {sensor.auto_watering && sensor.advice === "WATER_NOW"
+            ? <span>แปลงนี้ให้ระบบสั่งปั๊มเอง <Link href="/relays">ดูว่าให้น้ำแล้วหรือยัง</Link></span>
+            : (sensor.advice === "WATER_NOW" || sensor.advice === "FIRST_WATERING") && <span>ตรวจดินจริงก่อนเปิดน้ำ ระบบไม่ได้สั่งปั๊มให้</span>}
           {sensor.confidence === "LOW" && <span>ที่ผ่านมาพยากรณ์ของเซนเซอร์ตัวนี้ยังไม่แม่น ควรตรวจดินจริงประกอบ</span>}
         </div>
       </div>

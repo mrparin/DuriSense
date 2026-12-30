@@ -45,7 +45,7 @@ function describeLength(start: string, end: string): string {
   return [hours > 0 && `${hours} ชม.`, minutes > 0 && `${minutes} นาที`].filter(Boolean).join(" ");
 }
 
-function formatMoment(iso: string, timeZone: string): string {
+export function formatMoment(iso: string, timeZone: string): string {
   const calendarDay = (date: Date) => date.toLocaleDateString("en-CA", { timeZone });
   const at = new Date(iso);
   const day = [

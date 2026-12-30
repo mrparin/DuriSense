@@ -3099,6 +3099,41 @@ h3 {
   }
 }
 
+/* Who waters a plot */
+.watering-modes { display: grid; gap: var(--space-3); padding: 1.25rem 1.5rem; border: 1px solid var(--line-strong); border-radius: 14px; background: #fff; font-size: 14px; }
+.watering-modes header { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: var(--space-2); }
+.watering-modes header svg { width: 24px; height: 24px; color: var(--brand-700); }
+.watering-modes h2 { margin: 0 0 4px; font-size: 1.25rem; }
+.watering-modes p { max-width: 80ch; margin: 0; color: var(--ink-600); overflow-wrap: anywhere; }
+.watering-modes p.is-problem { color: var(--danger); font-weight: 600; }
+.watering-modes > .watering-modes__note { max-width: none; padding: 10px 12px; border: 1px solid #a8cee6; border-radius: var(--radius-sm); background: var(--info-soft); color: var(--info); }
+.watering-mode { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--line); }
+.watering-mode > :not(.watering-mode__plot, .watering-mode__choice, .watering-mode__fixed) { grid-column: 1 / -1; }
+.watering-mode__plot { min-width: 0; overflow-wrap: anywhere; }
+.watering-mode__plot strong { display: block; color: var(--ink-950); font-size: 16px; }
+.watering-mode__plot span { color: var(--ink-600); }
+.watering-mode__choice { display: grid; grid-template-columns: repeat(2, minmax(104px, 1fr)); overflow: hidden; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); }
+.watering-mode__choice button { min-height: 44px; padding: 6px 12px; border: 0; background: #fff; color: var(--ink-700); cursor: pointer; font-weight: 700; }
+.watering-mode__choice button[aria-pressed="true"] { background: var(--brand-700); color: #fff; }
+.watering-mode__choice button[aria-expanded="true"][aria-pressed="false"] { background: var(--brand-50, #e9f5ee); color: var(--brand-800); }
+.watering-mode__choice button:disabled { background: var(--canvas-soft); color: var(--ink-600); cursor: not-allowed; }
+.watering-mode__choice button:focus-visible { outline-offset: -3px; }
+.watering-mode__fixed { color: var(--ink-950); font-weight: 700; }
+.watering-mode > p button { min-height: 32px; padding: 0; border: 0; background: transparent; color: var(--brand-700); cursor: pointer; font-weight: 700; text-decoration: underline; }
+.watering-mode a { color: var(--brand-700); font-weight: 700; text-decoration: underline; }
+.watering-mode__stopped { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 8px; padding: 10px 12px; border: 1px solid #e9c46a; border-radius: var(--radius-sm); background: var(--warning-soft); color: var(--warning); }
+.watering-mode__stopped svg { width: 20px; height: 20px; }
+.watering-mode__stopped strong { display: block; }
+.watering-mode__form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: var(--space-3) var(--space-4); margin-top: 4px; padding: var(--space-4); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--canvas-soft); }
+.watering-mode__form > p, .watering-mode__actions { grid-column: 1 / -1; }
+.watering-mode__form .form-field { min-width: 0; align-content: start; }
+.watering-mode__form select { width: 100%; min-width: 0; }
+.watering-mode__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 560px) {
+  .watering-modes { padding: 1rem; }
+  .watering-mode { grid-template-columns: minmax(0, 1fr); }
+}
+
 /* Relay schedules */
 .relay-schedules { display: grid; gap: 8px; margin-bottom: 14px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px; }
 .relay-schedules header { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; }

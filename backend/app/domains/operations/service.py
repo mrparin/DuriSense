@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.errors import APIError
 from app.core.timezones import resolve_tz
 from app.domains.identity.models import User
-from app.domains.operations.models import FarmActivity, RelayChannel, RelaySchedule
+from app.domains.operations.models import AutoWatering, FarmActivity, RelayChannel, RelaySchedule
 from app.domains.operations.relay_dispatch import IssuedRelayCommand, create_relay_command, send_issued_command
 from app.domains.operations.relay_reports import (
     ensure_utc,
@@ -314,6 +314,10 @@ async def save_relay_schedule(
     schedule.days, schedule.enabled = req.days, req.enabled
     if schedule.enabled and any(overlaps(schedule, other) for other in others):
         raise APIError(409, "RELAY_SCHEDULE_OVERLAP", "The channel already has a schedule at this time")
+    if schedule.enabled and await db.scalar(
+        select(AutoWatering.id).where(AutoWatering.channel_id == channel.id, AutoWatering.enabled.is_(True)).limit(1)
+    ):
+        raise APIError(409, "RELAY_SCHEDULE_AUTO_WATERING", "The system orders this channel by itself")
     schedule.effective_from = now_utc()
     schedule.updated_by_id = user.id
     db.add(schedule)

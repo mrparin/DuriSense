@@ -16,12 +16,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 # Ensure identity models are loaded in SQLAlchemy metadata
 from app.domains.identity import models as identity_models  # noqa: F401
+from app.domains.operations.models import AutoWatering, RelayChannel
 from app.domains.registry.models import (
     CalibrationRecord, Device, DeviceCredential, DeviceKind, DeviceStatus, Farm, Plot, SensorAssignment, SoilSensor,
     SoilSensorType, WeatherStation,
 )
 from app.domains.registry.station_credentials import active_credential, issue_station_credential, lock_station
-from app.domains.telemetry.models import ReadingSummary
+from app.domains.telemetry.models import ReadingSummary, SensorReading
 from packages.contracts.relay import RelayCommandMessage
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -33,8 +34,9 @@ MQTT_PORT = int(os.environ.get("DURISENSE_MQTT_PORT", "8883"))
 MQTT_CA_FILE = os.environ.get("DURISENSE_MQTT_CA_FILE")
 PUBLISH_INTERVAL_SECONDS = int(os.environ.get("DURISENSE_SIMULATOR_INTERVAL", "10"))
 RELAY_HEARTBEAT_ITERATIONS = 6
-# ack: normal device, reject: refuses commands, no_ack: never answers, mismatch: relay does not move
-RELAY_SCENARIOS = ("ack", "reject", "no_ack", "mismatch")
+# ack: normal device, reject: refuses commands, no_ack: never answers, mismatch: relay does not move,
+# no_water: the relay moves, but no water comes out and the soil stays dry
+RELAY_SCENARIOS = ("ack", "reject", "no_ack", "mismatch", "no_water")
 RELAY_SCENARIO = os.environ.get("DURISENSE_SIMULATOR_RELAY_SCENARIO", "ack")
 if RELAY_SCENARIO not in RELAY_SCENARIOS:
     raise ValueError(f"DURISENSE_SIMULATOR_RELAY_SCENARIO must be one of {RELAY_SCENARIOS}")
@@ -89,9 +91,60 @@ def generate_weather_readings(hour_of_day: float) -> dict:
     }
 
 
-def generate_soil_readings(hour_of_day: float, depth_cm: float = 30.0) -> dict:
+class DryingSoil:
+    """Soil of the plots that the system waters: it dries, mostly by day, and gets wet while the pump of the plot is open.
+
+    Everywhere else moisture stays around 52%, so that nobody gets e-mails about made-up drought. A plot that people water
+    again dries down to that first: a sudden drop would look like a broken sensor.
+    """
+
+    DRIEST, USUAL, WETTEST = 15.0, 52.0, 75.0
+    WETTED_AN_HOUR = 42.0  # 0.7 points a minute, so a run of a quarter of an hour can be seen well
+
+    def __init__(self):
+        self.levels: dict[UUID, tuple[float, datetime]] = {}
+
+    async def moisture(
+        self, db: AsyncSession, sensor_id: UUID, now: datetime, pump_open: bool, by_people: bool = False
+    ) -> float | None:
+        """None when the soil is as usual again."""
+        if sensor_id not in self.levels:
+            # Goes on where it was before the simulator started again.
+            newest = await db.scalar(
+                select(SensorReading.raw_value).where(SensorReading.sensor_id == sensor_id, SensorReading.metric_key == "soil_moisture")
+                .order_by(SensorReading.observed_at.desc()).limit(1)
+            )
+            self.levels[sensor_id] = (self.USUAL if newest is None else float(newest), now)
+        level, before = self.levels[sensor_id]
+        hours = (now - before).total_seconds() / 3600
+        # About 10 points a day: 0.2 an hour at night and up to 0.9 at noon.
+        dried = 0.2 + 0.7 * max(0.0, math.sin((thai_hour(now) - 6.0) / 12.0 * math.pi))
+        level += hours * (self.WETTED_AN_HOUR if pump_open else -dried)
+        self.levels[sensor_id] = (min(self.WETTEST, max(self.USUAL if by_people else self.DRIEST, level)), now)
+        level = self.levels[sensor_id][0]
+        return None if by_people and level == self.USUAL else level
+
+    def forget_others(self, sensor_ids: set[UUID]) -> None:
+        self.levels = {sensor_id: level for sensor_id, level in self.levels.items() if sensor_id in sensor_ids}
+
+
+async def pumps_of_auto_plots(db: AsyncSession) -> dict[UUID, tuple[UUID, int, bool]]:
+    """Station and channel that water each plot, and whether people have chosen to water it themselves again.
+
+    A plot that the system gave back goes on drying until somebody waters it.
+    """
+    by_people = AutoWatering.enabled.is_(False) & AutoWatering.stop_reason.is_(None)
+    return {
+        plot_id: (station_id, channel, back) for plot_id, station_id, channel, back in await db.execute(
+            select(AutoWatering.plot_id, RelayChannel.station_id, RelayChannel.channel_number, by_people)
+            .join(RelayChannel, RelayChannel.id == AutoWatering.channel_id)
+        )
+    }
+
+
+def generate_soil_readings(hour_of_day: float, moisture: float | None = None) -> dict:
     soil_temp = round(26.5 + (2.5 * math.sin((hour_of_day - 10.0) / 12.0 * math.pi)) + random.uniform(-0.2, 0.2), 1)
-    soil_moisture = round(52.0 + random.uniform(-1.5, 1.5), 1)
+    soil_moisture = round(52.0 + random.uniform(-1.5, 1.5) if moisture is None else moisture + random.uniform(-0.1, 0.1), 2)
     soil_ec = round(1220 + random.uniform(-25, 25), 0)
     soil_ph = round(6.45 + random.uniform(-0.05, 0.05), 2)
     soil_n = round(42.0 + random.uniform(-1.5, 1.5), 1)
@@ -273,7 +326,7 @@ class RelaySimulator:
         if self.scenario == "reject":
             self.send_ack(prefix, command, accepted=False, error_code="INTERLOCK_ACTIVE", message="อุปกรณ์ปฏิเสธคำสั่ง (จำลอง)")
             return
-        if self.scenario == "ack":
+        if self.scenario in ("ack", "no_water"):
             self.set_relay(prefix, command.relay_channel, command.desired_state, command.duration_seconds)
         self.send_ack(prefix, command, accepted=True)
         self.send_state(prefix)
@@ -292,6 +345,9 @@ class RelaySimulator:
         self.set_relay(prefix, channel, "OFF")
         logger.info(f"Pulse finished: {prefix} channel {channel} is OFF")
         self.send_state(prefix)
+
+    def gives_water(self, channel: int) -> bool:
+        return self.scenario != "no_water" and any(states[channel] == "ON" for states in self.states.values())
 
     def channels(self, prefix: str) -> dict[int, str]:
         return self.states.setdefault(prefix, {channel: "OFF" for channel in range(1, 5)})
@@ -375,7 +431,7 @@ async def connect_station(
     return connected[station.id]
 
 
-async def simulate_iteration(connected: dict[UUID, SimulatedStation | None], sequence: int):
+async def simulate_iteration(connected: dict[UUID, SimulatedStation | None], sequence: int, soil: DryingSoil):
     now = now_utc()
     hour = thai_hour(now)
 
@@ -395,6 +451,9 @@ async def simulate_iteration(connected: dict[UUID, SimulatedStation | None], seq
         for station_id in set(connected) - {st.id for st in stations}:  # no longer in use, or in a farm with a real board
             if board := connected.pop(station_id):
                 board.close()
+
+        pumps = await pumps_of_auto_plots(db)
+        soil.forget_others(set(await db.scalars(select(Device.id).where(Device.plot_id.in_(pumps)))))
 
         for st in stations:
             board = await connect_station(db, st, connected)
@@ -452,6 +511,12 @@ async def simulate_iteration(connected: dict[UUID, SimulatedStation | None], seq
                 sensor_code = sensor.device_code
                 sensor_type = sensor.soil_sensor.sensor_type.value if sensor.soil_sensor else "SOIL_7_IN_1"
                 sensor_plot_id = str(sensor.plot_id) if sensor.plot_id else plot_id
+                moisture = None
+                if sensor.plot_id in pumps:
+                    pump_station, channel, by_people = pumps[sensor.plot_id]
+                    pump = connected.get(pump_station)
+                    pump_open = bool(pump and pump.relays.gives_water(channel))
+                    moisture = await soil.moisture(db, sensor.id, now, pump_open, by_people)
 
                 soil_payload = {
                     "schema_version": "2.0",
@@ -462,7 +527,7 @@ async def simulate_iteration(connected: dict[UUID, SimulatedStation | None], seq
                     "sensor_type": sensor_type,
                     "sequence": sequence,
                     "observed_at": now.isoformat(),
-                    "readings": generate_soil_readings(hour, 30.0),
+                    "readings": generate_soil_readings(hour, moisture),
                 }
                 soil_topic = f"durian/{tenant_id}/{farm_id}/{plot_id}/{station_code}/soil/{sensor_code}"
                 client.publish(soil_topic, json.dumps(soil_payload), qos=1)
@@ -474,10 +539,11 @@ async def simulate_iteration(connected: dict[UUID, SimulatedStation | None], seq
 async def main():
     logger.info(f"Simulating stations on MQTT broker {MQTT_HOST}:{MQTT_PORT}")
     connected: dict[UUID, SimulatedStation | None] = {}
+    soil = DryingSoil()
     sequence = 1
     while True:
         try:
-            await simulate_iteration(connected, sequence)
+            await simulate_iteration(connected, sequence, soil)
             sequence += 1
         except Exception as err:
             logger.error(f"Simulator iteration error: {err}")

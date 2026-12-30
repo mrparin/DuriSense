@@ -189,6 +189,10 @@ async def orchard(client, monkeypatch):
             return await client.post(f"/api/v1/{path}", json=body, headers=headers)
 
         @staticmethod
+        async def put(path: str, **body):
+            return await client.put(f"/api/v1/{path}", json=body, headers=headers)
+
+        @staticmethod
         async def get(path: str):
             return await client.get(f"/api/v1/{path}")
 

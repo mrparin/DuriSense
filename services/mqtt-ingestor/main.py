@@ -23,6 +23,7 @@ from app.domains.operations.relay_reports import apply_relay_ack, apply_relay_st
 from app.domains.operations.relay_schedules import find_due_schedules, report_last_runs, start_due_schedule
 from app.domains.operations.relay_stops import report_unconfirmed_stops
 from app.domains.telemetry.service import check_farm_offline_devices, farms_with_offline_rules
+from app.domains.telemetry.auto_watering import follow_runs
 from app.domains.telemetry.watering_alerts import farms_to_advise, report_watering
 from packages.contracts.relay import RelayAckPayload, RelayStatePayload
 
@@ -503,7 +504,7 @@ async def run_schedules_once():
             logger.exception(f"Schedule {schedule_id} failed to start")
 
     # One transaction each: a problem with starts must not hide a pump that stays on.
-    for report in (report_last_runs, report_unconfirmed_stops):
+    for report in (report_last_runs, report_unconfirmed_stops, follow_runs):
         try:
             async with SessionLocal() as db:
                 events = await report(db, now_utc())
@@ -525,17 +526,20 @@ async def run_schedules():
 
 
 async def run_watering_once():
-    """Tell people which plots need water. Nothing is sent to a pump."""
+    """Tell people which plots need water, and order the pumps of the simulated plots that the system waters."""
     async with SessionLocal() as db:
         farm_ids = await farms_to_advise(db)
     for farm_id in farm_ids:
         # One session each: trouble with one farm must not keep the advice from the others.
         try:
             async with SessionLocal() as db:
-                events = await report_watering(db, farm_id, now_utc())
+                result = await report_watering(db, farm_id, now_utc())
                 await db.commit()
-            for event in events:
-                logger.info(f"Farm {farm_id}: watering notice {event.watering_notice} {event.state.value}")
+                for event in result.alerts:
+                    logger.info(f"Farm {farm_id}: watering notice {event.watering_notice} {event.state.value}")
+                for issued in result.orders:
+                    sent = await send_issued_command(db, issued)
+                    logger.info(f"Farm {farm_id}: automatic watering {'sent' if sent else 'could not be sent'}")
         except Exception:
             logger.exception(f"Farm {farm_id}: watering advice failed")
 

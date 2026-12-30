@@ -37,6 +37,20 @@ async def active_credential(db: AsyncSession, station_id: UUID) -> DeviceCredent
     )
 
 
+async def only_simulated(db: AsyncSession, farm_id: UUID, station_id: UUID | None = None) -> bool:
+    """Whether the simulator speaks for every station of the farm that can connect, and for this one if given.
+
+    A real board uses a password made by a person. The simulator makes its own, so no real board can hear a command to it.
+    """
+    made_by = {
+        device_id: issued_by for device_id, issued_by in await db.execute(
+            select(DeviceCredential.device_id, DeviceCredential.issued_by).join(Device, Device.id == DeviceCredential.device_id)
+            .where(Device.farm_id == farm_id, DeviceCredential.revoked_at.is_(None))
+        )
+    }
+    return bool(made_by) and not any(made_by.values()) and (station_id is None or station_id in made_by)
+
+
 async def revoke_station_credential(db: AsyncSession, station_id: UUID) -> None:
     await db.execute(
         update(DeviceCredential)

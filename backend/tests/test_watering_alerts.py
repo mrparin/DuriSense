@@ -36,9 +36,10 @@ async def dry_orchard(orchard, monkeypatch):  # noqa: F811
 
 async def look(orchard, now=NOW) -> list[tuple[str, str]]:  # noqa: F811
     async with SessionLocal() as db:
-        events = await report_watering(db, UUID(orchard.farm_id), now)
+        result = await report_watering(db, UUID(orchard.farm_id), now)
         await db.commit()
-        return [(event.watering_notice, event.state.value) for event in events]
+        assert result.orders == []
+        return [(event.watering_notice, event.state.value) for event in result.alerts]
 
 
 async def alerts() -> list[AlertEvent]:

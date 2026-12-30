@@ -1,4 +1,5 @@
 from datetime import datetime
+import enum
 from typing import Annotated
 from uuid import UUID
 
@@ -82,6 +83,51 @@ class RelayChannelUpdate(BaseModel):
 class DispatchRelayCommandRequest(BaseModel):
     target_state: str = Field(..., pattern="^(ON|OFF)$")
     duration_seconds: int | None = Field(default=None, ge=1, le=86400)  # max 24 hrs
+
+
+class WateringMode(str, enum.Enum):
+    MANUAL = "MANUAL"  # the system tells people when to water
+    AUTO = "AUTO"  # the system orders the pump
+
+
+class WateringModeWrite(BaseModel):
+    mode: WateringMode
+    # Only for AUTO.
+    channel_id: UUID | None = None
+    max_minutes: int | None = Field(default=None, ge=1, le=240)
+
+    @model_validator(mode="after")
+    def check_auto(self):
+        if self.mode is WateringMode.AUTO and (self.channel_id is None or self.max_minutes is None):
+            raise ValueError("channel_id and max_minutes are required for AUTO")
+        return self
+
+
+class WateringModeItem(BaseModel):
+    plot_id: UUID
+    plot_name: str
+    mode: WateringMode
+    growth_stage: str | None
+    # SOIL_SENSOR, EMITTERS, CANOPY_WIDTH, WATERING_INTERVAL: what is needed before AUTO can be chosen
+    missing: list[str]
+    minutes_now: float | None  # how long one watering should take today
+    # As chosen last time, also while people water the plot.
+    channel_id: UUID | None = None
+    max_minutes: int | None = None
+    # Why the system gave the plot back to people.
+    stop_reason: str | None = None
+    stopped_at: datetime | None = None
+    last_run_at: datetime | None = None
+    last_run_state: str | None = None  # models.AutoRunState
+    last_run_minutes: int | None = None
+    last_run_from_pct: float | None = None
+    last_run_to_pct: float | None = None
+
+
+class WateringModesResponse(BaseModel):
+    auto_available: bool  # only in farms where the simulator plays every station
+    can_control: bool
+    plots: list[WateringModeItem]
 
 
 class RelayCommandResponse(BaseModel):

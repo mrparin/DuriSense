@@ -1,10 +1,12 @@
 """Alerts that tell people when to water a plot, and for how long.
 
-The MQTT ingestor runs this, so it must not depend on the web layer. Nothing is sent to a pump from here: a sensor can
-be wrong without anybody noticing, so a person looks at the soil and decides.
+The MQTT ingestor runs this, so it must not depend on the web layer. A person looks at the soil and decides, because a
+sensor can be wrong without anybody noticing. Only in plots where somebody has switched that on, `auto_watering` orders
+the pump instead.
 """
 
 from collections import defaultdict
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import enum
 from uuid import UUID
@@ -14,8 +16,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.timezones import resolve_tz
 from app.domains.alerts.models import AlertEvent, AlertSeverity, AlertState
+from app.domains.operations.relay_dispatch import IssuedRelayCommand
 from app.domains.operations.relay_reports import ensure_utc, thai_moment
 from app.domains.registry.models import Device, DeviceKind, DeviceStatus, Farm, FarmStatus, GrowthStage, Plot
+from app.domains.registry.station_credentials import only_simulated
+from app.domains.telemetry import auto_watering
 from app.domains.telemetry.forecast import Advice
 from app.domains.telemetry.schemas import SoilMoistureForecast, WateringPlanItem
 from app.domains.telemetry.service import soil_moisture_forecasts
@@ -37,6 +42,12 @@ class WateringNotice(str, enum.Enum):
     LOOK_AT_LEAVES = "LOOK_AT_LEAVES"
     LOOK_FOR_BUDS = "LOOK_FOR_BUDS"
     CHECK_READING = "CHECK_READING"
+
+
+@dataclass
+class WateringRound:
+    alerts: list[AlertEvent] = field(default_factory=list)  # opened and closed ones
+    orders: list[IssuedRelayCommand] = field(default_factory=list)  # to be sent after the commit
 
 
 # These ask for a look at the tree. Telling it once is enough, and the page goes on saying so.
@@ -132,16 +143,19 @@ def _first_watering(plan: WateringPlanItem | None) -> str:
 
 
 def _write(
-    notice: WateringNotice, plot: Plot, saying: list[SoilMoistureForecast], usable: int, now: datetime
+    notice: WateringNotice, plot: Plot, saying: list[SoilMoistureForecast], usable: int, now: datetime,
+    why_no_order: str | None = None,
 ) -> tuple[str, str]:
+    """`why_no_order`: why the system does not order the pump, in a plot where it usually does."""
     sensor = min(saying, key=lambda item: item.current)
     days = (now - sensor.stage_days_from).days if sensor.stage_days_from else 0
     if notice is WateringNotice.WATER_NOW:
         air = " (เตือนเร็วขึ้นเพราะอากาศแห้ง)" if sensor.water_below_today > sensor.water_below else ""
         others = f" แต่เซนเซอร์อีก {usable - len(saying)} ตัวในแปลงยังไม่ต่ำกว่าเกณฑ์" if usable > len(saying) else ""
+        no_order = f"รอบนี้ระบบไม่ได้สั่งปั๊ม เพราะ{why_no_order}" if why_no_order else "ระบบไม่ได้สั่งปั๊มให้"
         return f"ถึงเวลาให้น้ำแปลง {plot.name}", (
             f"{sensor.display_name}: ความชื้นดิน {sensor.current:.1f}% ต่ำกว่าเกณฑ์ {sensor.water_below_today:g}%{air}{others} "
-            f"{how_long(sensor.watering, plot.growth_stage)} ตรวจดินจริงก่อนเปิดน้ำ ระบบไม่ได้สั่งปั๊มให้"
+            f"{how_long(sensor.watering, plot.growth_stage)} ตรวจดินจริงก่อนเปิดน้ำ {no_order}"
         )
     if notice is WateringNotice.FIRST_WATERING:
         return f"ให้น้ำครั้งแรกหลังกักโศกที่แปลง {plot.name}", (
@@ -199,8 +213,9 @@ async def farms_to_advise(db: AsyncSession) -> list[UUID]:
     ))
 
 
-async def report_watering(db: AsyncSession, farm_id: UUID, now: datetime) -> list[AlertEvent]:
-    """Open and close the watering alerts of a farm, at most one of each kind per plot. The caller commits."""
+async def report_watering(db: AsyncSession, farm_id: UUID, now: datetime) -> WateringRound:
+    """Open and close the watering alerts of a farm, at most one of each kind per plot, and order the pumps of the plots
+    that the system waters. The caller commits and then sends the orders."""
     farm = await db.get(Farm, farm_id)
     tz = resolve_tz(farm.timezone)
     sensors_of: dict[UUID | None, list[SoilMoistureForecast]] = defaultdict(list)
@@ -208,12 +223,23 @@ async def report_watering(db: AsyncSession, farm_id: UUID, now: datetime) -> lis
         sensors_of[sensor.plot_id].append(sensor)
     unresolved = list(await db.scalars(
         select(AlertEvent).where(
-            AlertEvent.farm_id == farm_id, AlertEvent.watering_notice.is_not(None),
+            AlertEvent.farm_id == farm_id, AlertEvent.watering_notice.in_([notice.value for notice in WateringNotice]),
             AlertEvent.state.in_([AlertState.OPEN, AlertState.ACKNOWLEDGED]),
         )
     ))
 
-    changed: list[AlertEvent] = []
+    result = WateringRound()
+    changed = result.alerts
+    autos = await auto_watering.auto_plots(db, farm_id)
+    if autos and not await only_simulated(db, farm_id):
+        for auto in autos.values():
+            changed += await auto_watering.give_back(
+                db, auto, "สวนนี้ต่ออุปกรณ์จริงแล้ว และยังให้ระบบสั่งปั๊มจริงไม่ได้", now,
+            )
+        autos = {}
+    for auto in autos.values():
+        changed += await auto_watering.follow_soil(db, auto, sensors_of.get(auto.plot_id, []), now)
+
     still_open: set[tuple[UUID | None, str]] = set()
     for event in unresolved:
         notice, sensors = WateringNotice(event.watering_notice), sensors_of.get(event.plot_id, [])
@@ -226,10 +252,21 @@ async def report_watering(db: AsyncSession, farm_id: UUID, now: datetime) -> lis
         changed.append(event)
 
     if not FROM_HOUR <= now.astimezone(tz).hour < UNTIL_HOUR:
-        return changed
+        return result
     for plot in await db.scalars(select(Plot).where(Plot.farm_id == farm_id, Plot.active.is_(True))):
         sensors = sensors_of.get(plot.id, [])
         for notice, saying in notices_for(sensors).items():
+            lowest = min(saying, key=lambda item: item.current)
+            why_no_order = None
+            if notice is WateringNotice.WATER_NOW and plot.id in autos and autos[plot.id].enabled:
+                started = await auto_watering.start_run(db, farm, plot, autos[plot.id], lowest, sensors, now)
+                if started is None:
+                    continue
+                if not isinstance(started, str):
+                    result.orders.append(started[0])
+                    changed.append(started[1])
+                    continue
+                why_no_order = started
             if (plot.id, notice.value) in still_open:
                 continue
             last = await db.scalar(
@@ -238,8 +275,7 @@ async def report_watering(db: AsyncSession, farm_id: UUID, now: datetime) -> lis
             )
             if _said_already(notice, last, sensors, now):
                 continue
-            title, message = _write(notice, plot, saying, len(_usable(sensors)), now)
-            lowest = min(saying, key=lambda item: item.current)
+            title, message = _write(notice, plot, saying, len(_usable(sensors)), now, why_no_order)
             event = AlertEvent(
                 tenant_id=farm.tenant_id,
                 farm_id=farm_id,
@@ -255,4 +291,4 @@ async def report_watering(db: AsyncSession, farm_id: UUID, now: datetime) -> lis
             )
             db.add(event)
             changed.append(event)
-    return changed
+    return result
