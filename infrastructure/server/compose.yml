@@ -1,0 +1,285 @@
+# DuriSense on a server that also runs other systems. Read README.md in this folder first.
+#
+# It shares nothing with them: its own containers, networks, volumes and database. The limits and the low CPU
+# share below keep it from slowing them down, and Docker's logs cannot fill the disk.
+name: durisense
+
+x-service: &service
+  restart: unless-stopped
+  cpu_shares: 256       # others have 1024 by default, so they go first when the processor is busy
+  oom_score_adj: 500    # and this system is stopped first when the server runs out of memory
+  pids_limit: 200
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "5" }
+
+x-database-url: &database-url
+  DURISENSE_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-durisense}:${POSTGRES_PASSWORD:?run setup.sh first}@db:5432/${POSTGRES_DB:-durisense}
+
+services:
+  nginx:
+    <<: *service
+    image: durisense-nginx
+    build: ./nginx
+    environment:
+      DURISENSE_DOMAIN: ${DURISENSE_DOMAIN:?run setup.sh first}
+      DURISENSE_OTHER_NAMES: ${DURISENSE_OTHER_NAMES:-}
+      DURISENSE_PUBLIC_URL: ${DURISENSE_PUBLIC_URL:?run setup.sh first}
+      DURISENSE_BASE_PATH: ${DURISENSE_BASE_PATH:-}
+      DURISENSE_ACME_EMAIL: ${DURISENSE_ACME_EMAIL:-}
+      DURISENSE_ACME_URL: ${DURISENSE_ACME_URL:-https://acme-v02.api.letsencrypt.org/directory}
+    ports:
+      - "${DURISENSE_HTTP_PORT:-80}:80"
+      - "${DURISENSE_HTTPS_PORT:-443}:443"
+    volumes:
+      - ./certificates:/certificates:ro
+      - web_certificates:/var/lib/nginx-certificates
+    networks: [app_net]
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 30s
+      timeout: 5s
+    mem_limit: 256m
+    cpus: 1
+
+  web:
+    <<: *service
+    image: durisense-web
+    build:
+      context: ../..
+      dockerfile: frontend/Dockerfile
+      args: { DURISENSE_BASE_PATH: "${DURISENSE_BASE_PATH:-}" }
+    networks: { app_net: { aliases: [durisense-web] } }
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:3000${DURISENSE_BASE_PATH:-}/login"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+    cap_drop: [ALL]
+    mem_limit: 768m
+    cpus: 1
+
+  api:
+    <<: *service
+    image: durisense-api
+    build: ../../backend
+    environment:
+      <<: *database-url
+      DURISENSE_ENVIRONMENT: production
+      DURISENSE_ALLOWED_ORIGINS: '["${DURISENSE_PUBLIC_URL}"]'
+      DURISENSE_ALLOWED_HOSTS: '["${DURISENSE_DOMAIN}", "127.0.0.1"]'
+      DURISENSE_PUBLIC_APP_URL: ${DURISENSE_PUBLIC_URL}${DURISENSE_BASE_PATH:-}
+      DURISENSE_COOKIE_SECURE: "true"
+      DURISENSE_EXPOSE_DEV_TOKENS: "false"
+      DURISENSE_SECRET_KEY: ${DURISENSE_SECRET_KEY:?run setup.sh first}
+      DURISENSE_MQTT_HOST: mosquitto
+      DURISENSE_MQTT_PORT: 8884
+      DURISENSE_MQTT_USERNAME: durisense-api
+      DURISENSE_MQTT_PASSWORD_FILE: /run/mqtt/durisense-api.password
+      DURISENSE_MQTT_CA_FILE: /run/mqtt/ca.crt
+      DURISENSE_MQTT_PUBLIC_HOST: ${DURISENSE_MQTT_PUBLIC_HOST:-${DURISENSE_DOMAIN}}
+      DURISENSE_MQTT_PUBLIC_PORT: ${DURISENSE_MQTT_PUBLIC_PORT:-${DURISENSE_MQTT_PORT:-8883}}
+      DURISENSE_SMTP_HOST: ${DURISENSE_SMTP_HOST:?fill in the mail account in .env}
+      DURISENSE_SMTP_PORT: ${DURISENSE_SMTP_PORT:-587}
+      DURISENSE_SMTP_USERNAME: ${DURISENSE_SMTP_USERNAME:-}
+      DURISENSE_SMTP_PASSWORD: ${DURISENSE_SMTP_PASSWORD:-}
+      DURISENSE_SMTP_FROM_EMAIL: ${DURISENSE_SMTP_FROM_EMAIL:?fill in the mail account in .env}
+      DURISENSE_SMTP_STARTTLS: ${DURISENSE_SMTP_STARTTLS:-true}
+      DURISENSE_OPERATIONS_EMAIL: ${DURISENSE_OPERATIONS_EMAIL:-}
+      DURISENSE_RESEARCH_DATA_FROM: ${DURISENSE_RESEARCH_DATA_FROM:-2026-12-26}
+      # nginx tells the address of the visitor; only containers of app_net are believed.
+      FORWARDED_ALLOW_IPS: ${DURISENSE_NETWORK:-10.213.64}.0/26
+    volumes:
+      - mqtt_services:/run/mqtt:ro
+    networks: { app_net: { aliases: [durisense-api] }, data_net: {}, iot_net: {} }
+    depends_on:
+      db: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    cap_drop: [ALL]
+    mem_limit: 1536m
+    cpus: 2
+
+  db:
+    <<: *service
+    # A backup can only be restored with the same TimescaleDB version, so change the version here on purpose only.
+    image: &database-image timescale/timescaledb:2.32.3-pg17
+    # jit and plan_cache_mode: without them, queries over many parts of a table take seconds instead of milliseconds.
+    command: >-
+      postgres -c shared_preload_libraries=timescaledb -c timescaledb.telemetry_level=off
+      -c max_locks_per_transaction=256 -c jit=off -c plan_cache_mode=force_custom_plan
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-durisense}
+      POSTGRES_USER: ${POSTGRES_USER:-durisense}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      # Without these the image reserves memory for a server that it has to itself.
+      TS_TUNE_MEMORY: 2GB
+      TS_TUNE_NUM_CPUS: 2
+      TS_TUNE_MAX_CONNS: 100
+    volumes:
+      - durisense_db:/var/lib/postgresql/data
+    networks: [data_net]
+    healthcheck:
+      # By address: while a new database is being made, it only answers through a file.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 60s
+    stop_grace_period: 60s
+    shm_size: 256m
+    mem_limit: 4g
+    cpus: 2
+
+  # A backup of the database and the broker's certificate authority every day, tested every week.
+  db-backup: &db-backup
+    <<: *service
+    image: *database-image
+    entrypoint: ["bash", "/backup.sh"]
+    command: ["run"]
+    environment:
+      PGHOST: db
+      PGDATABASE: ${POSTGRES_DB:-durisense}
+      PGUSER: ${POSTGRES_USER:-durisense}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      BACKUP_HOUR: ${DURISENSE_BACKUP_HOUR:-2}
+      TZ: Asia/Bangkok
+    volumes:
+      - ../backup/backup.sh:/backup.sh:ro
+      - ${DURISENSE_BACKUP_DIR:-./backups}:/backups
+      - mqtt_ca:/mqtt/ca:ro
+      - backup_test:/var/lib/postgresql/data
+    networks: [data_net]
+    depends_on:
+      # So that the first backup of a new installation finds the tables and the certificate authority.
+      api: { condition: service_healthy }
+      mqtt-access: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "bash", "/backup.sh", "healthy"]
+      interval: 1m
+      timeout: 5s
+      start_period: 1h
+    mem_limit: 2g
+    cpus: 1
+
+  # Only for filling a new, empty installation from a backup.
+  db-restore:
+    <<: *db-backup
+    profiles: ["restore"]
+    command: ["list"]
+    volumes:
+      - ../backup/backup.sh:/backup.sh:ro
+      - ${DURISENSE_BACKUP_DIR:-./backups}:/backups:ro
+      - mqtt_ca:/mqtt/ca
+    depends_on:
+      db: { condition: service_healthy }
+    healthcheck: { disable: true }
+    restart: "no"
+
+  # Writes the broker's accounts, permissions and certificates from the database.
+  mqtt-access:
+    <<: *service
+    image: durisense-mqtt-access
+    build: { context: ../.., dockerfile: services/mqtt-access/Dockerfile }
+    environment:
+      <<: *database-url
+      DURISENSE_MQTT_PUBLIC_HOST: ${DURISENSE_MQTT_PUBLIC_HOST:-${DURISENSE_DOMAIN}}
+    volumes:
+      - mqtt_ca:/mqtt/ca
+      - mqtt_broker:/mqtt/broker
+      - mqtt_services:/mqtt/services
+    networks: [data_net]
+    depends_on:
+      db: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "find /tmp/last-sync -mmin -1 | grep -q ."]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 60s
+    mem_limit: 256m
+    cpus: 1
+
+  mosquitto:
+    <<: *service
+    image: eclipse-mosquitto:2.0.22
+    command: ["sh", "/mosquitto/run.sh"]
+    volumes:
+      - ../mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ../mosquitto/run.sh:/mosquitto/run.sh:ro
+      - mqtt_broker:/mosquitto/access:ro
+      - mosquitto_data:/mosquitto/data
+    ports:
+      - "${DURISENSE_MQTT_PORT:-8883}:8883"
+    networks: [iot_net]
+    depends_on:
+      mqtt-access: { condition: service_healthy }
+    mem_limit: 256m
+    cpus: 1
+
+  mqtt-ingestor:
+    <<: *service
+    image: durisense-mqtt-ingestor
+    build: { context: ../.., dockerfile: services/mqtt-ingestor/Dockerfile }
+    environment:
+      <<: *database-url
+      DURISENSE_MQTT_HOST: mosquitto
+      DURISENSE_MQTT_PORT: 8884
+      DURISENSE_MQTT_USERNAME: durisense-ingestor
+      DURISENSE_MQTT_PASSWORD_FILE: /run/mqtt/durisense-ingestor.password
+      DURISENSE_MQTT_CA_FILE: /run/mqtt/ca.crt
+    volumes:
+      - mqtt_services:/run/mqtt:ro
+    networks: [data_net, iot_net]
+    depends_on:
+      # The API brings the tables up to date first.
+      api: { condition: service_healthy }
+      mosquitto: { condition: service_started }
+    mem_limit: 512m
+    cpus: 1
+
+  # Made-up values for farms without a real board. Off unless COMPOSE_PROFILES=simulator is set in .env.
+  simulator:
+    <<: *service
+    profiles: ["simulator"]
+    image: durisense-simulator
+    build: { context: ../.., dockerfile: services/simulator/Dockerfile }
+    environment:
+      <<: *database-url
+      DURISENSE_MQTT_HOST: mosquitto
+      DURISENSE_MQTT_PORT: 8883
+      DURISENSE_MQTT_CA_FILE: /run/mqtt/ca.crt
+      DURISENSE_SIMULATOR_INTERVAL: 60
+    volumes:
+      - mqtt_services:/run/mqtt:ro
+    networks: [data_net, iot_net]
+    depends_on:
+      api: { condition: service_healthy }
+      mosquitto: { condition: service_started }
+    mem_limit: 512m
+    cpus: 1
+
+# Fixed addresses. Docker would otherwise take any free range, and that can be the one people reach the server
+# from, such as a VPN: they would lose the whole server, not only DuriSense. setup.sh checks this.
+networks:
+  app_net:
+    ipam: { config: [{ subnet: "${DURISENSE_NETWORK:-10.213.64}.0/26" }] }
+  iot_net:
+    ipam: { config: [{ subnet: "${DURISENSE_NETWORK:-10.213.64}.64/26" }] }
+  data_net:
+    internal: true
+    ipam: { config: [{ subnet: "${DURISENSE_NETWORK:-10.213.64}.128/26" }] }
+
+volumes:
+  durisense_db:
+  mosquitto_data:
+  mqtt_ca:
+  mqtt_broker:
+  mqtt_services:
+  backup_test:
+  web_certificates:

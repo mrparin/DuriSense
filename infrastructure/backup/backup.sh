@@ -152,6 +152,8 @@ restore_backup() {
   fill_database "$dir"
   compare_rows "$dir" || fail "not all rows were restored"
   tar -xzf "$dir/mqtt-ca.tar.gz" -C "$CA_FILES"
+  # So that the first pages are not slow.
+  psql --no-psqlrc --quiet -c ANALYZE
   log "Restored backup $1: $(row_total "$dir/rows.txt") rows"
 }
 

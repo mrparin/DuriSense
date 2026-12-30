@@ -1,4 +1,5 @@
 import { ApiError, apiFetch } from "./api";
+import { BASE_PATH } from "./base-path";
 
 export type SessionUser = {
   full_name: string;
@@ -21,7 +22,7 @@ export function leaveTo(path: string): void {
   // Only for a moment, so that a page load that failed can be tried again.
   if (Date.now() < leavingUntil) return;
   leavingUntil = Date.now() + 5000;
-  window.location.replace(path);
+  window.location.replace(BASE_PATH + path);
 }
 
 /** Ends the session. Having been signed out already is just as good. */

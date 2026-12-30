@@ -1,0 +1,12 @@
+# For images that are built from the root of the repository.
+.git
+.env
+**/.env
+**/.env.*
+**/node_modules
+**/.next
+**/.next-*
+**/__pycache__
+**/*.tsbuildinfo
+infrastructure/server/backups
+infrastructure/server/certificates

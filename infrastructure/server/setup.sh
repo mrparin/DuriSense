@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# ./setup.sh check           looks whether DuriSense fits on this server; changes nothing
+# ./setup.sh new NAME        makes .env with new passwords for the web address NAME, for example farm.example.ac.th
+#                            or farm.example.ac.th/durisense
+# ./setup.sh new NAME coolify   the same, on a server where Coolify has the ports 80 and 443
+set -euo pipefail
+cd "$(dirname "$0")"
+
+problems=0
+good() { echo "  ok       $*"; }
+bad() { echo "  PROBLEM  $*"; problems=$((problems + 1)); }
+note() { echo "  note     $*"; }
+setting() { [[ ! -f .env ]] || sed -n "s/^$1=//p" .env | tail -n 1; }
+
+number() { echo $((10#$1 * 16777216 + 10#$2 * 65536 + 10#$3 * 256 + 10#$4)); }
+# Do two networks, written like 10.0.0.0/8, share addresses?
+overlap() {
+  local a b bits
+  IFS=./ read -r a1 a2 a3 a4 a <<< "$1"; IFS=./ read -r b1 b2 b3 b4 b <<< "$2"
+  bits=$((a < b ? a : b))
+  (( bits == 0 )) && return 0
+  (( $(number "$a1" "$a2" "$a3" "$a4") >> (32 - bits) == $(number "$b1" "$b2" "$b3" "$b4") >> (32 - bits) ))
+}
+
+check() {
+  echo "Docker"
+  if docker info > /dev/null 2>&1; then good "$(docker --version)"; else bad "docker does not answer for the user $(id -un)"; return; fi
+  local compose; compose=$(docker compose version --short 2> /dev/null || echo 0)
+  if [[ $(printf '%s\n' 2.20.0 "${compose#v}" | sort -V | head -n 1) == 2.20.0 ]]; then good "compose $compose"; else bad "docker compose $compose is too old, 2.20 or later is needed"; fi
+  [[ $(uname -m) == x86_64 || $(uname -m) == aarch64 ]] || bad "no images for the processor type $(uname -m)"
+
+  local ours; ours=$(docker ps -aq --filter label=com.docker.compose.project=durisense)
+  local place; place=$(docker compose ls -a --filter name=durisense --format json | sed -n 's/.*"ConfigFiles":"\([^"]*\)".*/\1/p')
+  if [[ -z $ours ]]; then good "no other installation is called durisense"
+  elif [[ $place == "$PWD/compose.yml"* ]]; then note "DuriSense is already installed from this folder"
+  else bad "an installation called durisense already exists: $place"; fi
+
+  echo "Room"
+  local memory disk; memory=$(awk '/MemAvailable/ { print int($2 / 1048576) }' /proc/meminfo)
+  if (( memory >= 6 )); then good "$memory GB of memory free"; else bad "only $memory GB of memory free, 6 GB is needed"; fi
+  disk=$(df -Pk "$(docker info --format '{{.DockerRootDir}}')" 2> /dev/null | awk 'NR == 2 { print int($4 / 1048576) }' || true)
+  if [[ -z $disk ]]; then note "could not read the free space of Docker's folder"
+  elif (( disk >= 30 )); then good "$disk GB of disk free"; else bad "only $disk GB of disk free, 30 GB is needed"; fi
+  if (( $(nproc) >= 2 )); then good "$(nproc) processors"; else bad "2 processors are needed"; fi
+
+  echo "Ports"
+  local name port listening; listening=$(ss -Htln | awk '{ print $4 }')
+  local coolify; coolify=$(docker ps -q --filter name='^coolify-proxy$')
+  local behind; behind=$(setting COMPOSE_FILE); [[ $behind == *coolify* ]] && behind=yes || behind=
+  if [[ -n $behind && -z $coolify ]]; then bad "Coolify's proxy is not running, but COMPOSE_FILE in .env counts on it"
+  elif [[ -n $behind ]]; then
+    # compose.coolify.yml counts on these names.
+    for name in --entrypoints.http.address=:80 --entrypoints.https.address=:443 --certificatesresolvers.letsencrypt. --providers.docker; do
+      if docker inspect "$coolify" --format '{{join .Config.Cmd "\n"}}' | grep -i -e "^$name" > /dev/null; then good "Coolify: $name"; else bad "Coolify's proxy has no $name"; fi
+    done
+    [[ $(docker inspect "$coolify" --format '{{if index .NetworkSettings.Networks "coolify"}}yes{{end}}') == yes ]] || bad "Coolify's proxy is not on the network coolify"
+    if [[ $(printf '%s\n' 2.24.4 "${compose#v}" | sort -V | head -n 1) != 2.24.4 ]]; then bad "behind Coolify, docker compose 2.24.4 or later is needed"; fi
+  fi
+  for name in HTTP:80 HTTPS:443 MQTT:8883; do
+    [[ -n $behind && $name != MQTT:* ]] && continue
+    port=$(setting "DURISENSE_${name%:*}_PORT"); port=${port:-${name#*:}}
+    if ! grep -q ":$port\$" <<< "$listening"; then good "$port is free"
+    elif [[ -n $ours ]] && { docker port durisense-nginx-1; docker port durisense-mosquitto-1; } 2> /dev/null | grep -q ":$port\$"; then good "$port is used by DuriSense itself"
+    elif [[ -n $coolify && $name != MQTT:* ]]; then bad "$port is used by Coolify: use ./setup.sh new NAME coolify"
+    else bad "$port is used by another program"; fi
+  done
+
+  echo "Addresses"
+  local net used hit=; net=$(setting DURISENSE_NETWORK); net=${net:-10.213.64}.0/24
+  while read -r used; do
+    [[ $used == */* ]] || used=$used/32
+    overlap "$net" "$used" && hit="$hit $used"
+  done < <(
+    # Also where the people come from who work on this server now, for example over a VPN.
+    ip -4 route show table all | grep -v ' dev br-' | awk '{ print ($1 ~ /^(unicast|local|broadcast|blackhole|unreachable)$/ ? $2 : $1) }' | grep -E '^[0-9]+\.[0-9.]+(/[0-9]+)?$' | grep -v '^0\.0\.0\.0/0$' | sort -u
+    ss -Htn state established | awk '{ print $4 }' | sed -nE 's/^(\[::ffff:)?([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)\]?:[0-9]+$/\2/p' | sort -u
+    for id in $(docker network ls -q --filter driver=bridge); do
+      docker network inspect "$id" --format '{{if ne (index .Labels "com.docker.compose.project") "durisense"}}{{range .IPAM.Config}}{{.Subnet}} {{end}}{{end}}'
+    done | tr ' ' '\n' | grep -E '^[0-9]+\.' || true
+  )
+  if [[ -z $hit ]]; then good "$net is not in use"; else bad "$net is already used here:$hit. Choose other numbers for DURISENSE_NETWORK"; fi
+
+  echo "Internet"
+  local site
+  for site in registry-1.docker.io/v2/ registry.npmjs.org/ pypi.org/simple/pip/; do
+    if curl -s -o /dev/null --max-time 15 "https://$site"; then good "${site%%/*}"; else bad "${site%%/*} cannot be reached"; fi
+  done
+
+  echo
+  if (( problems )); then echo "$problems problem(s) to solve first. Nothing was changed."; return 1; fi
+  echo "DuriSense fits on this server. Nothing was changed."
+}
+
+new() {
+  local domain=${1%%/*} path= port url
+  [[ $1 != */* ]] || path=/${1#*/}
+  [[ -z $path || $path =~ ^(/[a-z0-9][a-z0-9-]*)+$ ]] || { echo "the path may only have small letters, digits and -, and no / at the end"; exit 2; }
+  [[ $domain =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || { echo "usage: ./setup.sh new farm.example.ac.th"; exit 2; }
+  [[ ${2:-} == coolify || -z ${2:-} ]] || { echo "only coolify is known, not $2"; exit 2; }
+  [[ ! -e .env ]] || { echo ".env already exists and was not changed"; exit 1; }
+  port=${HTTPS_PORT:-443}
+  url=https://$domain; [[ $port == 443 ]] || url=$url:$port
+  secret() { od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
+  (umask 077 && sed -e "s|^DURISENSE_BASE_PATH=.*|DURISENSE_BASE_PATH=$path|" -e "s|^DURISENSE_DOMAIN=.*|DURISENSE_DOMAIN=${domain,,}|" -e "s|^DURISENSE_PUBLIC_URL=.*|DURISENSE_PUBLIC_URL=${url,,}|" \
+    -e "s|^DURISENSE_HTTPS_PORT=.*|DURISENSE_HTTPS_PORT=$port|" -e "s|^DURISENSE_HTTP_PORT=.*|DURISENSE_HTTP_PORT=${HTTP_PORT:-80}|" \
+    -e "s|^DURISENSE_SECRET_KEY=.*|DURISENSE_SECRET_KEY=$(secret)|" -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(secret)|" env.example > .env)
+  [[ -z ${2:-} ]] || sed -i 's/^COMPOSE_FILE=.*/COMPOSE_FILE=compose.yml:compose.coolify.yml/' .env
+  mkdir -p certificates && (umask 077 && mkdir -p backups)
+  echo "Made .env with new passwords. Fill in the mail account (DURISENSE_SMTP_...) next."
+}
+
+case ${1:-} in
+  check) check ;;
+  new) new "${2:-}" "${3:-}" ;;
+  *) sed -n '2,5p' "$0"; exit 2 ;;
+esac

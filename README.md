@@ -63,7 +63,7 @@ services/simulator/        Sensor and relay simulator (Phase 1D/1E)
 services/mqtt-access/      Broker accounts, permissions and certificates
 services/node-red/         Flows that forward existing sensors during testing
 packages/contracts/        Shared JSON/OpenAPI contracts
-infrastructure/            Mosquitto configuration, backup and restore
+infrastructure/            Mosquitto configuration, backup and restore, installation on a server
 docs/                      Architecture and delivery notes
 tests/                     Cross-service integration and E2E tests
 ```

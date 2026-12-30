@@ -2,6 +2,7 @@ import { ArrowLeft } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { BrandLogo } from "../brand-logo";
+import { BASE_PATH } from "@/lib/base-path";
 
 type AuthShellProps = {
   eyebrow: string;
@@ -16,7 +17,7 @@ export function AuthShell({ eyebrow, title, description, children }: AuthShellPr
       <section className="auth-visual" aria-label="DuriSense">
         <div className="auth-visual__media">
           <Image
-            src="/images/durian-orchard-hero.png"
+            src={`${BASE_PATH}/images/durian-orchard-hero.png`}
             alt="สวนทุเรียนที่ติดตั้งสถานีตรวจอากาศ"
             fill
             priority

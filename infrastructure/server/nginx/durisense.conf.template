@@ -1,0 +1,66 @@
+# ${DURISENSE_...} is filled in when the container starts. certificate.conf is written by 40-certificate.sh.
+include /etc/nginx/certificate/issuer.conf;
+
+# Names that no other system on a shared Docker network can have.
+upstream web { zone web 64k; server durisense-web:3000 resolve; }
+upstream api { zone api 64k; server durisense-api:8000 resolve; }
+
+# Port 8081 is not published. Only a proxy on this server reaches it, and that one tells who the visitor is.
+map $server_port $visitor {
+    8081 $http_x_forwarded_for;
+    default $remote_addr;
+}
+log_format visitor '$visitor [$time_local] "$request" $status $body_bytes_sent $request_time "$http_user_agent"';
+access_log /var/log/nginx/access.log visitor;
+
+limit_req_zone $visitor zone=sign_in:1m rate=5r/s;
+limit_req_status 429;
+
+# For the health check of the container.
+server {
+    listen 127.0.0.1:8080;
+    access_log off;
+    return 204;
+}
+
+server {
+    listen 80 default_server;
+    server_name ${DURISENSE_DOMAIN} ${DURISENSE_OTHER_NAMES};
+    # Not permanent, and no Strict-Transport-Security anywhere in this file: browsers would apply it to every
+    # port of this name, and other systems on the same server (Grafana, Node-RED) are opened over plain http.
+    location / { return 302 ${DURISENSE_PUBLIC_URL}$request_uri; }
+}
+
+server {
+    listen 443 ssl default_server;
+    listen 8081 default_server;   # behind Coolify, see compose.coolify.yml
+    http2 on;
+    server_name ${DURISENSE_DOMAIN} ${DURISENSE_OTHER_NAMES};
+    include /etc/nginx/certificate/certificate.conf;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_cache shared:tls:5m;
+
+    # Opened by address or by another name: the API would refuse to sign in.
+    if ($host != "${DURISENSE_DOMAIN}") { return 302 ${DURISENSE_PUBLIC_URL}$request_uri; }
+    # When DuriSense lives under a path, the rest of the name leads there.
+    if ($uri !~ "^${DURISENSE_BASE_PATH}(/|$)") { return 302 ${DURISENSE_PUBLIC_URL}${DURISENSE_BASE_PATH}; }
+
+    add_header X-Frame-Options DENY always;
+    add_header Content-Security-Policy "frame-ancestors 'none'" always;
+
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    # Set, not added to: a visitor must not be able to choose the address that sign-in attempts are counted by.
+    proxy_set_header X-Forwarded-For $visitor;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_read_timeout 120s;
+
+    # The API does not know about the path; the web page expects it.
+    location ${DURISENSE_BASE_PATH}/api/v1/auth/ {
+        limit_req zone=sign_in burst=40 nodelay;
+        proxy_pass http://api/api/v1/auth/;
+    }
+    location ${DURISENSE_BASE_PATH}/api/ { proxy_pass http://api/api/; }
+    location / { proxy_pass http://web; }
+}

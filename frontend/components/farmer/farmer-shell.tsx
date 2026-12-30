@@ -22,6 +22,7 @@ import { apiFetch } from "@/lib/api";
 import type { SessionUser } from "@/lib/session";
 import { useSignedInOnly } from "@/lib/use-signed-in-only";
 import { ALERT_SEVERITY_LABELS } from "./alert-labels";
+import { BASE_PATH } from "@/lib/base-path";
 
 type InboxAlert = {
   id: string;
@@ -100,7 +101,7 @@ export function FarmerShell({ children }: { children: React.ReactNode }) {
     <div className="farmer-layout">
       <header className="farmer-header">
         <Link href="/farms" className="farmer-brand" aria-label="DuriSense พื้นที่จัดการสวน">
-          <Image src="/brand/logo.png" width={178} height={54} alt="DuriSense" priority />
+          <Image src={`${BASE_PATH}/brand/logo.png`} width={178} height={54} alt="DuriSense" priority />
           <span>พื้นที่จัดการสวน</span>
         </Link>
 

@@ -34,3 +34,7 @@ Thumbs.db
 # Logs
 *.log
 npm-debug.log*
+
+# A server installation: passwords, certificates and personal data
+infrastructure/server/backups/
+infrastructure/server/certificates/

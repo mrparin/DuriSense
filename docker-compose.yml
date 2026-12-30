@@ -79,7 +79,7 @@ services:
       context: .
       dockerfile: services/mqtt-access/Dockerfile
     environment:
-      DURISENSE_DATABASE_URL: postgresql+asyncpg://durisense:change-me@db:5432/durisense
+      DURISENSE_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-durisense}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-durisense}
       DURISENSE_MQTT_PUBLIC_HOST: ${DURISENSE_MQTT_PUBLIC_HOST:-localhost}
     volumes:
       - ./backend/app:/app/app
@@ -120,7 +120,7 @@ services:
     build: ./backend
     environment:
       DURISENSE_ENVIRONMENT: ${DURISENSE_ENVIRONMENT:-development}
-      DURISENSE_DATABASE_URL: ${DURISENSE_DATABASE_URL:-postgresql+asyncpg://durisense:change-me@db:5432/durisense}
+      DURISENSE_DATABASE_URL: ${DURISENSE_DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:-durisense}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-durisense}}
       DURISENSE_ALLOWED_ORIGINS: ${DURISENSE_ALLOWED_ORIGINS:-["http://127.0.0.1:3000","http://localhost:3000","http://127.0.0.1:4173","http://localhost:4173"]}
       DURISENSE_ALLOWED_HOSTS: ${DURISENSE_ALLOWED_HOSTS:-["127.0.0.1","localhost","api"]}
       DURISENSE_COOKIE_SECURE: ${DURISENSE_COOKIE_SECURE:-false}
@@ -169,7 +169,7 @@ services:
       context: .
       dockerfile: services/mqtt-ingestor/Dockerfile
     environment:
-      DURISENSE_DATABASE_URL: postgresql+asyncpg://durisense:change-me@db:5432/durisense
+      DURISENSE_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-durisense}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-durisense}
       DURISENSE_MQTT_HOST: mosquitto
       DURISENSE_MQTT_PORT: 8884
       DURISENSE_MQTT_USERNAME: durisense-ingestor
@@ -194,7 +194,7 @@ services:
       context: .
       dockerfile: services/simulator/Dockerfile
     environment:
-      DURISENSE_DATABASE_URL: postgresql+asyncpg://durisense:change-me@db:5432/durisense
+      DURISENSE_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-durisense}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-durisense}
       DURISENSE_MQTT_HOST: mosquitto
       DURISENSE_MQTT_PORT: 8883
       DURISENSE_MQTT_CA_FILE: /run/mqtt/ca.crt

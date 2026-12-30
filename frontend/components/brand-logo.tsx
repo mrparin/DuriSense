@@ -1,5 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
+import { BASE_PATH } from "@/lib/base-path";
 
 type BrandLogoProps = {
   href?: string;
@@ -11,7 +12,7 @@ export function BrandLogo({ href = "/", priority = false, className = "" }: Bran
   return (
     <Link className={`brand-logo ${className}`.trim()} href={href} aria-label="DuriSense หน้าหลัก">
       <Image
-        src="/brand/logo.png"
+        src={`${BASE_PATH}/brand/logo.png`}
         alt="DuriSense"
         width={224}
         height={84}

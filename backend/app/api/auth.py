@@ -57,13 +57,13 @@ def client_ip(request: Request) -> str:
 
 
 def set_auth_cookies(response: Response, session_token: str, csrf_token: str, settings: Settings) -> None:
-    response.set_cookie("durisense_session", session_token, httponly=True, secure=settings.cookie_secure, samesite="lax", max_age=settings.session_minutes * 60, path="/")
-    response.set_cookie("durisense_csrf", csrf_token, httponly=False, secure=settings.cookie_secure, samesite="lax", max_age=settings.session_minutes * 60, path="/")
+    response.set_cookie("durisense_session", session_token, httponly=True, secure=settings.cookie_secure, samesite="lax", max_age=settings.session_minutes * 60, path=settings.cookie_path)
+    response.set_cookie("durisense_csrf", csrf_token, httponly=False, secure=settings.cookie_secure, samesite="lax", max_age=settings.session_minutes * 60, path=settings.cookie_path)
 
 
-def clear_auth_cookies(response: Response) -> None:
-    response.delete_cookie("durisense_session", path="/")
-    response.delete_cookie("durisense_csrf", path="/")
+def clear_auth_cookies(response: Response, settings: Settings) -> None:
+    response.delete_cookie("durisense_session", path=settings.cookie_path)
+    response.delete_cookie("durisense_csrf", path=settings.cookie_path)
 
 
 @router.post("/register", response_model=RegistrationResponse, status_code=201)
@@ -192,11 +192,11 @@ async def refresh_session(request: Request, response: Response, auth: AuthContex
 
 
 @router.post("/logout", response_model=GenericResponse)
-async def logout(request: Request, response: Response, auth: AuthContext = Depends(csrf_protected), db: AsyncSession = Depends(get_db)):
+async def logout(request: Request, response: Response, auth: AuthContext = Depends(csrf_protected), db: AsyncSession = Depends(get_db), settings: Settings = Depends(get_settings)):
     auth.session.revoked_at = now_utc()
     await audit(db, request.state.request_id, "identity.logout", "session", auth.session.id, actor_id=auth.user.id)
     await db.commit()
-    clear_auth_cookies(response)
+    clear_auth_cookies(response, settings)
     return GenericResponse(message="Logged out")
 
 

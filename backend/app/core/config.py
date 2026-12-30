@@ -1,6 +1,7 @@
 from datetime import date
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -50,11 +51,17 @@ class Settings(BaseSettings):
     admin_password: str | None = None
     admin_mfa_secret: str | None = None
 
+    @property
+    def cookie_path(self) -> str:
+        """Other web sites under the same name do not get the session."""
+        return urlsplit(self.public_app_url).path.rstrip("/") or "/"
+
     @model_validator(mode="after")
     def validate_production_settings(self):
         if self.environment == "production" and self.expose_dev_tokens:
             raise ValueError("development tokens cannot be exposed in production")
-        if self.environment == "production" and "development-only" in self.secret_key:
+        # Both examples in this repository are public.
+        if self.environment == "production" and self.secret_key.startswith(("development-only", "replace-with")):
             raise ValueError("production requires a unique secret key")
         if self.environment == "production" and not (self.smtp_host and self.smtp_from_email):
             raise ValueError("production requires SMTP host and sender")

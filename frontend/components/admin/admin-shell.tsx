@@ -7,6 +7,7 @@ import { usePathname } from "next/navigation";
 import { useEffect } from "react";
 import { SignOutButton } from "@/components/sign-out-button";
 import { checkSession, useSignedInOnly } from "@/lib/use-signed-in-only";
+import { BASE_PATH } from "@/lib/base-path";
 
 export function AdminShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -19,7 +20,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
     <div className="admin-layout">
       <header className="admin-header">
         <Link href="/admin/users" className="admin-brand" aria-label="DuriSense ผู้ดูแลระบบ">
-          <Image src="/brand/logo.png" width={178} height={54} alt="DuriSense" priority />
+          <Image src={`${BASE_PATH}/brand/logo.png`} width={178} height={54} alt="DuriSense" priority />
           <span>ผู้ดูแลระบบ</span>
         </Link>
         <SignOutButton className="admin-icon-button" />

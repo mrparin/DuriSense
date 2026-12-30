@@ -1,3 +1,5 @@
+import { BASE_PATH } from "./base-path";
+
 export type ApiErrorBody = {
   code: string;
   message: string;
@@ -115,7 +117,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     const csrf = cookieValue("durisense_csrf");
     if (csrf) headers.set("X-CSRF-Token", decodeURIComponent(csrf));
   }
-  const response = await fetch(`/api/v1${path}`, {
+  const response = await fetch(`${BASE_PATH}/api/v1${path}`, {
     ...init,
     headers,
     credentials: "same-origin",
@@ -131,7 +133,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
 }
 
 export async function apiDownload(path: string, fallbackFilename: string): Promise<string> {
-  const response = await fetch(`/api/v1${path}`, {
+  const response = await fetch(`${BASE_PATH}/api/v1${path}`, {
     method: "GET",
     credentials: "same-origin",
     cache: "no-store",

@@ -1,6 +1,6 @@
 # Infrastructure
 
-ค่าตั้งของ Mosquitto ฐานข้อมูล และการสำรองข้อมูล ส่วน Nginx และชุดติดตั้งบน server จริงยังไม่มี
+ค่าตั้งของ Mosquitto ฐานข้อมูล และการสำรองข้อมูล วิธีติดตั้งบน server อยู่ใน [server](./server/README.md)
 
 ## Mosquitto
 

@@ -1,0 +1,38 @@
+# For a server where Coolify (its proxy is Traefik) already has the ports 80 and 443. Used together with
+# compose.yml when COMPOSE_FILE in .env names both; `./setup.sh new NAME coolify` writes that.
+#
+# Coolify's settings are not changed. Its proxy reads these labels while the container runs, sends only the names
+# (and path) below to DuriSense, and asks for their certificate. When the container stops, the routes are gone.
+services:
+  nginx:
+    ports: !reset []
+    networks: [app_net, proxy_net]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: coolify
+      # Port 80 only leads to https.
+      traefik.http.routers.durisense-http.rule: &names (Host(`${DURISENSE_DOMAIN}`)${DURISENSE_OTHER_NAMES:+ || Host(`${DURISENSE_OTHER_NAMES}`)}) && PathPrefix(`${DURISENSE_BASE_PATH:-/}`)
+      traefik.http.routers.durisense-http.entrypoints: http
+      traefik.http.routers.durisense-http.service: durisense-http
+      traefik.http.services.durisense-http.loadbalancer.server.port: 80
+      traefik.http.routers.durisense.rule: *names
+      traefik.http.routers.durisense.entrypoints: https
+      traefik.http.routers.durisense.tls.certresolver: letsencrypt
+      traefik.http.routers.durisense.service: durisense
+      traefik.http.services.durisense.loadbalancer.server.port: 8081
+
+  # Stations may also use port 443, under a name of their own (DURISENSE_MQTT_PUBLIC_HOST), when a firewall blocks
+  # 8883. Traefik passes the connection on without opening it; the broker's own certificate is used.
+  mosquitto:
+    networks: [iot_net, proxy_net]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: coolify
+      traefik.tcp.routers.durisense-mqtt.rule: HostSNI(`${DURISENSE_MQTT_PUBLIC_HOST:-mqtt.${DURISENSE_DOMAIN}}`)
+      traefik.tcp.routers.durisense-mqtt.entrypoints: https
+      traefik.tcp.routers.durisense-mqtt.tls.passthrough: "true"
+      traefik.tcp.routers.durisense-mqtt.service: durisense-mqtt
+      traefik.tcp.services.durisense-mqtt.loadbalancer.server.port: 8883
+
+networks:
+  proxy_net: { external: true, name: coolify }

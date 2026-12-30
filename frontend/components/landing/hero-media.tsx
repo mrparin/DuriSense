@@ -3,6 +3,7 @@
 import { Sprout } from "lucide-react";
 import Image from "next/image";
 import { useState } from "react";
+import { BASE_PATH } from "@/lib/base-path";
 
 export function HeroMedia() {
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
@@ -16,7 +17,7 @@ export function HeroMedia() {
       {state !== "error" && (
         <Image
           className="hero__image"
-          src="/images/durian-orchard-hero.png"
+          src={`${BASE_PATH}/images/durian-orchard-hero.png`}
           alt="สวนทุเรียนที่ติดตั้งสถานีตรวจอากาศและระบบให้น้ำ"
           fill
           priority

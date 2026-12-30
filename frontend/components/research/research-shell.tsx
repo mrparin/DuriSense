@@ -8,6 +8,7 @@ import { SignOutButton } from "@/components/sign-out-button";
 import { apiFetch } from "@/lib/api";
 import type { SessionUser } from "@/lib/session";
 import { useSignedInOnly } from "@/lib/use-signed-in-only";
+import { BASE_PATH } from "@/lib/base-path";
 
 export function ResearchShell({ children }: { children: React.ReactNode }) {
   const [hasFarms, setHasFarms] = useState(false);
@@ -25,7 +26,7 @@ export function ResearchShell({ children }: { children: React.ReactNode }) {
     <div className="admin-layout">
       <header className="admin-header">
         <Link href="/research" className="admin-brand" aria-label="DuriSense งานวิจัย">
-          <Image src="/brand/logo.png" width={178} height={54} alt="DuriSense" priority />
+          <Image src={`${BASE_PATH}/brand/logo.png`} width={178} height={54} alt="DuriSense" priority />
           <span>งานวิจัย</span>
         </Link>
         <SignOutButton className="admin-icon-button" />
