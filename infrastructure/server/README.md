@@ -152,7 +152,12 @@ docker ps --format 'table {{.Names}}\t{{.Status}}'
 ค่าของสวนที่ใช้ข้อมูลจำลองจะหยุดเดิน ถ้าต้องการให้เดินต่อ ให้ตั้ง `COMPOSE_PROFILES=simulator` ใน `.env`
 แล้วรัน `docker compose up -d`
 
-## 5. ดูแลระบบ
+## 5. รับค่าจาก broker ของระบบเดิม
+
+ใช้เมื่อเซนเซอร์ส่งค่าเข้า MQTT broker ของระบบเดิมอยู่แล้ว ตัวแปลงจะอ่านจาก broker นั้นแล้วส่งเข้า DuriSense ให้
+โดยไม่ต้องแก้ระบบเดิมหรือเซนเซอร์ วิธีตั้งค่าอยู่ใน [orchard-bridge](../../services/orchard-bridge/README.md#ติดตั้งบน-server)
+
+## 6. ดูแลระบบ
 
 **ปรับเป็นรุ่นใหม่** สำรองข้อมูลก่อนทุกครั้ง:
 
@@ -160,7 +165,11 @@ docker ps --format 'table {{.Names}}\t{{.Status}}'
 docker compose exec db-backup bash /backup.sh now
 git pull
 docker compose up -d --build
+docker compose restart mosquitto
 ```
+
+คำสั่งสุดท้ายให้ Mosquitto อ่านไฟล์ตั้งค่ารุ่นใหม่ สถานีจะต่อกลับมาเอง
+ค่าที่สถานีส่งมาระหว่างเปลี่ยนรุ่นไม่หาย Mosquitto เก็บไว้ให้จนกว่าจะบันทึกลงฐานข้อมูลได้
 
 **ข้อมูลสำรอง** สร้างทุกวันเวลา 02:00 ในโฟลเดอร์ `backups` ซึ่งอยู่บนดิสก์เดียวกับฐานข้อมูล ถ้าดิสก์เสียจะหายทั้งคู่
 ให้คัดลอกออกจาก server เป็นประจำ หรือตั้ง `DURISENSE_BACKUP_DIR` ไปที่ดิสก์อื่น ข้อมูลในนั้นมีข้อมูลส่วนบุคคล
@@ -185,6 +194,6 @@ docker compose logs --tail 50 api
 **ถอนออกทั้งหมด** คำสั่งนี้ลบฐานข้อมูลของ DuriSense ถาวร เหลือเฉพาะโฟลเดอร์ `backups` ระบบเดิมไม่เปลี่ยน:
 
 ```bash
-docker compose --profile simulator --profile restore down --volumes
-docker image rm durisense-nginx durisense-web durisense-api durisense-mqtt-access durisense-mqtt-ingestor
+docker compose --profile simulator --profile bridge --profile restore down --volumes
+docker image rm durisense-nginx durisense-web durisense-api durisense-mqtt-access durisense-mqtt-ingestor durisense-orchard-bridge
 ```

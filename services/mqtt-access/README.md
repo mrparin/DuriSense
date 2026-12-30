@@ -6,11 +6,12 @@
 | Volume | เนื้อหา | ใครอ่านได้ |
 | --- | --- | --- |
 | `mqtt_broker` | รหัสผ่าน (เฉพาะ hash), สิทธิ์ (ACL), ใบรับรองและกุญแจของเซิร์ฟเวอร์ | Mosquitto |
-| `mqtt_services` | `ca.crt` และรหัสผ่านของ `durisense-api`, `durisense-ingestor` | API, Ingestor, Simulator |
+| `mqtt_services` | `ca.crt` และรหัสผ่านของ `durisense-api`, `durisense-ingestor`, `durisense-bridge` | API, Ingestor, Simulator, Orchard Bridge |
 | `mqtt_ca` | กุญแจที่ใช้ออกใบรับรอง | บริการนี้เท่านั้น |
 
 - เมื่อมีอะไรเปลี่ยน ไฟล์ `version` จะเปลี่ยนเป็นลำดับสุดท้าย แล้ว `infrastructure/mosquitto/run.sh` สั่งให้ Mosquitto โหลดใหม่โดยไม่ต้องหยุดทำงาน
 - รหัสของสถานีที่สร้าง ยกเลิก หรือเปลี่ยนใหม่ มีผลภายในไม่กี่วินาที สถานีที่ถูกยกเลิกจะหลุดจากการเชื่อมต่อทันที
+- บัญชี `durisense-bridge` มีเฉพาะเมื่อตั้ง `DURISENSE_BRIDGE_TOPIC` และเขียนได้เฉพาะค่าอากาศและดินของสถานีนั้น ([orchard-bridge](../orchard-bridge/README.md))
 - ใบรับรองของเซิร์ฟเวอร์มีอายุ 2 ปีและต่อเองก่อนหมดอายุ 30 วัน ส่วน CA มีอายุ 10 ปี
 - ถ้าฐานข้อมูลหยุดทำงาน Mosquitto ยังใช้ไฟล์เดิมต่อ สถานีจึงไม่หลุด
 

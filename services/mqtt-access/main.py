@@ -52,6 +52,21 @@ STATION_REPORTS = ("weather", "soil/+", "status", "event", "relay/command_ack", 
 UNSAFE_IN_TOPIC = re.compile(r"[+#/\s\x00-\x1f]")
 
 
+def bridge_account(topic: str) -> dict[str, tuple[str, ...]]:
+    """The account of services/orchard-bridge: it may only report the values of the one station in `topic`."""
+    place = topic.strip().strip("/").split("/")
+    if place == [""]:
+        return {}
+    if len(place) != 5 or place[0] != "durian" or any(not part or UNSAFE_IN_TOPIC.search(part) for part in place):
+        logger.error("The orchard bridge has no access: DURISENSE_BRIDGE_TOPIC is not the topic of a station")
+        return {}
+    prefix = f"durian/{place[1]}/{place[2]}/+/{place[4]}"
+    return {"durisense-bridge": (f"write {prefix}/weather", f"write {prefix}/soil/+")}
+
+
+SERVICE_TOPICS |= bridge_account(os.environ.get("DURISENSE_BRIDGE_TOPIC", ""))
+
+
 def replace_file(path: Path, content: bytes, *, mode: int, owner: int | None = None) -> None:
     temporary = path.with_name(f".{path.name}")
     temporary.unlink(missing_ok=True)

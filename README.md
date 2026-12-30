@@ -62,6 +62,7 @@ services/mqtt-ingestor/    MQTT ingestion (Phase 1D)
 services/simulator/        Sensor and relay simulator (Phase 1D/1E)
 services/mqtt-access/      Broker accounts, permissions and certificates
 services/node-red/         Flows that forward existing sensors during testing
+services/orchard-bridge/   Fetches values from the broker of another system on the same server
 packages/contracts/        Shared JSON/OpenAPI contracts
 infrastructure/            Mosquitto configuration, backup and restore, installation on a server
 docs/                      Architecture and delivery notes

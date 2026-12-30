@@ -189,6 +189,7 @@ services:
     environment:
       <<: *database-url
       DURISENSE_MQTT_PUBLIC_HOST: ${DURISENSE_MQTT_PUBLIC_HOST:-${DURISENSE_DOMAIN}}
+      DURISENSE_BRIDGE_TOPIC: ${DURISENSE_BRIDGE_TOPIC:-}
     volumes:
       - mqtt_ca:/mqtt/ca
       - mqtt_broker:/mqtt/broker
@@ -264,6 +265,43 @@ services:
     mem_limit: 512m
     cpus: 1
 
+  # Fetches values from the broker of another system, for sensors that cannot send to DuriSense themselves.
+  # Off unless COMPOSE_PROFILES in .env names `bridge`. See services/orchard-bridge/README.md.
+  orchard-bridge:
+    <<: *service
+    profiles: ["bridge"]
+    image: durisense-orchard-bridge
+    build: { context: ../.., dockerfile: services/orchard-bridge/Dockerfile }
+    environment:
+      DURISENSE_MQTT_HOST: mosquitto
+      DURISENSE_MQTT_PORT: 8884
+      DURISENSE_MQTT_USERNAME: durisense-bridge
+      DURISENSE_MQTT_PASSWORD_FILE: /run/mqtt/durisense-bridge.password
+      DURISENSE_MQTT_CA_FILE: /run/mqtt/ca.crt
+      DURISENSE_BRIDGE_FILE: /data/waiting.json
+      DURISENSE_BRIDGE_SOURCE: ${DURISENSE_BRIDGE_SOURCE:-}
+      DURISENSE_BRIDGE_SOURCE_TOPIC: ${DURISENSE_BRIDGE_SOURCE_TOPIC:-}
+      DURISENSE_BRIDGE_SOURCE_USERNAME: ${DURISENSE_BRIDGE_SOURCE_USERNAME:-}
+      DURISENSE_BRIDGE_SOURCE_PASSWORD: ${DURISENSE_BRIDGE_SOURCE_PASSWORD:-}
+      DURISENSE_BRIDGE_TOPIC: ${DURISENSE_BRIDGE_TOPIC:-}
+      DURISENSE_BRIDGE_SOIL_SENSOR: ${DURISENSE_BRIDGE_SOIL_SENSOR:-}
+    volumes:
+      - mqtt_services:/run/mqtt:ro
+      - bridge_data:/data
+    networks: [iot_net]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    depends_on:
+      mqtt-access: { condition: service_healthy }
+      mosquitto: { condition: service_started }
+    healthcheck:
+      test: ["CMD-SHELL", "find /tmp/connected -mmin -1 | grep -q ."]
+      interval: 15s
+      timeout: 3s
+      retries: 4
+      start_period: 60s
+    mem_limit: 256m
+    cpus: 1
+
 # Fixed addresses. Docker would otherwise take any free range, and that can be the one people reach the server
 # from, such as a VPN: they would lose the whole server, not only DuriSense. setup.sh checks this.
 networks:
@@ -283,3 +321,4 @@ volumes:
   mqtt_services:
   backup_test:
   web_certificates:
+  bridge_data:

@@ -128,6 +128,14 @@ def test_code_that_would_widen_permissions_gets_no_access(access):
     assert "readwrite" not in permissions.decode()
 
 
+def test_the_orchard_bridge_may_only_report_values_of_its_station(access):
+    account = access.bridge_account(" durian/t/f/plot-1/WS-004/ ")
+    assert account == {"durisense-bridge": ("write durian/t/f/+/WS-004/weather", "write durian/t/f/+/WS-004/soil/+")}
+    assert "durisense-bridge" not in access.SERVICE_TOPICS  # only where it is asked for
+    for topic in ("", "durian/t/f/WS-004", "durian/t/f/p/WS-004/weather", "durian/t/f/p/+", "durian/#/f/p/WS-004", "farm/t/f/p/WS-004", "durian//f/p/WS-004", "durian/t/f/p/a\ntopic write #"):
+        assert access.bridge_account(topic) == {}
+
+
 def test_broker_certificate_follows_the_public_address(access, owners, tmp_path):
     def names():
         certificate = x509.load_pem_x509_certificate((tmp_path / "broker" / "server.crt").read_bytes())
