@@ -1,7 +1,7 @@
 """Who waters a plot: people, or the system by ordering the pump. The orders themselves are in telemetry/auto_watering.py."""
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from uuid import UUID, uuid4
 
 from sqlalchemy import select
@@ -14,9 +14,11 @@ from app.domains.identity.models import User
 from app.domains.operations.models import AutoRunState, AutoWatering, RelayChannel, RelayCommand, RelaySchedule
 from app.domains.operations.relay_reports import ensure_utc
 from app.domains.operations.relay_stops import run_end
-from app.domains.operations.schemas import WateringMode, WateringModeItem, WateringModesResponse, WateringModeWrite
+from app.domains.operations.schemas import (
+    StageWatering, WateringMode, WateringModeItem, WateringModesResponse, WateringModeWrite,
+)
 from app.domains.registry.access import can_control_relays, check_farm_access
-from app.domains.registry.models import Device, DeviceKind, DeviceStatus, Farm, Plot
+from app.domains.registry.models import Device, DeviceKind, DeviceStatus, Farm, GrowthStage, Plot
 from app.domains.registry.station_credentials import only_simulated
 from app.domains.telemetry.auto_watering import IN_PROGRESS, RUN_NOTICE, STOP_NOTICE, UNRESOLVED, close_alerts
 from app.domains.telemetry.watering import plan_watering
@@ -44,6 +46,28 @@ def _missing(plot: Plot, has_sensor: bool) -> list[str]:
     return [name for name, value in known.items() if not value]
 
 
+def _by_stage(plot: Plot, today: date) -> list[StageWatering]:
+    result = []
+    for stage in GrowthStage:
+        plan = plan_watering(
+            today, plot.canopy_width_m, plot.emitters_per_tree, plot.emitter_lph, None, plot.watering_every_days, stage,
+        )
+        if stage is GrowthStage.FLOWER_INDUCTION:
+            result.append(StageWatering(stage=stage.value, minutes_low=0, minutes_high=0, litres_low=0, litres_high=0))
+        elif plan.first_minutes_low is not None:
+            result.append(StageWatering(
+                stage=stage.value, minutes_low=plan.first_minutes_low, minutes_high=plan.first_minutes_high,
+                litres_low=plan.first_litres_low, litres_high=plan.first_litres_high,
+            ))
+        elif plan.should_take_minutes is not None:
+            litres = plan.give_litres_a_day * plan.every_days
+            result.append(StageWatering(
+                stage=stage.value, minutes_low=plan.should_take_minutes, minutes_high=plan.should_take_minutes,
+                litres_low=litres, litres_high=litres,
+            ))
+    return result
+
+
 async def get_watering_modes(db: AsyncSession, farm_id: UUID, user: User) -> WateringModesResponse | None:
     farm = await check_farm_access(db, farm_id, user)
     if not farm:
@@ -61,6 +85,7 @@ async def get_watering_modes(db: AsyncSession, farm_id: UUID, user: User) -> Wat
             plot_id=plot.id, plot_name=plot.name, mode=WateringMode.MANUAL,
             growth_stage=plot.growth_stage.value if plot.growth_stage else None,
             missing=_missing(plot, plot.id in with_sensor), minutes_now=plan.should_take_minutes or None,
+            every_days=plot.watering_every_days, stages=_by_stage(plot, today),
         )
         if auto := autos.get(plot.id):
             item.mode = WateringMode.AUTO if auto.enabled else WateringMode.MANUAL

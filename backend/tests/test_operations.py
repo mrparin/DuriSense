@@ -364,4 +364,30 @@ async def test_a_silent_station_is_not_switched_on_but_may_be_switched_off(clien
             tenant_id=station.tenant_id, station_id=station.id, status="ONLINE", recorded_at=datetime.now(timezone.utc),
         ))
         await db.commit()
-    assert (await send(client, farm_id, channels[1], headers)).status_code == 202
+    # But not that it has a control box, or whether the pump is off.
+    shown = await relay(client, farm_id, channels[1])
+    assert (shown["station_online"], shown["last_ack_at"], shown["state_confirmed"]) == (True, None, False)
+    refused = await send(client, farm_id, channels[1], headers)
+    assert (refused.status_code, refused.json()["code"]) == (409, "RELAY_NEVER_REPORTED")
+    assert (await send(client, farm_id, channels[1], headers, state="OFF")).status_code == 202
+    await station_reports(station_id)
+    assert (await relay(client, farm_id, channels[2]))["state_confirmed"] is True
+    assert (await send(client, farm_id, channels[2], headers)).status_code == 202
+
+
+async def test_what_the_simulator_said_does_not_count_for_a_real_board(client, sent_relay_messages):
+    farm_id, headers, (ch1, *_) = await set_up_station(client)  # the last report is ten minutes old
+    assert (await relay(client, farm_id, ch1))["state_confirmed"] is True
+    made = await client.post(f"/api/v1/weather-stations/{ch1['station_id']}/credentials", headers=headers)
+    assert made.status_code == 201, made.text
+
+    # The simulator may still say something while it leaves.
+    await station_reports(ch1["station_id"])
+    shown = await relay(client, farm_id, ch1)
+    assert (shown["station_online"], shown["last_ack_at"], shown["state_confirmed"]) == (True, None, False)
+    refused = await send(client, farm_id, ch1, headers)
+    assert (refused.status_code, refused.json()["code"]) == (409, "RELAY_NEVER_REPORTED")
+
+    await station_reports(ch1["station_id"], at=datetime.now(timezone.utc) + timedelta(minutes=2))
+    assert (await relay(client, farm_id, ch1))["state_confirmed"] is True
+    assert (await send(client, farm_id, ch1, headers)).status_code == 202

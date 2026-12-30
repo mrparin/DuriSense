@@ -399,6 +399,26 @@ async def test_what_is_needed_before_it_can_be_chosen(farm):
     assert [entry.detail["mode"] for entry in entries] == ["AUTO"]
 
 
+async def test_minutes_of_every_stage(farm):
+    plot = await farm.plot()
+    stages = {item["stage"]: item for item in plot["stages"]}
+    assert list(stages) == [
+        "BRANCH", "FLOWER_INDUCTION", "FIRST_WATERING", "FLOWERING", "FRUIT_SET", "YOUNG_FRUIT", "FRUIT_GROWTH", "RIPENING",
+    ]
+    now, first = stages["FRUIT_GROWTH"], stages["FIRST_WATERING"]
+    assert (plot["growth_stage"], plot["every_days"]) == ("FRUIT_GROWTH", 3)
+    assert now["minutes_low"] == now["minutes_high"] == pytest.approx(plot["minutes_now"])
+    # 2 heads of 120 litres an hour give 4 litres a minute.
+    assert now["litres_low"] == pytest.approx(4 * now["minutes_low"])
+    assert (first["minutes_low"], first["minutes_high"], first["litres_low"], first["litres_high"]) == (75, 100, 300, 400)
+    assert stages["FLOWER_INDUCTION"]["minutes_high"] == 0
+    assert stages["YOUNG_FRUIT"]["minutes_low"] == pytest.approx(0.95 * now["minutes_low"])
+
+    # The first watering does not depend on the canopy.
+    await farm.orchard.change_plot(canopy_width_m=None)
+    assert [item["stage"] for item in (await farm.plot())["stages"]] == ["FLOWER_INDUCTION", "FIRST_WATERING"]
+
+
 async def test_simulated_soil_dries_and_gets_wet_only_where_the_system_waters(farm, simulator):  # noqa: F811
     plot, station = UUID(farm.orchard.plot_id), UUID(farm.orchard.station_id)
     async with SessionLocal() as db:

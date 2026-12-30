@@ -56,7 +56,7 @@ class RelayChannelResponse(BaseModel):
     desired_state: str
     reported_state: str
     last_command_at: datetime | None
-    last_ack_at: datetime | None
+    last_ack_at: datetime | None  # None: the control box has never told its state, so ON commands are refused
     active_duration_seconds: int | None = None
     auto_off_at: datetime | None = None
     remaining_seconds: int | None = None
@@ -103,6 +103,16 @@ class WateringModeWrite(BaseModel):
         return self
 
 
+class StageWatering(BaseModel):
+    """One watering of a tree in a growth stage, in this month. Low and high differ only for the first watering after the drought."""
+
+    stage: str
+    minutes_low: float  # 0: no water in this stage
+    minutes_high: float
+    litres_low: float
+    litres_high: float
+
+
 class WateringModeItem(BaseModel):
     plot_id: UUID
     plot_name: str
@@ -111,6 +121,8 @@ class WateringModeItem(BaseModel):
     # SOIL_SENSOR, EMITTERS, CANOPY_WIDTH, WATERING_INTERVAL: what is needed before AUTO can be chosen
     missing: list[str]
     minutes_now: float | None  # how long one watering should take today
+    every_days: int | None = None
+    stages: list[StageWatering] = []  # in the order of the year; only those that the figures of the plot are enough for
     # As chosen last time, also while people water the plot.
     channel_id: UUID | None = None
     max_minutes: int | None = None

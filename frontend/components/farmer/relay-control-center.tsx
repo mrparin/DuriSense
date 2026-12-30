@@ -45,6 +45,7 @@ type RelayChannel = {
   desired_state: "ON" | "OFF";
   reported_state: "ON" | "OFF";
   last_command_at: string | null;
+  /** null: the control box has never told its state, so nobody knows it and it cannot be switched on. */
   last_ack_at: string | null;
   active_duration_seconds: number | null;
   auto_off_at: string | null;
@@ -436,7 +437,7 @@ export function RelayControlCenter() {
       );
     } catch (error) {
       const code = error instanceof ApiError ? error.body.code : "";
-      addToast("error", "สั่งงานไม่สำเร็จ", DISPATCH_ERRORS[code] ?? "กรุณาลองใหม่อีกครั้ง");
+      addToast("error", "สั่งงานไม่สำเร็จ", DISPATCH_ERRORS[code] ?? (error instanceof ApiError ? error.message : "กรุณาลองใหม่อีกครั้ง"));
       loadRelayChannels();
     } finally {
       setActionLoadingId(null);
@@ -616,6 +617,12 @@ export function RelayControlCenter() {
             farmId={farmId}
             timeZone={farms.find((farm) => farm.id === farmId)?.timezone ?? "Asia/Bangkok"}
             channels={channels}
+            onUseMinutes={(minutes) => {
+              setDurationChoice("custom");
+              setCustomHours(String(Math.floor(minutes / 60)));
+              setCustomMinutes(String(minutes % 60));
+              addToast("success", `ตั้งเวลา ${formatDurationLabel(minutes * 60)}แล้ว`, "กดเปิดปั๊มหรือวาล์วที่ต้องการ แล้วจะปิดเองเมื่อครบเวลานี้");
+            }}
             onChanged={(title, message) => {
               addToast("success", title, message);
               loadRelayChannels();
@@ -628,6 +635,7 @@ export function RelayControlCenter() {
             const activeCount = grp.channels.filter((c) => c.state_confirmed && c.reported_state === "ON").length;
             const unknownCount = grp.channels.filter((c) => !c.state_confirmed).length;
             const offlineChannel = grp.channels.find((c) => !c.station_online);
+            const silentBoxes = [...new Set(grp.channels.filter((c) => c.last_ack_at === null && c.station_online).map((c) => c.station_code))];
 
             return (
               <div
@@ -758,7 +766,17 @@ export function RelayControlCenter() {
                     <span>
                       สถานี {offlineChannel.station_code} {offlineChannel.station_last_heard_at
                         ? `ขาดการติดต่อ ได้รับข้อมูลล่าสุดเมื่อ ${new Date(offlineChannel.station_last_heard_at).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} น.`
-                        : "ยังไม่เคยส่งข้อมูล"} จึงยังสั่งเปิดไม่ได้ สถานะที่แสดงด้านล่างเป็นค่าล่าสุดที่ได้รับ
+                        : "ยังไม่เคยส่งข้อมูล"} จึงยังสั่งเปิดไม่ได้{offlineChannel.last_ack_at && " สถานะที่แสดงด้านล่างเป็นค่าล่าสุดที่ได้รับ"}
+                    </span>
+                  </p>
+                )}
+
+                {silentBoxes.length > 0 && (
+                  <p role="status" style={{ display: "flex", alignItems: "flex-start", gap: "0.5rem", margin: "0 0 1rem", padding: "0.7rem 0.9rem", borderRadius: "8px", background: "#fffbeb", color: "#92400e", fontSize: "0.9rem" }}>
+                    <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: 3 }} />
+                    <span>
+                      <strong>ยังไม่เคยได้รับสถานะจากกล่องควบคุมของสถานี {silentBoxes.join(", ")}</strong> ระบบจึงไม่รู้ว่าปั๊มและวาล์วเปิดหรือปิดอยู่ ให้ไปดูที่หน้าสวน
+                      ปุ่มเปิดจะใช้ได้เมื่อกล่องแจ้งสถานะมาครั้งแรก ถ้าติดตั้งกล่องแล้ว ให้ตรวจไฟเลี้ยงและการเชื่อมต่อของกล่อง
                     </span>
                   </p>
                 )}
@@ -774,13 +792,16 @@ export function RelayControlCenter() {
                   {grp.channels.map((ch) => {
                     const isUnknown = !ch.state_confirmed;
                     const isOn = !isUnknown && ch.reported_state === "ON";
+                    const neverReported = ch.last_ack_at === null;
                     const isPending = ch.command_state === "PENDING";
                     const isBusy = isPending || actionLoadingId === ch.id;
-                    // With an unknown state the only safe command is OFF.
-                    const nextState: RelayState = isOn || isUnknown ? "OFF" : "ON";
+                    // With an unknown state the only safe command is OFF. A box that never answered and was not told to
+                    // switch on has nothing to switch off, so it only shows that switching on has to wait.
+                    const isLocked = neverReported && ch.desired_state === "OFF";
+                    const nextState: RelayState = isOn || (isUnknown && !isLocked) ? "OFF" : "ON";
                     const needsValidTimer = nextState === "ON" && isTimerInvalid;
                     const isOutOfReach = nextState === "ON" && !ch.station_online;
-                    const isDisabled = isBusy || !ch.can_control || needsValidTimer || isOutOfReach;
+                    const isDisabled = isBusy || !ch.can_control || needsValidTimer || isOutOfReach || isLocked;
                     const lastCommandFailed =
                       ch.command_state != null && ch.command_state !== "PENDING" && ch.command_state !== "ACKNOWLEDGED";
 
@@ -839,7 +860,7 @@ export function RelayControlCenter() {
                                 </span>
                               ) : isUnknown ? (
                                 <span style={{ display: "flex", alignItems: "center", gap: "4px", color: "#b45309", fontSize: 12, fontWeight: 700 }}>
-                                  <AlertTriangle style={{ width: 14 }} /> ไม่ทราบสถานะ
+                                  <AlertTriangle style={{ width: 14 }} /> {neverReported ? "ยังไม่เคยแจ้งสถานะ" : "ไม่ทราบสถานะ"}
                                 </span>
                               ) : isOn ? (
                                 <span style={{ display: "flex", alignItems: "center", gap: "4px", color: "#10b981", fontSize: 12, fontWeight: 700 }}>
@@ -907,7 +928,7 @@ export function RelayControlCenter() {
                           )}
 
                           {/* Unknown state or failed command */}
-                          {(isUnknown || lastCommandFailed) && !isPending && (
+                          {((isUnknown && !neverReported) || lastCommandFailed) && !isPending && (
                             <div
                               role="status"
                               style={{
@@ -924,7 +945,7 @@ export function RelayControlCenter() {
                               {lastCommandFailed && (
                                 <div>คำสั่งล่าสุดไม่สำเร็จ: {ch.failure_reason || "อุปกรณ์ไม่ยืนยันคำสั่ง"}</div>
                               )}
-                              {isUnknown && (
+                              {isUnknown && !neverReported && (
                                 <div>
                                   {ch.auto_off_at && "ครบเวลาปิดแล้วแต่อุปกรณ์ยังไม่ยืนยัน "}
                                   ครั้งล่าสุดอุปกรณ์แจ้งว่า{ch.reported_state === "ON" ? "เปิด" : "ปิด"}อยู่ กรุณาไปดูที่หน้าสวน
@@ -1092,12 +1113,14 @@ export function RelayControlCenter() {
                               ? "ดูสถานะได้อย่างเดียว"
                               : isBusy
                                 ? "รออุปกรณ์ยืนยัน..."
-                                : isUnknown
+                                : isUnknown && !isLocked
                                   ? "สั่งปิดเพื่อความปลอดภัย"
                                   : isOn
                                     ? "ปิด"
                                     : isOutOfReach
                                       ? "สถานีขาดการติดต่อ"
+                                    : isLocked
+                                      ? "รอกล่องแจ้งสถานะก่อน"
                                     : needsValidTimer
                                       ? "ใส่เวลาให้ถูกต้องก่อน"
                                       : "เปิด"}
@@ -1105,7 +1128,7 @@ export function RelayControlCenter() {
 
                           <div style={{ marginTop: "0.6rem", paddingTop: "0.4rem", borderTop: "1px solid var(--line)", fontSize: 11, color: "var(--ink-500)", display: "flex", justifyContent: "space-between" }}>
                             <span>{ch.gpio_pin != null ? `ขาสัญญาณ GPIO ${ch.gpio_pin}` : ""}</span>
-                            <span>{ch.last_ack_at ? `อุปกรณ์แจ้งล่าสุด ${new Date(ch.last_ack_at).toLocaleTimeString("th-TH")}` : "อุปกรณ์ยังไม่เคยแจ้งสถานะ"}</span>
+                            <span>{ch.last_ack_at ? `อุปกรณ์แจ้งล่าสุด ${new Date(ch.last_ack_at).toLocaleTimeString("th-TH")}` : ""}</span>
                           </div>
                         </div>
                       </div>

@@ -1,5 +1,5 @@
 from collections.abc import Iterable
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 from sqlalchemy import desc, select
@@ -29,9 +29,13 @@ from app.domains.operations.schemas import (
     RelayScheduleWrite,
 )
 from app.domains.registry.access import can_control_relays, check_farm_access
-from app.domains.registry.models import Device, DeviceKind, DeviceStatus, Farm, Plot
+from app.domains.registry.models import Device, DeviceCredential, DeviceKind, DeviceStatus, Farm, Plot
 from app.domains.telemetry.queries import last_reading_times, latest_health
 from app.domains.telemetry.service import determine_device_health_status
+
+
+# Time for the simulator to leave after a person has made the password for a real board.
+HANDOVER = timedelta(minutes=1)
 
 
 def now_utc() -> datetime:
@@ -109,6 +113,28 @@ def is_connected(last_heard: datetime | None) -> bool:
     return determine_device_health_status(last_heard) in ("ONLINE", "DEGRADED")
 
 
+async def real_boards_since(db: AsyncSession, station_ids: Iterable[UUID]) -> dict[UUID, datetime]:
+    """From when on the reports of a station come from the real board that a person made the password for."""
+    return {
+        station_id: ensure_utc(made_at) + HANDOVER for station_id, made_at in await db.execute(
+            select(DeviceCredential.device_id, DeviceCredential.created_at).where(
+                DeviceCredential.device_id.in_(set(station_ids)),
+                DeviceCredential.revoked_at.is_(None),
+                DeviceCredential.issued_by.is_not(None),
+            )
+        )
+    }
+
+
+def state_reported_at(channel: RelayChannel, real_since: datetime | None) -> datetime | None:
+    """When the control box last told the state. None: it never did, so nobody knows whether the pump is on.
+
+    What the simulator said before a real board took over does not count.
+    """
+    at = ensure_utc(channel.last_ack_at) if channel.last_ack_at else None
+    return None if at is None or (real_since is not None and at < real_since) else at
+
+
 async def get_farm_relay_channels(db: AsyncSession, farm_id: UUID, user: User) -> list[RelayChannelResponse] | None:
     farm = await check_farm_access(db, farm_id, user)
     if not farm:
@@ -123,6 +149,7 @@ async def get_farm_relay_channels(db: AsyncSession, farm_id: UUID, user: User) -
     latest = await latest_commands(db, channel_ids)
     executed = await latest_commands(db, channel_ids, executed_only=True)
     heard = await stations_last_heard(db, channels)
+    real_since = await real_boards_since(db, (ch.station_id for ch in channels))
     can_control = await can_control_relays(db, farm_id, user)
 
     plots = {p.id: p.name for p in (await db.scalars(select(Plot).where(Plot.farm_id == farm_id))).all()}
@@ -141,6 +168,7 @@ async def get_farm_relay_channels(db: AsyncSession, farm_id: UUID, user: User) -
         st = stations.get(ch.station_id)
         command = latest.get(ch.id)
         deadline = pulse_deadline(executed.get(ch.id)) if ch.reported_state == "ON" else None
+        reported_at = state_reported_at(ch, real_since.get(ch.station_id))
         res.append(RelayChannelResponse(
             id=ch.id,
             farm_id=ch.farm_id,
@@ -155,14 +183,14 @@ async def get_farm_relay_channels(db: AsyncSession, farm_id: UUID, user: User) -
             desired_state=ch.desired_state,
             reported_state=ch.reported_state,
             last_command_at=ensure_utc(ch.last_command_at) if ch.last_command_at else None,
-            last_ack_at=ensure_utc(ch.last_ack_at) if ch.last_ack_at else None,
+            last_ack_at=reported_at,
             active_duration_seconds=executed[ch.id].duration_seconds if deadline else None,
             auto_off_at=deadline,
             remaining_seconds=max(0, round((deadline - now).total_seconds())) if deadline else None,
             command_id=command.id if command else None,
             command_state=command.state if command else None,
             failure_reason=command.failure_reason if command else None,
-            state_confirmed=is_state_confirmed(ch, command, deadline, now),
+            state_confirmed=reported_at is not None and is_state_confirmed(ch, command, deadline, now),
             station_online=is_connected(heard.get(ch.station_id)),
             station_last_heard_at=heard.get(ch.station_id),
             can_control=can_control,
@@ -223,6 +251,10 @@ async def issue_relay_command(
         of_station = await db.scalars(select(RelayChannel).where(RelayChannel.station_id == channel.station_id))
         if not is_connected((await stations_last_heard(db, of_station)).get(channel.station_id)):
             raise APIError(409, "STATION_OFFLINE", "The station has not reported for too long to be switched on")
+        # Readings alone do not show that there is a control box, or whether the pump is off now.
+        real_since = await real_boards_since(db, [channel.station_id])
+        if state_reported_at(channel, real_since.get(channel.station_id)) is None:
+            raise APIError(409, "RELAY_NEVER_REPORTED", "The control box has never reported the state of its relays")
 
     issued = await create_relay_command(
         db, channel,

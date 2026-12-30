@@ -9,6 +9,15 @@ import { GROWTH_STAGES, type GrowthStage } from "@/lib/growth-stages";
 
 type Missing = "SOIL_SENSOR" | "EMITTERS" | "CANOPY_WIDTH" | "WATERING_INTERVAL";
 
+type StageWatering = {
+  stage: GrowthStage;
+  /** 0: no water in this stage. Low and high differ only for the first watering after the drought. */
+  minutes_low: number;
+  minutes_high: number;
+  litres_low: number;
+  litres_high: number;
+};
+
 type PlotMode = {
   plot_id: string;
   plot_name: string;
@@ -16,6 +25,8 @@ type PlotMode = {
   growth_stage: GrowthStage | null;
   missing: Missing[];
   minutes_now: number | null;
+  every_days: number | null;
+  stages: StageWatering[];
   channel_id: string | null;
   max_minutes: number | null;
   stop_reason: string | null;
@@ -40,6 +51,7 @@ type Channel = {
 
 const RELOAD_MS = 15_000;
 const MAX_MINUTES = 240; // Same limit as the API.
+const DAY_MINUTES = 24 * 60; // Longer than this, the figures of the emitters must be wrong.
 
 const MISSING_LABELS: Record<Missing, string> = {
   SOIL_SENSOR: "เซนเซอร์วัดดินในแปลง",
@@ -53,6 +65,66 @@ const STAGES_LEFT_TO_PEOPLE: Partial<Record<GrowthStage, string>> = {
   FLOWER_INDUCTION: "ช่วงกักโศกระบบจะไม่สั่งปั๊ม",
   FIRST_WATERING: "ช่วงชักนำตาดอกระบบจะไม่สั่งปั๊ม ให้ดูใบและตาดอกแล้วเปิดน้ำเอง",
 };
+
+const wholeMinutes = (value: number) => Math.max(1, Math.round(value));
+
+function minutesText(low: number, high: number): string {
+  const [from, to] = [wholeMinutes(low), wholeMinutes(high)];
+  if (from !== to) return `${from}-${to} นาที`;
+  if (from < 120) return `${from} นาที`;
+  return [`${Math.floor(from / 60)} ชม.`, from % 60 > 0 && `${from % 60} นาที`].filter(Boolean).join(" ");
+}
+
+function litresText(low: number, high: number): string {
+  const [from, to] = [low, high].map((value) => Math.round(value).toLocaleString("th-TH"));
+  return from === to ? `${from} ลิตร` : `${from}-${to} ลิตร`;
+}
+
+function StageMinutes({ plot, onUse }: { plot: PlotMode; onUse?: (minutes: number) => void }) {
+  const now = plot.stages.find((item) => item.stage === plot.growth_stage);
+  // Without a stage the amount goes by the month.
+  const byMonth = plot.growth_stage === null && plot.minutes_now !== null ? plot.minutes_now : null;
+  const every = plot.every_days === 1 ? "ทุกวัน" : `ทุก ${plot.every_days} วัน`;
+  const minutes = now ? now.minutes_low : byMonth;
+  const isUsable = minutes !== null && minutes > 0 && minutes <= DAY_MINUTES;
+
+  if (!now && byMonth === null) return null;
+  return (
+    <div className="watering-mode__time">
+      <p>
+        {minutes === 0
+          ? <><strong>งดให้น้ำ</strong> 10-14 วัน จนใบที่ปลายกิ่งเริ่มตก</>
+          : !isUsable
+            ? <>คำนวณได้นานเกิน 24 ชั่วโมงต่อครั้ง <Link href="/farms">ตรวจตัวเลขของหัวจ่ายน้ำ</Link></>
+            : now?.stage === "FIRST_WATERING"
+              ? <>ให้น้ำครั้งเดียว <strong>{minutesText(now.minutes_low, now.minutes_high)}</strong> (ต้นละ {litresText(now.litres_low, now.litres_high)}) แล้วงดน้ำต่อ 4-5 วันเพื่อรอดูตาดอก ต้นเล็กให้น้อยลง</>
+              : <>ให้น้ำ{every} ครั้งละ <strong>{minutesText(minutes!, minutes!)}</strong>{now ? ` (ต้นละ ${litresText(now.litres_low, now.litres_high)})` : <> คิดตามเดือนนี้ <Link href="/farms">เลือกระยะของต้น</Link> เพื่อให้ตรงขึ้น</>}</>}
+        {isUsable && onUse && (
+          <>{" "}<button type="button" onClick={() => onUse(wholeMinutes(minutes!))}>ใช้เวลา {minutesText(minutes!, minutes!)}ตอนกดเปิด</button></>
+        )}
+      </p>
+      {plot.stages.length > 2 && (
+        <details>
+          <summary>เวลาให้น้ำของทุกระยะ</summary>
+          <table>
+            <thead><tr><th scope="col">ระยะของต้น</th><th scope="col">เปิดครั้งละ</th><th scope="col">น้ำต่อต้น</th></tr></thead>
+            <tbody>
+              {plot.stages.map((item) => (
+                <tr key={item.stage} aria-current={item.stage === plot.growth_stage ? "true" : undefined}>
+                  <th scope="row">{GROWTH_STAGES[item.stage]}{item.stage === plot.growth_stage && <em>ตอนนี้</em>}</th>
+                  {item.minutes_high === 0
+                    ? <td colSpan={2}>งดให้น้ำ</td>
+                    : <><td>{item.minutes_high > DAY_MINUTES ? "เกิน 24 ชั่วโมง" : minutesText(item.minutes_low, item.minutes_high)}{item.stage === "FIRST_WATERING" && " ครั้งเดียว"}</td><td>{litresText(item.litres_low, item.litres_high)}</td></>}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p>คิดจากหัวจ่ายน้ำ ความกว้างของพุ่มใบ และการให้น้ำ{every}ที่กรอกไว้ ตามอากาศของเดือนนี้ <Link href="/farms">แก้ไขข้อมูลแปลง</Link></p>
+        </details>
+      )}
+    </div>
+  );
+}
 
 function describeLastRun(plot: PlotMode, timeZone: string): string {
   if (!plot.last_run_at) return "";
@@ -176,12 +248,15 @@ export function WateringModes({
   farmId,
   timeZone,
   channels,
+  onUseMinutes,
   onChanged,
   onError,
 }: {
   farmId: string;
   timeZone: string;
   channels: Channel[];
+  /** Sets the time after which a pump that is switched on by hand closes. */
+  onUseMinutes: (minutes: number) => void;
   onChanged: (title: string, message: string) => void;
   onError: (message: string) => void;
 }) {
@@ -269,6 +344,7 @@ export function WateringModes({
         const canChooseAuto = modes.can_control && modes.auto_available && plot.missing.length === 0;
         const isEditing = editing === plot.plot_id && canChooseAuto;
         const lastRun = describeLastRun(plot, timeZone);
+        const isTooShort = isAuto && !isEditing && plot.minutes_now !== null && plot.max_minutes !== null && wholeMinutes(plot.minutes_now) > plot.max_minutes;
         const stageNote = isAuto && plot.growth_stage ? STAGES_LEFT_TO_PEOPLE[plot.growth_stage] : undefined;
         return (
           <article key={plot.plot_id} className="watering-mode">
@@ -309,12 +385,14 @@ export function WateringModes({
                 </span>
               </div>
             )}
+            {!isEditing && <StageMinutes plot={plot} onUse={modes.can_control && (!isAuto || stageNote) ? onUseMinutes : undefined} />}
             {isAuto && !isEditing && (
               <p>
-                ใช้ {pump ? `${pump.display_name} (${pump.station_code} ช่อง ${pump.channel_number})` : "ปั๊มที่เลือกไว้"} เปิดครั้งละไม่เกิน {plot.max_minutes} นาที{" "}
+                ระบบใช้ {pump ? `${pump.display_name} (${pump.station_code} ช่อง ${pump.channel_number})` : "ปั๊มที่เลือกไว้"} เปิดตามเวลาที่คำนวณ แต่ไม่เกิน {plot.max_minutes} นาที{" "}
                 {canChooseAuto && <button type="button" onClick={() => setEditing(plot.plot_id)}>แก้ไข</button>}
               </p>
             )}
+            {isTooShort && <p className="is-problem">ระบบจะเปิดแค่ {plot.max_minutes} นาที น้ำอาจไม่พอสำหรับระยะนี้ ถ้าต้องการให้ครบ ให้แก้เวลาที่เปิดได้นานสุด</p>}
             {stageNote && !isEditing && <p>{stageNote}</p>}
             {lastRun && !isEditing && !(plot.stop_reason && plot.last_run_state === "FAILED") && <p>{lastRun}</p>}
             {plot.missing.length > 0 && (modes.auto_available || isAuto) && (
