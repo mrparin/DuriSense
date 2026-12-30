@@ -11,7 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.timezones import resolve_tz, utc_offset_seconds
 from app.domains.alerts.models import AlertEvent, AlertRule, AlertSeverity, AlertState
 from app.domains.identity.models import RoleCode, User
-from app.domains.operations.models import AutoWatering, RelayChannel, RelaySchedule
+from app.domains.operations.backups import STATUS_ROW, backup_state
+from app.domains.operations.models import AutoWatering, BackupStatus, RelayChannel, RelaySchedule
 from app.domains.registry.access import check_farm_access
 from app.domains.registry.models import (
     CalibratedMetric, CalibrationRecord, Device, DeviceKind, DeviceStatus, Farm, GrowthStage, Plot,
@@ -40,6 +41,7 @@ from app.domains.telemetry.rain import RAIN_COUNTER, RAINFALL, Rain, rain_at_sta
 from app.domains.telemetry.schemas import (
     AdminTelemetryOverview,
     AirLevelItem,
+    BackupOverview,
     DataGapItem,
     DataGapReportResponse,
     DaytimeAir,
@@ -83,9 +85,13 @@ def now_utc() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def get_battery_status(battery_pct: float | None) -> str:
+LOW_BATTERY_STATUSES = ("LOW", "CRITICAL")
+
+
+def get_battery_status(battery_pct: float | None, battery_ok: bool | None = None) -> str:
+    """`battery_ok` counts for stations that only say whether the battery is good or low."""
     if battery_pct is None:
-        return "UNKNOWN"
+        return "UNKNOWN" if battery_ok is None else "GOOD" if battery_ok else "LOW"
     if battery_pct >= 50.0:
         return "GOOD"
     if battery_pct >= 20.0:
@@ -128,13 +134,15 @@ def determine_device_health_status(
     battery_pct: float | None = None,
     rssi_dbm: int | None = None,
     timeout_seconds: int = 3600,
+    battery_ok: bool | None = None,
 ) -> str:
     if not last_seen:
         return "NEVER_SEEN"
     silence = now_utc() - last_seen
     if silence.total_seconds() > timeout_seconds:
         return "OFFLINE"
-    if (battery_pct is not None and battery_pct < 20.0) or (rssi_dbm is not None and rssi_dbm < -85) or silence > LATE_AFTER:
+    low_battery = get_battery_status(battery_pct, battery_ok) in LOW_BATTERY_STATUSES
+    if low_battery or (rssi_dbm is not None and rssi_dbm < -85) or silence > LATE_AFTER:
         return "DEGRADED"
     return "ONLINE"
 
@@ -241,7 +249,7 @@ async def get_latest_telemetry(db: AsyncSession, farm_id: UUID, user: User) -> L
         rssi = health.rssi_dbm if health else None
         metrics = _metric_values(readings)
         last_heard = last_seen or (as_utc(health.recorded_at) if health else None)
-        st_status = determine_device_health_status(last_heard, batt_pct, rssi)
+        st_status = determine_device_health_status(last_heard, batt_pct, rssi, battery_ok=health.battery_ok if health else None)
 
         station_summaries.append(StationTelemetrySummary(
             station_id=st.id,
@@ -690,6 +698,7 @@ async def get_admin_telemetry_overview(db: AsyncSession, user: User) -> AdminTel
     ]
 
     ingestion_rate = round(total_readings_24h / 1440.0, 2)
+    backup = await db.get(BackupStatus, STATUS_ROW)
 
     return AdminTelemetryOverview(
         active_stations_count=active_stations_count,
@@ -698,6 +707,13 @@ async def get_admin_telemetry_overview(db: AsyncSession, user: User) -> AdminTel
         quarantined_messages_24h=quarantined_messages_24h,
         ingestion_rate_per_min=ingestion_rate,
         recent_quarantine_logs=quarantine_items,
+        backup=BackupOverview(
+            state=backup_state(backup, now_utc()).value,
+            last_backup_at=backup.last_backup_at if backup else None,
+            last_test_at=backup.last_test_at if backup else None,
+            failing_since=backup.failing_since if backup else None,
+            last_error=backup.last_error if backup else None,
+        ),
     )
 
 
@@ -753,8 +769,9 @@ async def get_farm_health_summary(
         batt_pct = health.battery_pct if health else None
         rssi = health.rssi_dbm if health else None
 
-        status = determine_device_health_status(last_seen, batt_pct, rssi)
-        batt_status = get_battery_status(batt_pct)
+        batt_ok = health.battery_ok if health else None
+        status = determine_device_health_status(last_seen, batt_pct, rssi, battery_ok=batt_ok)
+        batt_status = get_battery_status(batt_pct, batt_ok)
         signal_qual = get_signal_quality(rssi)
 
         if status == "ONLINE":
@@ -766,7 +783,7 @@ async def get_farm_health_summary(
         else:
             offline_count += 1
 
-        if batt_pct is not None and batt_pct < 20.0:
+        if batt_status in LOW_BATTERY_STATUSES:
             low_battery_count += 1
         if rssi is not None and rssi < -85:
             weak_signal_count += 1
@@ -855,7 +872,8 @@ async def get_device_health_detail(
     last_seen = last_reading or (as_utc(health.recorded_at) if health else None)
     batt_pct = health.battery_pct if health else None
     rssi = health.rssi_dbm if health else None
-    status = determine_device_health_status(last_seen, batt_pct, rssi)
+    batt_ok = health.battery_ok if health else None
+    status = determine_device_health_status(last_seen, batt_pct, rssi, battery_ok=batt_ok)
 
     offline_sec = (now_utc() - last_seen).total_seconds() if last_seen else None
     uptime_fmt = format_duration_th(health.uptime_seconds) if (health and health.uptime_seconds) else None
@@ -870,7 +888,7 @@ async def get_device_health_detail(
         status=status,
         battery_pct=batt_pct,
         battery_voltage=health.battery_voltage if health else None,
-        battery_status=get_battery_status(batt_pct),
+        battery_status=get_battery_status(batt_pct, batt_ok),
         rssi_dbm=rssi,
         signal_quality=get_signal_quality(rssi),
         uptime_seconds=health.uptime_seconds if health else None,
@@ -883,6 +901,7 @@ async def get_device_health_detail(
                 recorded_at=h.recorded_at,
                 battery_pct=h.battery_pct,
                 battery_voltage=h.battery_voltage,
+                battery_status=get_battery_status(h.battery_pct, h.battery_ok),
                 rssi_dbm=h.rssi_dbm,
                 status=h.status,
                 uptime_seconds=h.uptime_seconds,

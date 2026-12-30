@@ -24,6 +24,7 @@ from app.domains.operations.relay_schedules import find_due_schedules, report_la
 from app.domains.operations.relay_stops import report_unconfirmed_stops
 from app.domains.telemetry.service import check_farm_offline_devices, farms_with_offline_rules
 from app.domains.telemetry.auto_watering import follow_runs
+from app.domains.telemetry.battery_alerts import report_battery
 from app.domains.telemetry.watering_alerts import farms_to_advise, report_watering
 from packages.contracts.relay import RelayAckPayload, RelayStatePayload
 
@@ -170,6 +171,19 @@ async def evaluate_alerts(db: AsyncSession, **reading_context):
         logger.exception("Alert evaluation failed")
 
 
+async def watch_battery(db: AsyncSession, station, report):
+    """After the report is committed, so a failure here never loses it."""
+    try:
+        async with alert_lock:
+            event = await report_battery(db, station, report, now_utc())
+            await db.commit()
+        if event:
+            logger.warning(f"Alert {event.state.value}: {event.title}")
+    except Exception:
+        await db.rollback()
+        logger.exception("Battery check failed")
+
+
 async def process_mqtt_message(topic: str, payload_raw: bytes):
     received_at = now_utc()
     try:
@@ -256,22 +270,25 @@ async def process_mqtt_message(topic: str, payload_raw: bytes):
         if msg_type == "status":
             battery_pct = payload.get("battery_pct")
             battery_voltage = payload.get("battery_voltage")
+            battery_ok = payload.get("battery_ok")  # true, false, 1 or 0
             rssi_dbm = payload.get("rssi_dbm")
             uptime_seconds = payload.get("uptime_seconds")
             firmware_version = payload.get("firmware_version")
             status_val = payload.get("status", "ONLINE")
 
-            db.add(DeviceHealthHistory(
+            report = DeviceHealthHistory(
                 tenant_id=tenant_id,
                 station_id=station.id,
                 battery_pct=battery_pct,
                 battery_voltage=battery_voltage,
+                battery_ok=None if battery_ok is None else bool(battery_ok),
                 rssi_dbm=rssi_dbm,
                 uptime_seconds=uptime_seconds,
                 firmware_version=firmware_version,
                 status=status_val,
                 recorded_at=observed_at,
-            ))
+            )
+            db.add(report)
             db.add(RawMqttMessage(
                 tenant_id=tenant_id,
                 station_id=station.id,
@@ -284,6 +301,7 @@ async def process_mqtt_message(topic: str, payload_raw: bytes):
             ))
             await db.commit()
             logger.info(f"Recorded health status for {station.display_name} ({status_val})")
+            await watch_battery(db, station, report)
             return
 
         # Process Weather Readings

@@ -2,6 +2,7 @@
 
 import {
   AlertOctagon,
+  Archive,
   CheckCircle2,
   Cpu,
   Database,
@@ -23,6 +24,14 @@ type QuarantineLogItem = {
   received_at: string;
 };
 
+type BackupOverview = {
+  state: "OK" | "WAITING" | "FAILING" | "SILENT";
+  last_backup_at: string | null;
+  last_test_at: string | null;
+  failing_since: string | null;
+  last_error: string | null;
+};
+
 type AdminOverview = {
   active_stations_count: number;
   online_stations_count: number;
@@ -30,7 +39,18 @@ type AdminOverview = {
   quarantined_messages_24h: number;
   ingestion_rate_per_min: number;
   recent_quarantine_logs: QuarantineLogItem[];
+  backup: BackupOverview;
 };
+
+const BACKUP_STATES: Record<BackupOverview["state"], { label: string; color: string }> = {
+  OK: { label: "ทำงานปกติ", color: "var(--brand-700)" },
+  WAITING: { label: "กำลังรอผลการตรวจ", color: "var(--ink-600)" },
+  FAILING: { label: "สำรองข้อมูลไม่สำเร็จ", color: "#b91c1c" },
+  SILENT: { label: "บริการสำรองข้อมูลไม่ทำงาน", color: "#b91c1c" },
+};
+
+const moment = (value: string | null, missing: string) =>
+  value ? new Date(value).toLocaleString("th-TH", { dateStyle: "medium", timeStyle: "short" }) : missing;
 
 // The ingestor stores these reasons in English for its logs; the original stays as a tooltip.
 const REJECT_REASONS: [RegExp, string][] = [
@@ -188,6 +208,30 @@ export default function AdminTelemetryPage() {
                 ? "มีข้อมูลเข้าระบบใน 25 นาทีที่ผ่านมา"
                 : "ไม่มีข้อมูลเข้าระบบเกิน 25 นาทีแล้ว ควรตรวจสอบระบบรับข้อมูลและอุปกรณ์"}
             </div>
+          </section>
+
+          {/* Backups */}
+          <section className="registry-surface" style={{ padding: "var(--space-5)" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "var(--space-3)", marginBottom: "var(--space-3)" }}>
+              <Archive style={{ color: BACKUP_STATES[overview.backup.state].color, width: 24, height: 24 }} />
+              <div>
+                <h2 style={{ fontSize: 18, margin: 0 }}>การสำรองข้อมูล</h2>
+                <span style={{ fontSize: 13, fontWeight: 600, color: BACKUP_STATES[overview.backup.state].color }}>
+                  {BACKUP_STATES[overview.backup.state].label}
+                  {overview.backup.state === "FAILING" && ` ตั้งแต่ ${moment(overview.backup.failing_since, "-")}`}
+                </span>
+              </div>
+            </div>
+            <div style={{ display: "flex", gap: "var(--space-2) var(--space-6)", flexWrap: "wrap", fontSize: 13, color: "var(--ink-800)", background: "var(--canvas-soft)", padding: "var(--space-3) var(--space-4)", borderRadius: "var(--radius-sm)" }}>
+              <span>สำรองล่าสุด: <strong>{moment(overview.backup.last_backup_at, "ยังไม่มี")}</strong></span>
+              <span>ทดลองกู้คืนล่าสุด: <strong>{moment(overview.backup.last_test_at, "ยังไม่เคย")}</strong></span>
+            </div>
+            {(overview.backup.state === "FAILING" || overview.backup.state === "SILENT") && (
+              <p style={{ fontSize: 13, color: "var(--ink-800)", margin: "var(--space-3) 0 0", overflowWrap: "anywhere" }}>
+                ตรวจว่าดิสก์ที่เก็บข้อมูลสำรองยังต่ออยู่และมีที่ว่าง ระบบจะลองใหม่เองทุก 5 นาที
+                {overview.backup.last_error && <> ข้อความจากระบบ: <code>{overview.backup.last_error}</code></>}
+              </p>
+            )}
           </section>
 
           {/* Quarantine Logs Table */}

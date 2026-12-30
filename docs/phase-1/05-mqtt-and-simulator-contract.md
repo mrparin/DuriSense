@@ -26,6 +26,26 @@ durian/{tenant_id}/{farm_id}/{plot_id}/{station_id}/relay/state
 
 วิธีทำงานจริงอยู่ใน [services/mqtt-access](../../services/mqtt-access/README.md) และ [infrastructure](../../infrastructure/README.md)
 
+## Status Payload 2.0
+
+```json
+{
+  "schema_version": "2.0",
+  "message_id": "01JZ7C2M6Q8V4K1T9H3R5N0PXD",
+  "station_id": "ws_001",
+  "observed_at": "2026-06-25T14:30:00+07:00",
+  "battery_pct": 87.5,
+  "battery_voltage": 4.1,
+  "battery_ok": true,
+  "rssi_dbm": -62,
+  "uptime_seconds": 86400,
+  "firmware_version": "1.4.0"
+}
+```
+
+ส่งเฉพาะค่าที่บอร์ดรู้ บอร์ดที่บอกได้แค่ว่าแบตเตอรี่ปกติหรืออ่อนให้ส่ง `battery_ok` โดยไม่ต้องส่ง `battery_pct`
+ระบบแจ้งเตือนเมื่อ `battery_pct` ต่ำกว่า 20 หรือ `battery_ok` เป็น `false`
+
 ## Production Weather Payload 2.0
 
 ```json

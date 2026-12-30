@@ -40,6 +40,8 @@ class Settings(BaseSettings):
     smtp_from_email: str | None = None
     smtp_starttls: bool = True
     email_poll_seconds: int = 10
+    # Who hears about trouble with the system itself, such as failed backups. Empty: all administrators.
+    operations_email: str | None = None
     login_attempts: int = 5
     lockout_minutes: int = 15
     # Before this day, readings of devices with the same code in different organisations could be mixed up.

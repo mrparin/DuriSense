@@ -69,7 +69,29 @@ test("messages wait for a connection and go out in order", () => {
 test("the list of waiting messages holds one week", () => {
   const station = bridge();
   for (let n = 0; n < 1010; n += 1) { station.sample({ rain_total_mm: n }); station.tick(10); }
-  assert.match(station.status.text, /รอส่ง 1008 /);
+  assert.match(station.status.text, /รอส่ง 1010 /);
+  for (let n = 0; n < 1010; n += 1) { station.sample({ battery_ok: 1 }); station.tick(10); }
+  assert.match(station.status.text, /รอส่ง 2016 /); // one week of weather and battery
+});
+
+test("the battery goes out after the weather, with the last value that the station sent", () => {
+  const station = bridge();
+  station.sample({ battery_ok: 1 });
+  station.time += MINUTE;
+  station.sample({ battery_ok: 0 });
+  station.time += MINUTE;
+  station.sample({});
+  const weather = station.tick(8);
+  assert.equal(weather.topic, `${TOPIC}/weather`);
+  assert.equal("battery_ok" in JSON.parse(weather.payload), false);
+  const battery = station.receive({ durisense_id: weather.durisense_id });
+  assert.equal(battery.topic, `${TOPIC}/status`);
+  const { message_id, ...message } = JSON.parse(battery.payload);
+  assert.deepEqual(message, {
+    schema_version: "2.0", station_id: "WS-004", plot_id: "plot", observed_at: "2026-06-10T05:01:00.000Z", battery_ok: false,
+  });
+  assert.notEqual(message_id, weather.durisense_id);
+  assert.equal(station.receive({ durisense_id: battery.durisense_id }), null);
 });
 
 test("a missing or incomplete topic sends nothing", () => {

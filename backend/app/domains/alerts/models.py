@@ -85,7 +85,7 @@ class AlertEvent(Base):
     tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
     farm_id: Mapped[UUID] = mapped_column(ForeignKey("farms.id", ondelete="CASCADE"), nullable=False, index=True)
     # What raised the alert: a rule set by the user, a planned relay run that did not switch on, a relay
-    # channel that is not confirmed off, or the advice on watering a plot.
+    # channel that is not confirmed off, the advice on watering a plot, or a device itself.
     rule_id: Mapped[UUID | None] = mapped_column(ForeignKey("alert_rules.id", ondelete="CASCADE"), nullable=True, index=True)
     relay_schedule_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("relay_schedules.id", ondelete="SET NULL"), nullable=True, index=True
@@ -94,6 +94,7 @@ class AlertEvent(Base):
         ForeignKey("relay_channels.id", ondelete="SET NULL"), nullable=True, index=True
     )
     watering_notice: Mapped[str | None] = mapped_column(String(24))  # see telemetry/watering_alerts.py and auto_watering.py
+    device_notice: Mapped[str | None] = mapped_column(String(24))  # see telemetry/battery_alerts.py
     station_id: Mapped[UUID | None] = mapped_column(ForeignKey("devices.id", ondelete="SET NULL"), nullable=True, index=True)
     # Device that measured the value: a soil sensor, or the station itself.
     source_device_id: Mapped[UUID | None] = mapped_column(ForeignKey("devices.id", ondelete="SET NULL"), nullable=True, index=True)

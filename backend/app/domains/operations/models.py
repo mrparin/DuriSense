@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 import enum
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Integer, JSON, String, Text
+from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Integer, JSON, SmallInteger, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -186,3 +186,18 @@ class FarmActivity(Base):
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc, nullable=False)
+
+
+class BackupStatus(Base):
+    """One row, written by infrastructure/backup/backup.sh after every round. See operations/backups.py."""
+
+    __tablename__ = "backup_status"
+
+    id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_backup_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_test_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failing_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(Text)
+    # When the last e-mail about it was written. Empty while all is well.
+    alerted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

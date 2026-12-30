@@ -427,21 +427,22 @@ async def test_simulated_soil_dries_and_gets_wet_only_where_the_system_waters(fa
         assert await simulator.pumps_of_auto_plots(db) == {plot: (station, 1, False)}
 
         soil, sensor = simulator.DryingSoil(), UUID(farm.orchard.sensor_id)
-        begin = await soil.moisture(db, sensor, NOW, False)
+        begin = await soil.moisture(db, sensor, NOW, [])
         assert begin == pytest.approx(DRY[-1])  # goes on from the newest stored value
-        dry = await soil.moisture(db, sensor, NOW + HOUR, False)
+        dry = await soil.moisture(db, sensor, NOW + HOUR, [])
         assert 0.19 <= begin - dry <= 0.91
-        wet = await soil.moisture(db, sensor, NOW + HOUR + 15 * MINUTE, True)
+        still_open = [(NOW + HOUR, None)]
+        wet = await soil.moisture(db, sensor, NOW + HOUR + 15 * MINUTE, still_open)
         assert wet - dry == pytest.approx(10.5)
-        assert await soil.moisture(db, sensor, NOW + 3 * HOUR, True) == soil.WETTEST
+        assert await soil.moisture(db, sensor, NOW + 3 * HOUR, still_open) == soil.WETTEST
 
     await farm.choose("MANUAL")
     async with SessionLocal() as db:
         assert await simulator.pumps_of_auto_plots(db) == {plot: (station, 1, True)}
         # No sudden drop to the usual level, which would look like a broken sensor.
-        dry = await soil.moisture(db, sensor, NOW + 4 * HOUR, False, True)
+        dry = await soil.moisture(db, sensor, NOW + 4 * HOUR, [], True)
         assert 0.19 <= soil.WETTEST - dry <= 0.91
-        assert await soil.moisture(db, sensor, NOW + 9 * DAY, False, True) is None
+        assert await soil.moisture(db, sensor, NOW + 9 * DAY, [], True) is None
 
 
 async def test_only_owner_and_manager_choose(client, farm):

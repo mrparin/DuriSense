@@ -6,6 +6,7 @@ services:
     ports:
       - "127.0.0.1:8025:8025"
     networks: [app_net]
+    restart: unless-stopped
     security_opt: ["no-new-privileges:true"]
 
   db:
@@ -27,6 +28,7 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+    restart: unless-stopped
     security_opt: ["no-new-privileges:true"]
 
   # A backup of the database and the broker's certificate authority every day, tested every week.
@@ -111,6 +113,7 @@ services:
     depends_on:
       mqtt-access:
         condition: service_healthy
+    restart: unless-stopped
     security_opt: ["no-new-privileges:true"]
 
   api:
@@ -139,6 +142,7 @@ services:
       DURISENSE_SMTP_PASSWORD: ${DURISENSE_SMTP_PASSWORD:-}
       DURISENSE_SMTP_FROM_EMAIL: ${DURISENSE_SMTP_FROM_EMAIL:-noreply@durisense.local}
       DURISENSE_SMTP_STARTTLS: ${DURISENSE_SMTP_STARTTLS:-false}
+      DURISENSE_OPERATIONS_EMAIL: ${DURISENSE_OPERATIONS_EMAIL:-}
       DURISENSE_RESEARCH_DATA_FROM: ${DURISENSE_RESEARCH_DATA_FROM:-2026-12-26}
     volumes:
       - ./backend:/app
@@ -156,6 +160,8 @@ services:
       interval: 10s
       timeout: 3s
       retries: 10
+    # After a power cut the database may start later than this; then the next try finds it.
+    restart: unless-stopped
     security_opt: ["no-new-privileges:true"]
 
   mqtt-ingestor:
@@ -192,7 +198,7 @@ services:
       DURISENSE_MQTT_HOST: mosquitto
       DURISENSE_MQTT_PORT: 8883
       DURISENSE_MQTT_CA_FILE: /run/mqtt/ca.crt
-      DURISENSE_SIMULATOR_INTERVAL: 10
+      DURISENSE_SIMULATOR_INTERVAL: 60
       DURISENSE_SIMULATOR_RELAY_SCENARIO: ${DURISENSE_SIMULATOR_RELAY_SCENARIO:-ack}
     volumes:
       - mqtt_services:/run/mqtt:ro

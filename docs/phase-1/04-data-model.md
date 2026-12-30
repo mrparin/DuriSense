@@ -84,7 +84,12 @@ Index หลัก:
 
 ### `device_health_history`
 
-เก็บ online state, battery, RSSI, firmware, reboot reason, sequence gap และ last-seen evidence
+เก็บ online state, battery (เปอร์เซ็นต์ หรือ `battery_ok` ถ้าบอร์ดบอกได้แค่ปกติหรืออ่อน), RSSI, firmware, reboot reason, sequence gap และ last-seen evidence
+
+### `backup_status`
+
+มีแถวเดียว บริการ `db-backup` เขียนผลทุกรอบ: เวลาที่ตรวจ ชุดล่าสุด การทดลองกู้คืนล่าสุด และข้อผิดพลาด
+ส่วน `alerted_at` เป็นของ API ใช้จำว่าส่งอีเมลแจ้งไปเมื่อไร
 
 ### `raw_mqtt_messages`
 

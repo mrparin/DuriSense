@@ -68,6 +68,7 @@ export type DeviceHealthHistoryItem = {
   recorded_at: string;
   battery_pct: number | null;
   battery_voltage: number | null;
+  battery_status: string;
   rssi_dbm: number | null;
   status: string;
   uptime_seconds: number | null;
@@ -138,6 +139,13 @@ export type OfflineCheckResult = {
 };
 
 const BATTERY_LABELS: Record<string, string> = { GOOD: "ดี", FAIR: "พอใช้", LOW: "ต่ำ", CRITICAL: "ต่ำมาก" };
+const BATTERY_COLORS: Record<string, string> = { GOOD: "#16a34a", FAIR: "#d97706", LOW: "#dc2626", CRITICAL: "#dc2626" };
+
+// Some stations only say whether the battery is good or low, without a percentage.
+function batteryText(pct: number | null, status: string, digits?: number): string {
+  if (pct == null) return BATTERY_LABELS[status] ?? NO_DATA;
+  return `${digits == null ? pct : pct.toFixed(digits)}%`;
+}
 const SIGNAL_LABELS: Record<string, string> = { EXCELLENT: "ดีมาก", GOOD: "ดี", FAIR: "พอใช้", POOR: "อ่อนมาก" };
 const SEVERITY_LABELS: Record<string, string> = { CRITICAL: "รุนแรง", MODERATE: "ปานกลาง", MINOR: "เล็กน้อย" };
 const NO_DATA = "ไม่มีข้อมูล";
@@ -804,8 +812,7 @@ export function DeviceHealthCenter({
                   const tone = statusColors(st.status);
 
                   const battPct = st.battery_pct ?? null;
-                  const battColor =
-                    battPct == null ? "#9ca3af" : battPct >= 50 ? "#16a34a" : battPct >= 20 ? "#d97706" : "#dc2626";
+                  const battColor = BATTERY_COLORS[st.battery_status] ?? "#9ca3af";
 
                   const rssi = st.rssi_dbm ?? null;
                   const rssiLabel = SIGNAL_LABELS[st.signal_quality] ?? "";
@@ -897,26 +904,28 @@ export function DeviceHealthCenter({
                             <span>แบตเตอรี่</span>
                           </div>
                           <div style={{ fontSize: "1.1rem", fontWeight: 800, color: battColor }}>
-                            {battPct != null ? `${battPct.toFixed(1)}%` : NO_DATA}
+                            {batteryText(battPct, st.battery_status, 1)}
                           </div>
                           {/* Battery Bar */}
-                          <div
-                            style={{
-                              height: 5,
-                              width: "100%",
-                              background: "rgba(0,0,0,0.06)",
-                              borderRadius: 3,
-                              overflow: "hidden",
-                            }}
-                          >
+                          {battPct != null && (
                             <div
                               style={{
-                                height: "100%",
-                                width: `${Math.min(Math.max(battPct || 0, 0), 100)}%`,
-                                background: battColor,
+                                height: 5,
+                                width: "100%",
+                                background: "rgba(0,0,0,0.06)",
+                                borderRadius: 3,
+                                overflow: "hidden",
                               }}
-                            />
-                          </div>
+                            >
+                              <div
+                                style={{
+                                  height: "100%",
+                                  width: `${Math.min(Math.max(battPct, 0), 100)}%`,
+                                  background: battColor,
+                                }}
+                              />
+                            </div>
+                          )}
                         </div>
 
                         {/* Signal Quality */}
@@ -1620,7 +1629,7 @@ export function DeviceHealthCenter({
                     <div style={{ background: "var(--surface-sunken)", padding: "1rem", borderRadius: "8px" }}>
                       <span style={{ fontSize: "0.8rem", color: "var(--text-secondary)" }}>แบตเตอรี่</span>
                       <div style={{ fontSize: "1.3rem", fontWeight: 800, color: "var(--text-primary)", margin: "0.25rem 0" }}>
-                        {healthDetail.battery_pct != null ? `${healthDetail.battery_pct}%` : NO_DATA}
+                        {batteryText(healthDetail.battery_pct, healthDetail.battery_status)}
                       </div>
                       <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
                         ระดับ: {BATTERY_LABELS[healthDetail.battery_status] ?? NO_DATA} · แรงดัน: {healthDetail.battery_voltage ? `${healthDetail.battery_voltage} V` : NO_DATA}
@@ -1676,7 +1685,7 @@ export function DeviceHealthCenter({
                                   {new Date(h.recorded_at).toLocaleTimeString("th-TH")}
                                 </td>
                                 <td style={{ padding: "6px 12px", fontWeight: 600 }}>
-                                  {h.battery_pct != null ? `${h.battery_pct}%` : "-"}
+                                  {batteryText(h.battery_pct, h.battery_status)}
                                 </td>
                                 <td style={{ padding: "6px 12px" }}>
                                   {h.rssi_dbm != null ? `${h.rssi_dbm} dBm` : "-"}

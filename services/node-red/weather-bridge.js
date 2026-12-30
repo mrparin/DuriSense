@@ -3,7 +3,7 @@
 // Collects what the station sends about every 30 seconds and hands one message to DuriSense every ten minutes.
 const EVERY_MS = 10 * 60 * 1000;
 const WIND_MS = 5 * 60 * 1000;
-const MESSAGES_PER_TIME = 1;
+const MESSAGES_PER_TIME = 2;
 
 function collect(msg, now) {
     const samples = context.get("samples") || [];
@@ -12,6 +12,8 @@ function collect(msg, now) {
     if (current !== (context.get("period") ?? current)) {
         const message = summarize(samples);
         if (message) fresh.push({ path: "weather", message });
+        const battery = batteryReport(samples);
+        if (battery) fresh.push({ path: "status", message: battery });
         samples.length = 0;
     }
     if (!msg.durisense_id && msg.payload && typeof msg.payload === "object") samples.push({ at: now, ...msg.payload });
@@ -45,6 +47,13 @@ function summarize(all) {
     add("rain_accumulation", values(all, "rain_total_mm").pop(), "mm", 2);
     if (Object.keys(readings).length === 0) return null;
     return { message_id: `rpi-${RED.util.generateId()}`, observed_at: new Date(last.at).toISOString(), readings };
+}
+
+// This station does not know a percentage, only whether its battery is good (1) or low (0).
+function batteryReport(all) {
+    const last = all.filter(({ battery_ok }) => [0, 1, true, false].includes(battery_ok)).pop();
+    if (!last) return null;
+    return { message_id: `rpi-${RED.util.generateId()}`, observed_at: new Date(last.at).toISOString(), battery_ok: Boolean(last.battery_ok) };
 }
 
 // The average of 350 and 10 degrees is 0, not 180.

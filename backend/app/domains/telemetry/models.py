@@ -4,7 +4,7 @@ import math
 from uuid import UUID
 
 from sqlalchemy import (
-    JSON, BigInteger, DateTime, Double, ForeignKey, Index, Integer, String, Text, case, event, text,
+    JSON, BigInteger, Boolean, DateTime, Double, ForeignKey, Index, Integer, String, Text, case, event, text,
 )
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Mapped, Session, mapped_column
@@ -168,6 +168,7 @@ class DeviceHealthHistory(IdMixin, TimestampMixin, Base):
 
     battery_pct: Mapped[float | None] = mapped_column(Double)
     battery_voltage: Mapped[float | None] = mapped_column(Double)
+    battery_ok: Mapped[bool | None] = mapped_column(Boolean)  # from stations that know no percentage
     rssi_dbm: Mapped[int | None] = mapped_column(Integer)
     uptime_seconds: Mapped[int | None] = mapped_column(Integer)
     firmware_version: Mapped[str | None] = mapped_column(String(64))

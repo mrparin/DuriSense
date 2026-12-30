@@ -55,6 +55,7 @@ class DeviceStatusPayload(BaseModel):
     observed_at: datetime
     battery_pct: float | None = Field(default=None, ge=0.0, le=100.0)
     battery_voltage: float | None = None
+    battery_ok: bool | None = None  # for stations that only know whether it is good or low
     rssi_dbm: int | None = None
     uptime_seconds: int | None = None
     firmware_version: str | None = None

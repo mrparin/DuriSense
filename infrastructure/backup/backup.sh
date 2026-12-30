@@ -17,6 +17,7 @@ KEEP_WEEKS=4
 CHECK_EVERY=${CHECK_EVERY:-300}
 TEST_DATA=/var/lib/postgresql/data/restore-test
 FAILED=/tmp/last-round-failed
+ROUND_LOG=/tmp/last-round.log
 NAME_PATTERN='20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]'
 
 log() { echo "$(date '+%F %T') $*"; }
@@ -41,6 +42,8 @@ FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename \\gexec"
 
 make_backup() {
   local name partial
+  # A new installation: mqtt-access has not made it yet. The next round will find it.
+  [[ -e $CA_FILES/ca.key ]] || fail "the certificate authority of the MQTT broker is missing"
   name=$(date +%F_%H%M%S)
   partial=$BACKUPS/.partial-$name
   # Left by a backup that failed or was cut off, for example by switching the computer off.
@@ -167,12 +170,53 @@ daily_round() {
   fi
 }
 
+# For the web page and the e-mails of the API: `report_status [what went wrong]`.
+report_status() {
+  local newest tested= name
+  newest=$(newest_backup)
+  if [[ -n $newest ]]; then
+    name=${newest#*_}
+    newest=$(date -d "${newest%%_*} ${name:0:2}:${name:2:2}:${name:4:2}" +%s)
+  fi
+  tested=$(find "$BACKUPS" -mindepth 2 -maxdepth 2 -name restore-test.txt -exec stat -c %Y {} + | sort -rn | sed -n 1p)
+  PGCONNECT_TIMEOUT=10 psql --no-psqlrc --quiet --set ON_ERROR_STOP=1 \
+    --set newest="$newest" --set tested="$tested" --set error="${1:-}" > /dev/null <<'SQL'
+INSERT INTO backup_status AS old (id, checked_at, last_backup_at, last_test_at, failing_since, last_error)
+VALUES (
+  1, now(), to_timestamp(NULLIF(:'newest', '')::double precision), to_timestamp(NULLIF(:'tested', '')::double precision),
+  CASE WHEN :'error' <> '' THEN now() END, NULLIF(:'error', '')
+)
+ON CONFLICT (id) DO UPDATE SET
+  checked_at = excluded.checked_at, last_backup_at = excluded.last_backup_at, last_test_at = excluded.last_test_at,
+  failing_since = CASE WHEN excluded.failing_since IS NOT NULL THEN COALESCE(old.failing_since, excluded.failing_since) END,
+  last_error = excluded.last_error;
+SQL
+}
+
+# What went wrong in the last round: the first error, or else the last thing that was said.
+round_error() {
+  local said
+  # make_backup divides by zero on purpose, to stop after a failed pg_dump.
+  said=$(grep -iE 'error|failed' "$ROUND_LOG" | grep -v 'division by zero' | sed -n 1p) || said=$(tail -n 1 "$ROUND_LOG")
+  said=${said:-no message}
+  echo "${said:0:300}"
+}
+
 run() {
+  local error
   trap 'exit 0' TERM INT
   log "Daily backup after $BACKUP_HOUR:00, kept for $KEEP_DAYS days and $KEEP_WEEKS weeks"
   while true; do
     # A process of its own: inside an "if", bash would go on after a command that fails.
-    if bash "$0" round; then rm -f "$FAILED"; else touch "$FAILED"; log "ERROR: this round failed, trying again later" >&2; fi
+    if bash "$0" round 2>&1 | tee "$ROUND_LOG"; then
+      rm -f "$FAILED"
+      error=
+    else
+      touch "$FAILED"
+      log "ERROR: this round failed, trying again later" >&2
+      error=$(round_error)
+    fi
+    report_status "$error" || log "The status for the web page could not be saved" >&2
     sleep "$CHECK_EVERY" & wait $!
   done
 }

@@ -14,6 +14,7 @@ from app.db.session import SessionLocal
 from app.domains.alerts.emails import notify_by_email
 from app.domains.identity.models import EmailOutbox
 from app.domains.identity.service import now_utc
+from app.services.backup_watch import watch_backups
 
 logger = logging.getLogger("durisense-email")
 
@@ -43,6 +44,8 @@ def render_email(item: EmailOutbox, settings: Settings) -> tuple[str, str]:
                 f"ดูรายละเอียดและรับเรื่อง: {app_url}/alerts\n"
                 "ถ้าไม่ต้องการรับอีเมลนี้ เปิดหน้าการแจ้งเตือน แล้วเลือกตั้งค่าการแจ้งเตือน"
             )
+        case "operations":
+            return payload["subject"], f"{payload['body']}\n\nดูสถานะ: {app_url}/admin/telemetry"
     return "ข้อความจาก DuriSense", "มีการอัปเดตข้อมูลบัญชี DuriSense ของคุณ"
 
 
@@ -97,6 +100,8 @@ async def email_worker(settings: Settings) -> None:
             async with SessionLocal() as db:
                 await notify_by_email(db, settings)
             await deliver_pending_emails(settings)
+            async with SessionLocal() as db:
+                await watch_backups(db, settings, now_utc())
         except Exception:
             # One failed round, such as a database restart, must not end all e-mail until the next deployment.
             logger.exception("E-mail round failed")

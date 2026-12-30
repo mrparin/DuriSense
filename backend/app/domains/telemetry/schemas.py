@@ -192,6 +192,7 @@ class DeviceHealthHistoryItem(BaseModel):
     recorded_at: datetime
     battery_pct: float | None = None
     battery_voltage: float | None = None
+    battery_status: str = "UNKNOWN"
     rssi_dbm: int | None = None
     status: str = "ONLINE"
     uptime_seconds: int | None = None
@@ -310,6 +311,14 @@ class QuarantineLogItem(BaseModel):
     received_at: datetime
 
 
+class BackupOverview(BaseModel):
+    state: str  # OK, WAITING, FAILING, SILENT
+    last_backup_at: datetime | None = None
+    last_test_at: datetime | None = None
+    failing_since: datetime | None = None
+    last_error: str | None = None
+
+
 class AdminTelemetryOverview(BaseModel):
     active_stations_count: int
     online_stations_count: int
@@ -317,3 +326,4 @@ class AdminTelemetryOverview(BaseModel):
     quarantined_messages_24h: int
     ingestion_rate_per_min: float
     recent_quarantine_logs: list[QuarantineLogItem] = Field(default_factory=list)
+    backup: BackupOverview

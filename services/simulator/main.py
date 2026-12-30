@@ -32,8 +32,9 @@ DATABASE_URL = os.environ.get("DURISENSE_DATABASE_URL", "postgresql+asyncpg://du
 MQTT_HOST = os.environ.get("DURISENSE_MQTT_HOST", "mosquitto")
 MQTT_PORT = int(os.environ.get("DURISENSE_MQTT_PORT", "8883"))
 MQTT_CA_FILE = os.environ.get("DURISENSE_MQTT_CA_FILE")
-PUBLISH_INTERVAL_SECONDS = int(os.environ.get("DURISENSE_SIMULATOR_INTERVAL", "10"))
-RELAY_HEARTBEAT_ITERATIONS = 6
+PUBLISH_INTERVAL_SECONDS = int(os.environ.get("DURISENSE_SIMULATOR_INTERVAL", "60"))
+# About once a minute, as real boards do. The alerts for pumps that stay on count on that.
+RELAY_HEARTBEAT_ITERATIONS = max(1, round(60 / PUBLISH_INTERVAL_SECONDS))
 # ack: normal device, reject: refuses commands, no_ack: never answers, mismatch: relay does not move,
 # no_water: the relay moves, but no water comes out and the soil stays dry
 RELAY_SCENARIOS = ("ack", "reject", "no_ack", "mismatch", "no_water")
@@ -91,6 +92,9 @@ def generate_weather_readings(hour_of_day: float) -> dict:
     }
 
 
+PumpRun = tuple[datetime, datetime | None]  # when a pump was opened and closed; no end while it is open
+
+
 class DryingSoil:
     """Soil of the plots that the system waters: it dries, mostly by day, and gets wet while the pump of the plot is open.
 
@@ -105,9 +109,9 @@ class DryingSoil:
         self.levels: dict[UUID, tuple[float, datetime]] = {}
 
     async def moisture(
-        self, db: AsyncSession, sensor_id: UUID, now: datetime, pump_open: bool, by_people: bool = False
+        self, db: AsyncSession, sensor_id: UUID, now: datetime, runs: list[PumpRun], by_people: bool = False
     ) -> float | None:
-        """None when the soil is as usual again."""
+        """`runs` are those of the pump of the plot. None when the soil is as usual again."""
         if sensor_id not in self.levels:
             # Goes on where it was before the simulator started again.
             newest = await db.scalar(
@@ -122,7 +126,9 @@ class DryingSoil:
         hours = (now - before).total_seconds() / 3600
         # About 10 points a day: 0.2 an hour at night and up to 0.9 at noon.
         dried = 0.2 + 0.7 * max(0.0, math.sin((thai_hour(now) - 6.0) / 12.0 * math.pi))
-        level += hours * (self.WETTED_AN_HOUR if pump_open else -dried)
+        # Values are sent once a minute, but a run may begin and end in between.
+        wet = sum(max(0.0, (min(end or now, now) - max(start, before)).total_seconds()) for start, end in runs) / 3600
+        level += wet * self.WETTED_AN_HOUR - max(0.0, hours - wet) * dried
         self.levels[sensor_id] = (min(self.WETTEST, max(self.USUAL if by_people else self.DRIEST, level)), now)
         level = self.levels[sensor_id][0]
         return None if by_people and level == self.USUAL else level
@@ -309,6 +315,7 @@ class RelaySimulator:
         self.scenario = scenario
         self.states: dict[str, dict[int, str]] = {}  # station topic prefix -> channel -> ON/OFF
         self.pulse_timers: dict[tuple[str, int], asyncio.TimerHandle] = {}
+        self.runs: dict[int, list[PumpRun]] = {}  # of the last hour
 
     def on_message(self, client, userdata, message):
         self.loop.call_soon_threadsafe(self.handle_command, message.topic, message.payload)
@@ -338,6 +345,8 @@ class RelaySimulator:
         timer = self.pulse_timers.pop((prefix, channel), None)
         if timer:
             timer.cancel()
+        if state != self.channels(prefix)[channel]:
+            self.note_run(channel, state, now_utc())
         self.channels(prefix)[channel] = state
         if state == "ON" and duration_seconds:
             self.pulse_timers[(prefix, channel)] = self.loop.call_later(
@@ -349,8 +358,16 @@ class RelaySimulator:
         logger.info(f"Pulse finished: {prefix} channel {channel} is OFF")
         self.send_state(prefix)
 
-    def gives_water(self, channel: int) -> bool:
-        return self.scenario != "no_water" and any(states[channel] == "ON" for states in self.states.values())
+    def note_run(self, channel: int, state: str, now: datetime):
+        runs = [run for run in self.runs.get(channel, []) if run[1] is None or run[1] > now - timedelta(hours=1)]
+        if state == "ON":
+            runs.append((now, None))
+        elif runs and runs[-1][1] is None:
+            runs[-1] = (runs[-1][0], now)
+        self.runs[channel] = runs
+
+    def water_runs(self, channel: int) -> list[PumpRun]:
+        return [] if self.scenario == "no_water" else self.runs.get(channel, [])
 
     def channels(self, prefix: str) -> dict[int, str]:
         return self.states.setdefault(prefix, {channel: "OFF" for channel in range(1, 5)})
@@ -518,8 +535,8 @@ async def simulate_iteration(connected: dict[UUID, SimulatedStation | None], seq
                 if sensor.plot_id in pumps:
                     pump_station, channel, by_people = pumps[sensor.plot_id]
                     pump = connected.get(pump_station)
-                    pump_open = bool(pump and pump.relays.gives_water(channel))
-                    moisture = await soil.moisture(db, sensor.id, now, pump_open, by_people)
+                    runs = pump.relays.water_runs(channel) if pump else []
+                    moisture = await soil.moisture(db, sensor.id, now, runs, by_people)
 
                 soil_payload = {
                     "schema_version": "2.0",
