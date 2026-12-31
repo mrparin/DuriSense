@@ -45,6 +45,9 @@ class Settings(BaseSettings):
     operations_email: str | None = None
     # Shown on the pages about privacy and terms, for questions and requests about personal data.
     contact_email: str | None = None
+    # Sign-in with Google. The button is only there when both are filled in.
+    google_client_id: str | None = None
+    google_client_secret: str | None = None
     # Sign-in with a made-up account, for tests. Whoever opens the page can be anyone.
     social_simulated: bool = False
     login_attempts: int = 5

@@ -4,6 +4,7 @@
 #                            or farm.example.ac.th/durisense
 # ./setup.sh new NAME coolify   the same, on a server where Coolify has the ports 80 and 443
 # ./setup.sh accounts        gives services without a database account of their own one in .env; the rest stays
+# ./setup.sh google          asks for the client ID and secret of "sign in with Google", and puts them in .env
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -94,19 +95,49 @@ check() {
 
 secret() { od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
 
+# Written in place, so that .env keeps its owner and permissions.
+put() {
+  sed -i "/^$1=/d" .env
+  [[ -z $(tail -c 1 .env) ]] || echo >> .env
+  echo "$1=$2" >> .env
+}
+
 accounts() {
   [[ -f .env ]] || { echo "there is no .env yet: use ./setup.sh new NAME"; exit 1; }
   local service name made=
   for service in API INGESTOR MQTT_ACCESS SIMULATOR BACKUP; do
     name=DURISENSE_DB_${service}_LOGIN
     [[ -z $(setting "$name") ]] || continue
-    # Written in place, so that .env keeps its owner and permissions.
-    sed -i "/^$name=/d" .env
-    [[ -z $(tail -c 1 .env) ]] || echo >> .env
-    echo "$name=durisense_${service,,}:$(secret)" >> .env
+    put "$name" "durisense_${service,,}:$(secret)"
     made="$made ${service,,}"
   done
   echo "Database accounts added to .env:${made:- none, all were there}"
+}
+
+google() {
+  [[ -f .env ]] || { echo "there is no .env yet: use ./setup.sh new NAME"; exit 1; }
+  local back id password answer
+  back=$(setting DURISENSE_PUBLIC_URL)$(setting DURISENSE_BASE_PATH)/api/v1/auth/social/google/callback
+  echo "Authorized redirect URI to give to Google:"
+  echo "  $back"
+  read -rp "Client ID: " id
+  # Not shown while typing, and never on a command line, where other users of this server could read it.
+  read -rsp "Client secret (stays invisible): " password; echo
+  id=${id//[[:space:]]/}; password=${password//[[:space:]]/}
+  [[ $id =~ ^[0-9]+(-[a-z0-9]+)?\.apps\.googleusercontent\.com$ ]] || { echo "Nothing was changed: a client ID ends with .apps.googleusercontent.com"; exit 1; }
+  [[ $password =~ ^[A-Za-z0-9_-]{20,}$ ]] || { echo "Nothing was changed: this is not a whole client secret"; exit 1; }
+  # A made-up code is always refused, but the reason tells whether Google knows this client.
+  answer=$(printf 'grant_type=authorization_code&code=check&redirect_uri=%s&client_id=%s&client_secret=%s' "$back" "$id" "$password" \
+    | curl -s --max-time 15 --data @- https://oauth2.googleapis.com/token || true)
+  case $answer in
+    *'"invalid_client"'*) echo "Nothing was changed: Google does not know this client ID with this secret"; exit 1 ;;
+    *'"invalid_grant"'*) echo "Google knows this client." ;;
+    *'"redirect_uri_mismatch"'*) echo "Google knows this client, but not the redirect URI above. Add it; Google may need some minutes or hours for it." ;;
+    *) echo "Could not ask Google whether this is right. Try the button after the restart." ;;
+  esac
+  put DURISENSE_GOOGLE_CLIENT_ID "$id"
+  put DURISENSE_GOOGLE_CLIENT_SECRET "$password"
+  echo "Saved in .env. Run docker compose up -d to show the button."
 }
 
 new() {
@@ -131,5 +162,6 @@ case ${1:-} in
   check) check ;;
   new) new "${2:-}" "${3:-}" ;;
   accounts) accounts ;;
-  *) sed -n '2,6p' "$0"; exit 2 ;;
+  google) google ;;
+  *) sed -n '2,7p' "$0"; exit 2 ;;
 esac

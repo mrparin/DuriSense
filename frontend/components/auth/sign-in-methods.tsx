@@ -3,8 +3,10 @@
 import { AlertCircle, CheckCircle2, Link2, Mail, Unlink } from "lucide-react";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { ApiError, apiFetch } from "@/lib/api";
+import { refusedHere } from "@/lib/in-app-browser";
 import type { Provider } from "@/lib/sign-in-options";
 import { formatMoment } from "@/lib/thai-date";
+import { OrdinaryBrowserHint } from "./ordinary-browser-hint";
 
 type Methods = { has_password: boolean; linked: (Provider & { last_used_at: string })[]; available: Provider[] };
 type Message = { ok: boolean; text: string };
@@ -76,7 +78,9 @@ export function SignInMethods({ email, outcome }: { email: string; outcome?: str
         {methods.available.map((provider) => (
           <li key={provider.code}>
             <div><strong>{provider.name}</strong><span>ยังไม่ได้ผูก</span></div>
-            {methods.has_password && <button className="button button--secondary" type="button" disabled={busy} onClick={() => { setMessage(null); setAsking({ provider, action: "link" }); }}><Link2 aria-hidden="true" />ผูกบัญชี</button>}
+            {methods.has_password && (refusedHere(provider.code) ? <OrdinaryBrowserHint name={provider.name} /> : (
+              <button className="button button--secondary" type="button" disabled={busy} onClick={() => { setMessage(null); setAsking({ provider, action: "link" }); }}><Link2 aria-hidden="true" />ผูกบัญชี</button>
+            ))}
           </li>
         ))}
       </ul>

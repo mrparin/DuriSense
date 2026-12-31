@@ -7,7 +7,7 @@ from urllib.parse import parse_qs, urlsplit
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
-from httpx import ASGITransport, AsyncClient
+from httpx import ASGITransport, AsyncClient, MockTransport, Request, Response
 from pydantic import ValidationError
 from sqlalchemy import delete, func, select, update
 
@@ -313,6 +313,84 @@ async def test_a_token_that_proves_nothing(client, monkeypatch, wrong):
     monkeypatch.setattr(simulated_provider, "sign", bad)
     assert await visit(client) == "/login?state=social-failed"
     assert await count(SocialLoginAttempt) == 0
+
+
+GOOGLE = {"google_client_id": "1-abc.apps.googleusercontent.com", "google_client_secret": "only-for-this-test"}
+
+
+@pytest.fixture
+def google(monkeypatch):
+    """Switches Google on. It answers as its documents say, with keys of this test. Gives what it was asked, and what it tells."""
+    settings = get_settings()
+    for name, value in GOOGLE.items():
+        monkeypatch.setattr(settings, name, value)
+    asked, claims = [], {}
+
+    async def answer(request: Request) -> Response:
+        asked.append(request)
+        if str(request.url) == "https://www.googleapis.com/oauth2/v3/certs":
+            return Response(200, json=await simulated_provider.keys())
+        assert (request.method, str(request.url)) == ("POST", "https://oauth2.googleapis.com/token")
+        now = now_utc()
+        told = {
+            "iss": "https://accounts.google.com", "aud": GOOGLE["google_client_id"], "azp": GOOGLE["google_client_id"], "sub": "1102938",
+            "iat": now, "exp": now + timedelta(hours=1), "email": "somchai@example.com", "email_verified": True, "name": "สมชาย ใจดี",
+        }
+        return Response(200, json={"id_token": simulated_provider.sign(told | claims), "access_token": "not-used", "expires_in": 3599})
+
+    monkeypatch.setattr(social, "http_client", lambda: AsyncClient(transport=MockTransport(answer)))
+    return asked, claims
+
+
+async def visit_google(client, claims) -> str:
+    started = await client.get(f"{SOCIAL}/google/start")
+    query = {name: value for name, [value] in parse_qs(urlsplit(started.headers["location"]).query).items()}
+    claims.setdefault("nonce", query["nonce"])
+    back = await client.get(f"{SOCIAL}/google/callback", params={"state": query["state"], "code": "4/abc", "scope": "openid", "prompt": "none"})
+    claims.pop("nonce")
+    return local(back.headers["location"])
+
+
+@pytest.mark.parametrize("issuer", ["https://accounts.google.com", "accounts.google.com"])
+async def test_google(client, google, issuer):
+    asked, claims = google
+    claims["iss"] = issuer
+    providers = (await client.get(f"{AUTH}/options")).json()["providers"]
+    assert {"code": "google", "name": "Google"} in providers
+    address = urlsplit((await client.get(f"{SOCIAL}/google/start")).headers["location"])
+    assert f"{address.scheme}://{address.netloc}{address.path}" == "https://accounts.google.com/o/oauth2/v2/auth"
+    query = parse_qs(address.query)
+    callback = f"{get_settings().public_app_url}/api/v1/auth/social/google/callback"
+    assert (query["client_id"], query["redirect_uri"], query["prompt"]) == ([GOOGLE["google_client_id"]], [callback], ["select_account"])
+    assert GOOGLE["google_client_secret"] not in address.query
+
+    assert await visit_google(client, claims) == "/register/complete"
+    sent = parse_qs(asked[0].content.decode())
+    assert (sent["client_secret"], sent["code"], sent["redirect_uri"]) == ([GOOGLE["google_client_secret"]], ["4/abc"], [callback])
+    assert (await client.post(f"{SOCIAL}/complete", json=SIGN_UP)).json()["status"] == "ACTIVE"
+    client.cookies.clear()
+    claims["email"] = "moved@example.com"  # the id decides, not the address
+    assert await visit_google(client, claims) == "/login"
+    assert (await client.get(f"{AUTH}/session")).json()["email"] == "somchai@example.com"
+
+
+@pytest.mark.parametrize(("wrong", "reason"), [
+    ({"iss": social.SIMULATED_ISSUER}, "InvalidIssuerError"), ({"aud": "another-app"}, "InvalidAudienceError"), ({"nonce": "another"}, "SocialError"),
+], ids=["issuer", "audience", "nonce"])
+async def test_google_tokens_for_somebody_else(client, google, caplog, monkeypatch, wrong, reason):
+    # The migrations, which run before the tests on PostgreSQL, switch other loggers off.
+    monkeypatch.setattr(social.logger, "disabled", False)
+    google[1].update(wrong)
+    assert await visit_google(client, google[1]) == "/login?state=social-failed"
+    assert caplog.messages == [f"Sign-in with google failed: {reason}"]
+
+
+@pytest.mark.parametrize("missing", GOOGLE)
+async def test_google_is_off_until_both_settings_are_filled_in(client, monkeypatch, missing):
+    for name, value in GOOGLE.items():
+        monkeypatch.setattr(get_settings(), name, "" if name == missing else value)
+    assert "google" not in [item["code"] for item in (await client.get(f"{AUTH}/options")).json()["providers"]]
+    assert local((await client.get(f"{SOCIAL}/google/start")).headers["location"]) == "/login?state=social-failed"
 
 
 async def test_suspended_members_and_administrators(client):

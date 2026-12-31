@@ -7,7 +7,7 @@ import base64
 import hashlib
 import hmac
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import urlencode
 
 import httpx
@@ -34,13 +34,15 @@ class SocialError(Exception):
 @dataclass(frozen=True)
 class Provider:
     code: str
-    issuer: str
+    issuers: tuple[str, ...]
     authorize_url: str
     token_url: str
     keys_url: str
     client_id: str
     client_secret: str
     scope: str = "openid profile email"
+    # What this provider alone wants to be asked with.
+    extra: dict[str, str] = field(default_factory=dict)
 
     @property
     def name(self) -> str:
@@ -60,8 +62,17 @@ def active_providers(settings: Settings) -> dict[str, Provider]:
     if settings.social_simulated:
         inside = f"http://127.0.0.1:8000{SIMULATED_PATH}"
         providers.append(Provider(
-            "simulated", SIMULATED_ISSUER, f"{settings.public_app_url.rstrip('/')}{SIMULATED_PATH}/authorize",
+            "simulated", (SIMULATED_ISSUER,), f"{settings.public_app_url.rstrip('/')}{SIMULATED_PATH}/authorize",
             f"{inside}/token", f"{inside}/keys", SIMULATED_CLIENT, SIMULATED_SECRET,
+        ))
+    if settings.google_client_id and settings.google_client_secret:
+        providers.append(Provider(
+            # Google's documents allow both ways of writing its name.
+            "google", ("https://accounts.google.com", "accounts.google.com"), "https://accounts.google.com/o/oauth2/v2/auth",
+            "https://oauth2.googleapis.com/token", "https://www.googleapis.com/oauth2/v3/certs",
+            settings.google_client_id, settings.google_client_secret,
+            # Several people may share a phone: never go on with the last account without asking.
+            extra={"prompt": "select_account"},
         ))
     return {provider.code: provider for provider in providers}
 
@@ -78,7 +89,7 @@ def authorize_url(provider: Provider, state: str, nonce: str, verifier: str, set
     return f"{provider.authorize_url}?" + urlencode({
         "response_type": "code", "client_id": provider.client_id, "redirect_uri": callback_url(provider.code, settings),
         "scope": provider.scope, "state": state, "nonce": nonce,
-        "code_challenge": challenge_of(verifier), "code_challenge_method": "S256",
+        "code_challenge": challenge_of(verifier), "code_challenge_method": "S256", **provider.extra,
     })
 
 
@@ -99,7 +110,7 @@ async def fetch_person(provider: Provider, code: str, nonce: str, verifier: str,
             keys.raise_for_status()
         key = jwt.PyJWKSet.from_dict(keys.json())[jwt.get_unverified_header(token)["kid"]]
         claims = jwt.decode(
-            token, key, algorithms=["RS256"], audience=provider.client_id, issuer=provider.issuer, leeway=60,
+            token, key, algorithms=["RS256"], audience=provider.client_id, issuer=provider.issuers, leeway=60,
             options={"require": ["exp", "iat", "iss", "aud", "sub"], "strict_aud": True},
         )
         if not hmac.compare_digest(str(claims.get("nonce", "")).encode(), nonce.encode()):
