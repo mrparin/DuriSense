@@ -215,8 +215,7 @@ async def leave_farms(db: AsyncSession, farm_ids: set[UUID]) -> None:
 
 async def ensure_demo_devices(db: AsyncSession, skip_farms: set[UUID] = frozenset()):
     farms = (await db.scalars(select(Farm).where(Farm.id.not_in(skip_farms)))).all()
-    user = await db.scalar(select(identity_models.User).limit(1))
-    user_id = user.id if user else None
+    user_id = await db.scalar(select(identity_models.User.id).limit(1))
 
     for farm in farms:
         farm_plots = (await db.scalars(select(Plot).where(Plot.farm_id == farm.id))).all()

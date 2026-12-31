@@ -9,11 +9,13 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import select, update
 
+from app.api.errors import APIError
 from app.db.session import SessionLocal
 from app.domains.alerts.models import AlertEvent, AlertSeverity, AlertState
 from app.domains.identity.models import AuditLog, User
 from app.domains.operations import service, watering_modes
-from app.domains.operations.models import AutoWatering, RelayCommand, RelaySchedule
+from app.domains.operations.models import AutoWatering, RelayChannel, RelayCommand, RelaySchedule
+from app.domains.operations.schemas import RelayChannelUpdate
 from app.domains.registry.models import Device, DeviceCredential
 from app.domains.telemetry import auto_watering, watering_alerts
 from app.domains.telemetry.models import SensorReading
@@ -379,10 +381,27 @@ async def test_what_is_needed_before_it_can_be_chosen(farm):
     assert (await farm.choose()).json()["code"] == "AUTO_WATERING_INCOMPLETE"
     await farm.orchard.change_plot(canopy_width_m=6)
 
+    # On a normally closed contact "on" would stop the pump and "off" would run it.
+    async def contact(mode):
+        async with SessionLocal() as db:
+            await db.execute(update(RelayChannel).where(RelayChannel.id == UUID(farm.pump["id"])).values(contact_mode=mode))
+            await db.commit()
+
+    await contact("NC")
+    assert (await farm.choose()).json()["code"] == "AUTO_WATERING_NEEDS_NO"
+    await contact("NO")
+
     assert (await farm.choose(channel_id=str(uuid4()))).status_code == 404
     for wrong in ({"max_minutes": 0}, {"max_minutes": 241}, {"max_minutes": None}, {"channel_id": None}):
         assert (await farm.choose(**wrong)).status_code == 422
     assert (await farm.choose()).status_code == 200
+
+    async with SessionLocal() as db:
+        owner = await db.scalar(select(User).order_by(User.created_at).limit(1))
+        rewired = RelayChannelUpdate(display_name="ปั๊มหลัก", contact_mode="NC")
+        with pytest.raises(APIError) as refused:
+            await service.rename_relay_channel(db, UUID(farm.orchard.farm_id), UUID(farm.pump["id"]), rewired, owner)
+    assert refused.value.code == "AUTO_WATERING_NEEDS_NO"
 
     # Times and the system would open the same pump twice.
     clash = await farm.orchard.put(f"{times}/{planned.json()['id']}", start_time="06:00", end_time="06:30", days=[0], enabled=True)
@@ -421,7 +440,7 @@ async def test_minutes_of_every_stage(farm):
 
 async def test_simulated_soil_dries_and_gets_wet_only_where_the_system_waters(farm, simulator):  # noqa: F811
     plot, station = UUID(farm.orchard.plot_id), UUID(farm.orchard.station_id)
-    async with SessionLocal() as db:
+    async with simulator.SessionLocal() as db:
         assert await simulator.pumps_of_auto_plots(db) == {}
         await farm.choose()
         assert await simulator.pumps_of_auto_plots(db) == {plot: (station, 1, False)}
@@ -437,7 +456,7 @@ async def test_simulated_soil_dries_and_gets_wet_only_where_the_system_waters(fa
         assert await soil.moisture(db, sensor, NOW + 3 * HOUR, still_open) == soil.WETTEST
 
     await farm.choose("MANUAL")
-    async with SessionLocal() as db:
+    async with simulator.SessionLocal() as db:
         assert await simulator.pumps_of_auto_plots(db) == {plot: (station, 1, True)}
         # No sudden drop to the usual level, which would look like a broken sensor.
         dry = await soil.moisture(db, sensor, NOW + 4 * HOUR, [], True)

@@ -15,6 +15,10 @@ BACKUP_HOUR=${BACKUP_HOUR:-2}
 KEEP_DAYS=7
 KEEP_WEEKS=4
 CHECK_EVERY=${CHECK_EVERY:-300}
+# One setting for name and password, as the other services have it. Without it, PGUSER and PGPASSWORD count.
+if [[ -n ${DATABASE_LOGIN:-} ]]; then export PGUSER=${DATABASE_LOGIN%%:*} PGPASSWORD=${DATABASE_LOGIN#*:}; fi
+# Who the tables belong to. The account above may be one that can only read them.
+DATABASE_OWNER=${DATABASE_OWNER:-${PGUSER:-}}
 TEST_DATA=/var/lib/postgresql/data/restore-test
 FAILED=/tmp/last-round-failed
 ROUND_LOG=/tmp/last-round.log
@@ -125,7 +129,8 @@ test_backup() (
   rm -rf "$TEST_DATA"
   mkdir -p "$TEST_DATA/socket"
   chown -R postgres "$TEST_DATA"
-  # The same user name as in the real database: the jobs of TimescaleDB belong to it.
+  # The same owner as in the real database: the jobs of TimescaleDB belong to it.
+  export PGUSER=$DATABASE_OWNER
   gosu postgres initdb --pgdata="$TEST_DATA/data" --username="$PGUSER" --encoding=UTF8 --locale=C --auth=trust \
     > "$TEST_DATA/initdb.log" 2>&1 || { cat "$TEST_DATA/initdb.log"; fail "could not create the test database"; }
   # Reachable through a file inside this container only.

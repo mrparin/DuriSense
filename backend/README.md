@@ -35,6 +35,9 @@ docker compose --profile test run --rm --no-deps -e DURISENSE_DATABASE_URL=postg
 docker compose --profile test rm -sf db-test
 ```
 
+On TimescaleDB every service has only the rights of its own database account (`app/db/accounts.py`). A test that
+fails with `permission denied` means that a service uses a table that is not in its list there.
+
 Do this after a change to a query on `sensor_readings`, `reading_summaries`, `device_health_history` or
 `raw_mqtt_messages`. Such a query needs a time range, or it opens every compressed part of the table.
 

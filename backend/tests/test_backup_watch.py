@@ -16,18 +16,20 @@ from app.domains.operations.models import BackupStatus
 from app.services.backup_watch import watch_backups
 from app.services.email_delivery import render_email
 
+from .conftest import sessions_of
 from .test_auth import login, register_and_activate
 
 NOW = datetime(2026, 6, 10, 5, 0, tzinfo=timezone.utc)  # 12:00 in Bangkok
 MINUTE, HOUR, DAY = timedelta(minutes=1), timedelta(hours=1), timedelta(days=1)
 LONG_AGO = NOW - 30 * DAY
 SECRET = pyotp.random_base32()
+backup_sessions = sessions_of("backup")
 SETTINGS = get_settings().model_copy(update={"operations_email": "operator@example.com"})
 
 
 async def report(checked_at, failing_since=None, error=None):
     """What backup.sh writes after a round."""
-    async with SessionLocal() as db:
+    async with backup_sessions() as db:
         status = await db.get(BackupStatus, STATUS_ROW) or BackupStatus(id=STATUS_ROW)
         status.checked_at, status.failing_since, status.last_error = checked_at, failing_since, error
         status.last_backup_at = NOW - 10 * HOUR

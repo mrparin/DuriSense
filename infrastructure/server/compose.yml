@@ -14,8 +14,9 @@ x-service: &service
     driver: json-file
     options: { max-size: 10m, max-file: "5" }
 
-x-database-url: &database-url
-  DURISENSE_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-durisense}:${POSTGRES_PASSWORD:?run setup.sh first}@db:5432/${POSTGRES_DB:-durisense}
+# Each service has a database account of its own, with only the rights that it needs (backend/app/db/accounts.py).
+# An .env from before that has no DURISENSE_DB_..._LOGIN: then all use the account of the owner, as they did.
+# `./setup.sh accounts` adds them.
 
 services:
   nginx:
@@ -60,12 +61,35 @@ services:
     mem_limit: 768m
     cpus: 1
 
-  api:
+  # Brings the tables up to date and sets the rights of the database accounts, then stops. Everything that uses the
+  # database waits for it. It alone has the password of the owner, who can change and drop tables.
+  migrate:
     <<: *service
     image: durisense-api
     build: ../../backend
+    command: ["sh", "-c", "alembic upgrade head && python -m app.db.accounts"]
     environment:
-      <<: *database-url
+      DURISENSE_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-durisense}:${POSTGRES_PASSWORD:?run setup.sh first}@db:5432/${POSTGRES_DB:-durisense}
+      DURISENSE_DB_API_LOGIN: ${DURISENSE_DB_API_LOGIN:-}
+      DURISENSE_DB_INGESTOR_LOGIN: ${DURISENSE_DB_INGESTOR_LOGIN:-}
+      DURISENSE_DB_MQTT_ACCESS_LOGIN: ${DURISENSE_DB_MQTT_ACCESS_LOGIN:-}
+      DURISENSE_DB_SIMULATOR_LOGIN: ${DURISENSE_DB_SIMULATOR_LOGIN:-}
+      DURISENSE_DB_BACKUP_LOGIN: ${DURISENSE_DB_BACKUP_LOGIN:-}
+    networks: [data_net]
+    depends_on:
+      db: { condition: service_healthy }
+    restart: "no"
+    cap_drop: [ALL]
+    mem_limit: 1g
+    cpus: 2
+
+  api:
+    <<: *service
+    image: durisense-api
+    # Not the command of the image, which also changes the tables: `migrate` did that.
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      DURISENSE_DATABASE_URL: postgresql+asyncpg://${DURISENSE_DB_API_LOGIN:-${POSTGRES_USER:-durisense}:${POSTGRES_PASSWORD}}@db:5432/${POSTGRES_DB:-durisense}
       DURISENSE_ENVIRONMENT: production
       DURISENSE_ALLOWED_ORIGINS: '["${DURISENSE_PUBLIC_URL}"]'
       DURISENSE_ALLOWED_HOSTS: '["${DURISENSE_DOMAIN}", "127.0.0.1"]'
@@ -95,6 +119,7 @@ services:
     networks: { app_net: { aliases: [durisense-api] }, data_net: {}, iot_net: {} }
     depends_on:
       db: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health')"]
       interval: 15s
@@ -145,8 +170,8 @@ services:
     environment:
       PGHOST: db
       PGDATABASE: ${POSTGRES_DB:-durisense}
-      PGUSER: ${POSTGRES_USER:-durisense}
-      PGPASSWORD: ${POSTGRES_PASSWORD}
+      DATABASE_LOGIN: ${DURISENSE_DB_BACKUP_LOGIN:-${POSTGRES_USER:-durisense}:${POSTGRES_PASSWORD}}
+      DATABASE_OWNER: ${POSTGRES_USER:-durisense}
       BACKUP_HOUR: ${DURISENSE_BACKUP_HOUR:-2}
       TZ: Asia/Bangkok
     volumes:
@@ -172,6 +197,13 @@ services:
     <<: *db-backup
     profiles: ["restore"]
     command: ["list"]
+    environment:
+      PGHOST: db
+      PGDATABASE: ${POSTGRES_DB:-durisense}
+      # The tables that it makes belong to the owner.
+      DATABASE_LOGIN: ${POSTGRES_USER:-durisense}:${POSTGRES_PASSWORD}
+      DATABASE_OWNER: ${POSTGRES_USER:-durisense}
+      TZ: Asia/Bangkok
     volumes:
       - ../backup/backup.sh:/backup.sh:ro
       - ${DURISENSE_BACKUP_DIR:-./backups}:/backups:ro
@@ -187,7 +219,7 @@ services:
     image: durisense-mqtt-access
     build: { context: ../.., dockerfile: services/mqtt-access/Dockerfile }
     environment:
-      <<: *database-url
+      DURISENSE_DATABASE_URL: postgresql+asyncpg://${DURISENSE_DB_MQTT_ACCESS_LOGIN:-${POSTGRES_USER:-durisense}:${POSTGRES_PASSWORD}}@db:5432/${POSTGRES_DB:-durisense}
       DURISENSE_MQTT_PUBLIC_HOST: ${DURISENSE_MQTT_PUBLIC_HOST:-${DURISENSE_DOMAIN}}
       DURISENSE_BRIDGE_TOPIC: ${DURISENSE_BRIDGE_TOPIC:-}
     volumes:
@@ -197,6 +229,7 @@ services:
     networks: [data_net]
     depends_on:
       db: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
     healthcheck:
       test: ["CMD-SHELL", "find /tmp/last-sync -mmin -1 | grep -q ."]
       interval: 5s
@@ -228,7 +261,7 @@ services:
     image: durisense-mqtt-ingestor
     build: { context: ../.., dockerfile: services/mqtt-ingestor/Dockerfile }
     environment:
-      <<: *database-url
+      DURISENSE_DATABASE_URL: postgresql+asyncpg://${DURISENSE_DB_INGESTOR_LOGIN:-${POSTGRES_USER:-durisense}:${POSTGRES_PASSWORD}}@db:5432/${POSTGRES_DB:-durisense}
       DURISENSE_MQTT_HOST: mosquitto
       DURISENSE_MQTT_PORT: 8884
       DURISENSE_MQTT_USERNAME: durisense-ingestor
@@ -238,7 +271,6 @@ services:
       - mqtt_services:/run/mqtt:ro
     networks: [data_net, iot_net]
     depends_on:
-      # The API brings the tables up to date first.
       api: { condition: service_healthy }
       mosquitto: { condition: service_started }
     mem_limit: 512m
@@ -251,7 +283,7 @@ services:
     image: durisense-simulator
     build: { context: ../.., dockerfile: services/simulator/Dockerfile }
     environment:
-      <<: *database-url
+      DURISENSE_DATABASE_URL: postgresql+asyncpg://${DURISENSE_DB_SIMULATOR_LOGIN:-${POSTGRES_USER:-durisense}:${POSTGRES_PASSWORD}}@db:5432/${POSTGRES_DB:-durisense}
       DURISENSE_MQTT_HOST: mosquitto
       DURISENSE_MQTT_PORT: 8883
       DURISENSE_MQTT_CA_FILE: /run/mqtt/ca.crt

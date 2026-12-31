@@ -9,6 +9,7 @@ from sqlalchemy import select, update
 from app.db.session import SessionLocal
 from app.domains.registry.models import Device, DeviceCredential
 
+from .conftest import use_rights_of
 from .test_ingestor import SERVICES_DIR, add_station, ingestor, report_moisture, set_up_farm  # noqa: F401
 
 
@@ -17,6 +18,7 @@ def simulator():
     spec = importlib.util.spec_from_file_location("device_simulator", SERVICES_DIR / "simulator" / "main.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    use_rights_of("simulator", module.engine)
     return module
 
 
@@ -34,7 +36,7 @@ async def test_simulated_devices_get_valid_unique_codes(client, simulator):
     assert taken.status_code == 201, taken.text
 
     for _ in range(2):  # the simulator runs this before every publish, so it must not add devices again
-        async with SessionLocal() as db:
+        async with simulator.SessionLocal() as db:
             await simulator.ensure_demo_devices(db)
 
     async with SessionLocal() as db:

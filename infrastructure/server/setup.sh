@@ -3,6 +3,7 @@
 # ./setup.sh new NAME        makes .env with new passwords for the web address NAME, for example farm.example.ac.th
 #                            or farm.example.ac.th/durisense
 # ./setup.sh new NAME coolify   the same, on a server where Coolify has the ports 80 and 443
+# ./setup.sh accounts        gives services without a database account of their own one in .env; the rest stays
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -91,6 +92,23 @@ check() {
   echo "DuriSense fits on this server. Nothing was changed."
 }
 
+secret() { od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
+
+accounts() {
+  [[ -f .env ]] || { echo "there is no .env yet: use ./setup.sh new NAME"; exit 1; }
+  local service name made=
+  for service in API INGESTOR MQTT_ACCESS SIMULATOR BACKUP; do
+    name=DURISENSE_DB_${service}_LOGIN
+    [[ -z $(setting "$name") ]] || continue
+    # Written in place, so that .env keeps its owner and permissions.
+    sed -i "/^$name=/d" .env
+    [[ -z $(tail -c 1 .env) ]] || echo >> .env
+    echo "$name=durisense_${service,,}:$(secret)" >> .env
+    made="$made ${service,,}"
+  done
+  echo "Database accounts added to .env:${made:- none, all were there}"
+}
+
 new() {
   local domain=${1%%/*} path= port url
   [[ $1 != */* ]] || path=/${1#*/}
@@ -100,10 +118,10 @@ new() {
   [[ ! -e .env ]] || { echo ".env already exists and was not changed"; exit 1; }
   port=${HTTPS_PORT:-443}
   url=https://$domain; [[ $port == 443 ]] || url=$url:$port
-  secret() { od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
   (umask 077 && sed -e "s|^DURISENSE_BASE_PATH=.*|DURISENSE_BASE_PATH=$path|" -e "s|^DURISENSE_DOMAIN=.*|DURISENSE_DOMAIN=${domain,,}|" -e "s|^DURISENSE_PUBLIC_URL=.*|DURISENSE_PUBLIC_URL=${url,,}|" \
     -e "s|^DURISENSE_HTTPS_PORT=.*|DURISENSE_HTTPS_PORT=$port|" -e "s|^DURISENSE_HTTP_PORT=.*|DURISENSE_HTTP_PORT=${HTTP_PORT:-80}|" \
     -e "s|^DURISENSE_SECRET_KEY=.*|DURISENSE_SECRET_KEY=$(secret)|" -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(secret)|" env.example > .env)
+  accounts > /dev/null
   [[ -z ${2:-} ]] || sed -i 's/^COMPOSE_FILE=.*/COMPOSE_FILE=compose.yml:compose.coolify.yml/' .env
   mkdir -p certificates && (umask 077 && mkdir -p backups)
   echo "Made .env with new passwords. Fill in the mail account (DURISENSE_SMTP_...) next."
@@ -112,5 +130,6 @@ new() {
 case ${1:-} in
   check) check ;;
   new) new "${2:-}" "${3:-}" ;;
-  *) sed -n '2,5p' "$0"; exit 2 ;;
+  accounts) accounts ;;
+  *) sed -n '2,6p' "$0"; exit 2 ;;
 esac

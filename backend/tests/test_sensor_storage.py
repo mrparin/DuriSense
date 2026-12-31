@@ -10,6 +10,7 @@ from app.domains.identity.models import User
 from app.domains.telemetry import service as telemetry
 from app.domains.telemetry.models import DeviceHealthHistory, RawMqttMessage, ReadingSummary, SensorReading
 from app.domains.telemetry.queries import last_reading_times, latest_health
+from tests.conftest import owner_engine
 from tests.test_ingestor import add_station, ingestor, publish, set_up_farm  # noqa: F401  ingestor is a fixture
 
 on_timescaledb = pytest.mark.skipif(engine.dialect.name != "postgresql", reason="needs TimescaleDB")
@@ -43,7 +44,7 @@ def report(farm, site, days_ago: float, battery: float) -> DeviceHealthHistory:
 async def compress() -> int:
     """What the background job does with old parts."""
     parts = 0
-    async with engine.begin() as connection:
+    async with owner_engine.begin() as connection:
         for table in ("sensor_readings", "device_health_history", "raw_mqtt_messages"):
             parts += await connection.scalar(text(
                 f"SELECT count(compress_chunk(part)) FROM show_chunks('{table}', older_than => INTERVAL '14 days') part"

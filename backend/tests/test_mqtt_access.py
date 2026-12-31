@@ -15,9 +15,13 @@ from app.db.session import SessionLocal
 from app.domains.registry.models import Device, DeviceCredential
 from app.domains.registry.station_credentials import active_credential, broker_password_hash
 
+from .conftest import sessions_of
 from .test_auth import REGISTRATION
 from .test_ingestor import SERVICES_DIR, add_station, set_up_farm
 from .test_simulator import simulator  # noqa: F401
+
+
+access_sessions = sessions_of("mqtt_access")
 
 
 @pytest.fixture(scope="module")
@@ -35,7 +39,7 @@ def owners(access, monkeypatch):
 
 
 async def broker_files(access, folder):
-    async with SessionLocal() as db:
+    async with access_sessions() as db:
         stations = await access.stations_with_password(db)
     changed = access.write_broker_files(folder, stations, "192.168.1.20")
     passwords = dict(line.split(":", 1) for line in (folder / "broker" / "passwd").read_text("utf-8").splitlines())
@@ -177,7 +181,7 @@ async def test_simulator_stands_back_for_a_real_board(client, simulator, monkeyp
     connected = {}
 
     async def connect():
-        async with SessionLocal() as db:
+        async with simulator.SessionLocal() as db:
             station = await db.scalar(select(Device).where(Device.device_code == "WS-A"))
             board = await simulator.connect_station(db, station, connected)
             credential = await active_credential(db, station.id)

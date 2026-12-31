@@ -20,6 +20,7 @@ from app.domains.alerts.models import AlertEvent
 from app.domains.registry.models import CalibrationRecord, Device
 from app.domains.telemetry.models import RawMqttMessage, SensorReading
 
+from .conftest import use_rights_of
 from .test_auth import REGISTRATION, login, register_and_activate
 from .test_operations import relay, send, set_up_station
 from .test_registry import mutation_headers
@@ -32,6 +33,7 @@ def ingestor():
     spec = importlib.util.spec_from_file_location("mqtt_ingestor", SERVICES_DIR / "mqtt-ingestor" / "main.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    use_rights_of("ingestor", module.engine)
     return module
 
 
