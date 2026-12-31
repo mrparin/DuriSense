@@ -4,12 +4,13 @@ from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import delete, select
 
 from app.db.session import SessionLocal
 from app.domains.identity.models import AuditLog, LoginHistory, User
 from app.domains.operations.models import AutoWatering, RelayChannel, RelaySchedule
-from app.domains.registry.models import DecommissionRecord, Device, DeviceCredential, Farm
+from app.domains.registry.models import DecommissionRecord, DeviceCredential, Farm
+from app.domains.telemetry.models import DeviceHealthHistory, ReadingSummary, SensorReading
 
 from .test_auth import login
 from .test_registry import mutation_headers
@@ -24,6 +25,20 @@ async def station(client, headers, farm_id, code="WS-ADMIN", **more):
     }, headers=headers)
     assert made.status_code == 201, made.text
     return made.json()["id"]
+
+
+async def hear(farm_id, device_id, at: datetime, *, by: str = "reading"):
+    """The station sends something, the way the ingestor stores it."""
+    async with SessionLocal() as db:
+        farm = await db.get(Farm, UUID(farm_id))
+        if by == "health":
+            db.add(DeviceHealthHistory(tenant_id=farm.tenant_id, station_id=UUID(device_id), rssi_dbm=-60, recorded_at=at))
+        else:
+            db.add(SensorReading(
+                tenant_id=farm.tenant_id, farm_id=farm.id, station_id=UUID(device_id), publisher_type="WEATHER_STATION",
+                metric_key="air_temperature", unit="degC", quality="valid", raw_value=30, observed_at=at, received_at=at,
+            ))
+        await db.commit()
 
 
 async def test_only_administrators_see_these_pages(client):
@@ -119,28 +134,43 @@ async def test_list_of_farms(client):
     await client.post(f"/api/v1/farms/{farm_id}/plots", json={"name": "โซน 1"}, headers=headers)
     seen = datetime(2026, 12, 30, 5, tzinfo=timezone.utc)
     async with SessionLocal() as db:
-        await db.execute(update(Device).where(Device.id == UUID(device_id)).values(last_seen_at=seen))
         db.add(DeviceCredential(device_id=UUID(device_id), secret_hash="x", issued_by=None, created_at=seen))  # the simulator's
         await db.commit()
     await as_user(client, ADMIN)
+
+    async def last_seen() -> list[datetime | None]:
+        found = [
+            (await client.get(f"/api/v1/admin/{page}", params={"search": search})).json()["items"][0]["last_seen_at"]
+            for page, search in (("farms", "farmer1"), ("devices", "ws-admin"))
+        ]
+        return [at and datetime.fromisoformat(at) for at in found]
+
+    assert await last_seen() == [None, None]
+    await hear(farm_id, device_id, seen - timedelta(days=90))
+    assert await last_seen() == [seen - timedelta(days=90)] * 2
+    await hear(farm_id, device_id, seen, by="health")
+    assert await last_seen() == [seen] * 2
     farm = (await client.get("/api/v1/admin/farms", params={"search": "farmer1"})).json()["items"]
     assert len(farm) == 1
     farm = farm[0]
     assert (farm["id"], [owner["email"] for owner in farm["owners"]]) == (farm_id, [OWNER])
     assert (farm["member_count"], farm["plot_count"], farm["station_count"], farm["sensor_count"]) == (1, 1, 1, 0)
-    assert farm["simulated"] and datetime.fromisoformat(farm["last_seen_at"]).replace(tzinfo=timezone.utc) == seen
+    assert farm["simulated"]
     page = (await client.get("/api/v1/admin/farms", params={"limit": 1})).json()
     assert page["has_more"] and len(page["items"]) == 1
     device = (await client.get("/api/v1/admin/devices", params={"search": "ws-admin"})).json()["items"][0]
     assert (device["farm_name"], device["simulated"], device["credential_created_at"]) == ("Orchard One", True, None)
 
 
-async def running_pump(farm_id, device_id, *, heard: timedelta):
+async def running_pump(farm_id, device_id, *, heard: timedelta, by: str = "reading"):
+    at = datetime.now(timezone.utc) - heard
+    if by != "relay":
+        await hear(farm_id, device_id, at, by=by)
     async with SessionLocal() as db:
         farm = await db.get(Farm, UUID(farm_id))
-        await db.execute(update(Device).where(Device.id == UUID(device_id)).values(last_seen_at=datetime.now(timezone.utc) - heard))
         channel = RelayChannel(
             tenant_id=farm.tenant_id, farm_id=farm.id, station_id=UUID(device_id), channel_number=1, display_name="ปั๊มหลัก", reported_state="ON",
+            last_ack_at=at if by == "relay" else None,
         )
         db.add(channel)
         await db.commit()
@@ -183,11 +213,12 @@ async def test_an_administrator_sees_every_farm_but_orders_no_pump(client):
     assert (await client.get(f"{farm}/plots")).status_code == 404
 
 
-async def test_a_farm_or_station_with_a_running_pump_stays_in_use(client):
+@pytest.mark.parametrize("by", ["reading", "health", "relay"])
+async def test_a_farm_or_station_with_a_running_pump_stays_in_use(client, by):
     farm_id = await set_up(client)
     owner = await as_user(client, OWNER)
     device_id = await station(client, owner, farm_id)
-    channel_id = await running_pump(farm_id, device_id, heard=timedelta(minutes=2))
+    channel_id = await running_pump(farm_id, device_id, heard=timedelta(minutes=2), by=by)
     reason = {"reason": "เลิกใช้"}
     answers = [
         await client.delete(f"/api/v1/farms/{farm_id}", headers=owner),
@@ -202,9 +233,13 @@ async def test_a_farm_or_station_with_a_running_pump_stays_in_use(client):
 
     # A station that broke while its pump was on can never tell that it is off.
     async with SessionLocal() as db:
-        await db.execute(update(Device).where(Device.id == UUID(device_id)).values(last_seen_at=datetime.now(timezone.utc) - timedelta(hours=1)))
+        await db.execute(delete(SensorReading))
+        await db.execute(delete(ReadingSummary))
+        await db.execute(delete(DeviceHealthHistory))
+        channel = await db.get(RelayChannel, channel_id)
+        channel.last_ack_at = datetime.now(timezone.utc) - timedelta(hours=1)
         await db.commit()
-        assert (await db.get(RelayChannel, channel_id)).reported_state == "ON"
+        assert channel.reported_state == "ON"
     done = await client.post(f"/api/v1/admin/devices/{device_id}/decommission", json=reason, headers=admin)
     assert done.status_code == 200
 

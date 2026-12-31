@@ -198,7 +198,7 @@ def device_response(device: Device, credential_created_at: datetime | None = Non
     return DeviceResponse(
         id=device.id, tenant_id=device.tenant_id, farm_id=device.farm_id, plot_id=device.plot_id,
         device_code=device.device_code, display_name=device.display_name, kind=device.kind,
-        status=device.status, firmware_version=device.firmware_version, last_seen_at=device.last_seen_at,
+        status=device.status, firmware_version=device.firmware_version,
         sensor_type=sensor.sensor_type if sensor else None,
         modbus_address=sensor.modbus_address if sensor else None,
         model=station.model if station else None,

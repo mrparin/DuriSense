@@ -148,7 +148,6 @@ class DeviceResponse(BaseModel):
     kind: DeviceKind
     status: DeviceStatus
     firmware_version: str | None
-    last_seen_at: datetime | None
     sensor_type: SoilSensorType | None = None
     modbus_address: int | None = None
     model: str | None = None

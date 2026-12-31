@@ -37,6 +37,7 @@ from app.domains.registry.models import (
     FarmStatus,
     Plot,
 )
+from app.domains.telemetry.queries import last_heard_times
 
 ADMIN_TZ = resolve_tz("Asia/Bangkok")
 
@@ -186,12 +187,13 @@ async def list_farms(
     devices = (await db.scalars(select(Device).where(Device.farm_id.in_(ids), Device.status == DeviceStatus.ACTIVE))).unique().all()
     credentials = await stations_in_use(db, [device.id for device in devices])
     simulated = {device.farm_id for device in devices if device.id in credentials and credentials[device.id].issued_by is None}
+    heard = await last_heard_times(db, [device.id for device in devices])
     counts: dict[tuple[UUID, DeviceKind], int] = {}
     seen: dict[UUID, datetime] = {}
     for device in devices:
         counts[device.farm_id, device.kind] = counts.get((device.farm_id, device.kind), 0) + 1
-        if device.last_seen_at:
-            seen[device.farm_id] = max(device.last_seen_at, seen.get(device.farm_id, device.last_seen_at))
+        if at := heard.get(device.id):
+            seen[device.farm_id] = max(at, seen.get(device.farm_id, at))
 
     return AdminFarmPage(has_more=len(farms) > limit, items=[
         AdminFarmResponse(
@@ -257,6 +259,7 @@ async def list_devices(
         query.order_by(Farm.name, Device.kind.desc(), Device.device_code, Device.id).limit(limit + 1).offset(offset)
     )).unique().all()
     credentials = await stations_in_use(db, [device.id for device, _, _ in rows])
+    heard = await last_heard_times(db, [device.id for device, _, _ in rows[:limit]])
     items = []
     for device, farm, plot_name in rows[:limit]:
         credential = credentials.get(device.id)
@@ -265,7 +268,7 @@ async def list_devices(
             farm_id=farm.id, farm_name=farm.name, farm_status=farm.status, plot_name=plot_name,
             simulated=credential is not None and credential.issued_by is None,
             credential_created_at=credential.created_at if credential and credential.issued_by else None,
-            firmware_version=device.firmware_version, last_seen_at=device.last_seen_at, created_at=device.created_at,
+            firmware_version=device.firmware_version, last_seen_at=heard.get(device.id), created_at=device.created_at,
         ))
     return AdminDevicePage(items=items, has_more=len(rows) > limit)
 

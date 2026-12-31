@@ -246,6 +246,15 @@ async def latest_health(db: AsyncSession, station_ids: Sequence[UUID]) -> dict[U
     return {row.station_id: row for row in rows}
 
 
+async def last_heard_times(db: AsyncSession, device_ids: Sequence[UUID]) -> dict[UUID, datetime]:
+    """When each device last measured something or reported its battery and signal. Devices that never did are left out."""
+    heard = await last_reading_times(db, device_ids)
+    for device_id, health in (await latest_health(db, device_ids)).items():
+        reported = as_utc(health.recorded_at)
+        heard[device_id] = max(reported, heard.get(device_id, reported))
+    return heard
+
+
 async def latest_readings(
     db: AsyncSession, tenant_id: UUID, farm_id: UUID, device_ids: Sequence[UUID], since: datetime, *, weather: bool
 ) -> dict[UUID, list[SensorReading]]:

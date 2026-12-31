@@ -118,6 +118,7 @@ class Device(IdMixin, TimestampMixin, Base):
     kind: Mapped[DeviceKind] = mapped_column(Enum(DeviceKind, native_enum=False), index=True)
     status: Mapped[DeviceStatus] = mapped_column(Enum(DeviceStatus, native_enum=False), default=DeviceStatus.ACTIVE, index=True)
     firmware_version: Mapped[str | None] = mapped_column(String(100))
+    # Nothing has ever filled this column. When a device was last heard is in telemetry.queries.last_heard_times.
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     weather_station: Mapped["WeatherStation | None"] = relationship(back_populates="device", lazy="joined", uselist=False)

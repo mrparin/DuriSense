@@ -16,6 +16,7 @@ from app.domains.registry.models import (
     SensorAssignment,
 )
 from app.domains.registry.station_credentials import lock_station, revoke_station_credential
+from app.domains.telemetry.queries import as_utc, last_heard_times
 from app.domains.telemetry.service import LATE_AFTER
 
 
@@ -24,14 +25,20 @@ async def refuse_while_running(db: AsyncSession, *, farm_id: UUID | None = None,
 
     A station that has been silent for long does not count: it hears no command anyway, and a broken one must be removable.
     """
-    query = select(RelayChannel.display_name).join(Device, Device.id == RelayChannel.station_id).where(
-        RelayChannel.reported_state == "ON", Device.status == DeviceStatus.ACTIVE, Device.last_seen_at >= now_utc() - LATE_AFTER,
+    query = select(RelayChannel.station_id, RelayChannel.last_ack_at).join(Device, Device.id == RelayChannel.station_id).where(
+        RelayChannel.reported_state == "ON", Device.status == DeviceStatus.ACTIVE,
     )
     if farm_id:
         query = query.where(RelayChannel.farm_id == farm_id)
     if station_id:
         query = query.where(RelayChannel.station_id == station_id)
-    if await db.scalar(query.limit(1)):
+    running = (await db.execute(query)).all()
+    if not running:
+        return
+    # A board that only switches pumps measures nothing, but it does report the state of its relays.
+    heard = [as_utc(reported) for _, reported in running if reported]
+    heard += (await last_heard_times(db, list({station for station, _ in running}))).values()
+    if any(at >= now_utc() - LATE_AFTER for at in heard):
         raise APIError(409, "PUMP_STILL_RUNNING", "A pump or valve is still on")
 
 
