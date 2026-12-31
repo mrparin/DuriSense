@@ -6,7 +6,7 @@ from datetime import timedelta
 from email.message import EmailMessage
 from urllib.parse import quote
 
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 
 from app.core.config import Settings
 from app.core.security import decrypt_secret
@@ -20,6 +20,9 @@ logger = logging.getLogger("durisense-email")
 
 # After this long an e-mail is not sent any more: "your password was changed" months later only causes alarm.
 GIVE_UP_AFTER = timedelta(days=3)
+
+# The last message to somebody whose account is gone.
+FAREWELL = "deletion_completed"
 
 
 def render_email(item: EmailOutbox, settings: Settings) -> tuple[str, str]:
@@ -38,6 +41,20 @@ def render_email(item: EmailOutbox, settings: Settings) -> tuple[str, str]:
             return "สถานะการสมัคร DuriSense", f"สถานะบัญชีปัจจุบัน: {payload.get('status', 'ไม่ทราบสถานะ')}"
         case "password_changed":
             return "รหัสผ่าน DuriSense ถูกเปลี่ยน", "รหัสผ่านบัญชีของคุณถูกเปลี่ยนแล้ว หากไม่ได้ดำเนินการ กรุณาติดต่อผู้ดูแลระบบ"
+        case "deletion_requested":
+            return "ได้รับคำขอลบบัญชี DuriSense แล้ว", (
+                "เราได้รับคำขอลบบัญชีของคุณแล้ว ผู้ดูแลระบบจะตรวจและลบให้ ระหว่างนี้คุณยังใช้งานได้ตามปกติ\n"
+                f"ถ้าเปลี่ยนใจ หรือคุณไม่ได้เป็นคนขอ ให้ยกเลิกคำขอที่หน้าบัญชีของฉัน: {app_url}/profile"
+            )
+        case "deletion_cancelled":
+            return "ยกเลิกคำขอลบบัญชี DuriSense แล้ว", "คำขอลบบัญชีของคุณถูกยกเลิกแล้ว บัญชียังใช้งานได้ตามเดิม"
+        case "deletion_completed":
+            return "ลบบัญชี DuriSense แล้ว", (
+                "บัญชีของคุณถูกลบแล้วตามที่ขอ ชื่อ อีเมล และเบอร์โทรของคุณไม่อยู่ในระบบแล้ว และเข้าสู่ระบบด้วยบัญชีนี้ไม่ได้อีก\n"
+                "ขอบคุณที่ใช้ DuriSense"
+            )
+        case "deletion_to_review":
+            return "มีคำขอลบบัญชีรอตรวจ", f"มีสมาชิกขอลบบัญชี กรุณาตรวจและดำเนินการ: {app_url}/admin/users"
         case "alerts":
             return payload["subject"], (
                 f"{payload['body']}\n\n"
@@ -84,12 +101,18 @@ async def deliver_pending_emails(settings: Settings, sender=send_smtp, batch_siz
                 await asyncio.to_thread(sender, item.recipient, subject, body, settings)
                 item.sent_at = now_utc()
                 item.last_error = None
+                if item.template == FAREWELL:
+                    item.recipient = ""
                 delivered += 1
             except Exception as exc:
                 item.attempt_count += 1
                 item.last_error = str(exc)[:500]
                 delay_minutes = min(60, 2 ** min(item.attempt_count, 6))
                 item.next_attempt_at = now_utc() + timedelta(minutes=delay_minutes)
+        # The address of a deleted account must not stay behind, also when the last message could not be sent.
+        await db.execute(update(EmailOutbox).where(
+            EmailOutbox.template == FAREWELL, EmailOutbox.recipient != "", EmailOutbox.created_at <= now_utc() - GIVE_UP_AFTER,
+        ).values(recipient=""))
         await db.commit()
     return delivered
 

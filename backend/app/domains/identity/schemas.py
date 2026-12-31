@@ -139,6 +139,11 @@ class PendingUserResponse(BaseModel):
     created_at: datetime
 
 
+class AdminUserResponse(PendingUserResponse):
+    roles: list[RoleCode]
+    last_login_at: datetime | None = None
+
+
 class ErrorBody(BaseModel):
     code: str
     message: str

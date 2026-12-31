@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api import admin, alerts, auth, operations, registry, reports, research, telemetry, tenants
+from app.api import admin, administration, alerts, auth, operations, privacy, registry, reports, research, telemetry, tenants
 from app.api.errors import APIError, api_error_handler
 from app.core.config import get_settings
 from app.db.session import SessionLocal
@@ -85,7 +85,9 @@ async def health():
 
 app.include_router(auth.router, prefix="/api/v1")
 app.include_router(auth.users_router, prefix="/api/v1")
+app.include_router(privacy.router, prefix="/api/v1")
 app.include_router(admin.router, prefix="/api/v1")
+app.include_router(administration.router, prefix="/api/v1")
 app.include_router(tenants.router, prefix="/api/v1")
 app.include_router(registry.router, prefix="/api/v1")
 app.include_router(telemetry.router, prefix="/api/v1")

@@ -2,7 +2,7 @@ import enum
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, IdMixin, TimestampMixin
@@ -13,6 +13,7 @@ class AccountStatus(str, enum.Enum):
     ACTIVE = "ACTIVE"
     REJECTED = "REJECTED"
     SUSPENDED = "SUSPENDED"
+    DELETED = "DELETED"  # the row stays for the history of others, without anything that tells who it was
 
 
 class ActivationMethod(str, enum.Enum):
@@ -169,6 +170,25 @@ class EmailOutbox(IdMixin, Base):
     attempt_count: Mapped[int] = mapped_column(Integer, default=0)
     next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     last_error: Mapped[str | None] = mapped_column(String(500))
+
+
+class AccountDeletionRequest(IdMixin, Base):
+    """A person asks for their account to be deleted, and an administrator carries it out."""
+
+    __tablename__ = "account_deletion_requests"
+    __table_args__ = (
+        Index(
+            "uq_account_deletion_requests_open", "user_id", unique=True,
+            postgresql_where=text("cancelled_at IS NULL AND completed_at IS NULL"),
+            sqlite_where=text("cancelled_at IS NULL AND completed_at IS NULL"),
+        ),
+    )
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    reason: Mapped[str | None] = mapped_column(String(500))
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_by_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
 
 class MfaEnrollment(IdMixin, Base):

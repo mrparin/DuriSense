@@ -19,6 +19,7 @@ from app.domains.operations.relay_reports import (
 )
 from app.domains.operations.relay_schedules import last_run_results, next_start, overlaps
 from app.domains.operations.schemas import (
+    ContactMode,
     DispatchRelayCommandRequest,
     FarmActivityCreate,
     FarmActivityResponse,
@@ -180,6 +181,8 @@ async def get_farm_relay_channels(db: AsyncSession, farm_id: UUID, user: User) -
             display_name=ch.display_name,
             gpio_pin=ch.gpio_pin,
             description=ch.description,
+            contact_mode=ch.contact_mode,
+            power_on_state=ch.power_on_state,
             desired_state=ch.desired_state,
             reported_state=ch.reported_state,
             last_command_at=ensure_utc(ch.last_command_at) if ch.last_command_at else None,
@@ -203,9 +206,9 @@ async def get_farm_relay_channels(db: AsyncSession, farm_id: UUID, user: User) -
 async def rename_relay_channel(
     db: AsyncSession, farm_id: UUID, channel_id: UUID, req: RelayChannelUpdate, user: User
 ) -> tuple[RelayChannel, str] | None:
-    """Change the labels people see. Returns the channel and its previous name; the caller commits.
+    """Change the labels and what people noted about the wiring. Returns the channel and its previous name; the caller commits.
 
-    Commands address a relay by station and channel number, so this never affects the device.
+    Commands address a relay by station and channel number, so this never affects the device: its own program must be set the same.
     """
     if not await check_farm_access(db, farm_id, user):
         return None
@@ -220,6 +223,14 @@ async def rename_relay_channel(
     channel.display_name = req.display_name
     if "description" in req.model_fields_set:
         channel.description = req.description or None
+    if req.contact_mode:
+        if req.contact_mode == ContactMode.NC and await db.scalar(
+            select(AutoWatering.id).where(AutoWatering.channel_id == channel.id, AutoWatering.enabled.is_(True)).limit(1)
+        ):
+            raise APIError(409, "AUTO_WATERING_NEEDS_NO", "The system waters with this channel, which needs a normally open contact")
+        channel.contact_mode = req.contact_mode.value
+    if req.power_on_state:
+        channel.power_on_state = req.power_on_state.value
     return channel, previous_name
 
 

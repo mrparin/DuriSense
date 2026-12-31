@@ -26,6 +26,7 @@ import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { ApiError, apiFetch } from "@/lib/api";
 import { farmLabel, farmToOpen, rememberFarm } from "@/lib/farms";
+import { formatDay } from "@/lib/thai-date";
 import { SENSOR_TYPE_LABELS } from "./device-labels";
 
 const CALIBRATED_METRICS: Record<string, string> = {
@@ -55,6 +56,8 @@ type Device = {
   modbus_address?: number | null;
   model?: string | null;
   serial_number?: string | null;
+  max_soil_sensors?: number | null;
+  calibration_due_on?: string | null;
   credential_created_at?: string | null;
 };
 
@@ -78,6 +81,7 @@ type Calibration = {
   offset_value?: number | null;
   scale_factor?: number | null;
   temperature_compensation: boolean;
+  next_due_on?: string | null;
   notes?: string | null;
 };
 
@@ -182,7 +186,7 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
     };
     try {
       const item = kind === "station"
-        ? await apiFetch<Device>("/weather-stations", { method: "POST", body: JSON.stringify({ ...common, model: form.get("model") || null, serial_number: form.get("serial_number") || null }) })
+        ? await apiFetch<Device>("/weather-stations", { method: "POST", body: JSON.stringify({ ...common, model: form.get("model") || null, serial_number: form.get("serial_number") || null, max_soil_sensors: numberOrNull(form.get("max_soil_sensors")) }) })
         : await apiFetch<Device>("/soil-sensors", { method: "POST", body: JSON.stringify({ ...common, sensor_type: form.get("sensor_type"), modbus_address: form.get("modbus_address") ? Number(form.get("modbus_address")) : null }) });
       setDevices((current) => [...current, item]);
       setShowForm(null);
@@ -203,6 +207,7 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
           display_name: form.get("display_name"),
           plot_id: form.get("plot_id") || null,
           firmware_version: form.get("firmware_version") || null,
+          ...(editingDevice.kind === "WEATHER_STATION" && { max_soil_sensors: numberOrNull(form.get("max_soil_sensors")) }),
         }),
       });
       setDevices((current) => current.map((d) => d.id === updated.id ? updated : d));
@@ -256,10 +261,12 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
           offset_value: form.get("offset_value") ? Number(form.get("offset_value")) : 0,
           scale_factor: form.get("scale_factor") ? Number(form.get("scale_factor")) : 1,
           temperature_compensation: form.get("temperature_compensation") === "true",
+          next_due_on: form.get("next_due_on") || null,
           notes: form.get("notes") || null,
         }),
       });
       setCalibrations((current) => [cal, ...current]);
+      void loadRegistry(farmId); // the date shown with the sensor
       setNotice(`บันทึกการสอบเทียบ${CALIBRATED_METRICS[cal.metric_key ?? ""] ?? ""}ของเซนเซอร์ “${calibrationSensor.display_name}” แล้ว`);
       (event.target as HTMLFormElement).reset();
     } catch (reason) {
@@ -366,10 +373,10 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
       {showForm && <DeviceForm kind={showForm} plots={plots} onSubmit={createDevice} onCancel={() => setShowForm(null)} />}
 
       {editingDevice && (
-        <form className="registry-form" onSubmit={updateDevice}>
+        <form className="registry-form" key={editingDevice.id} onSubmit={updateDevice}>
           <div className="registry-form__heading">
             <div>
-              <p className="eyebrow">Edit device</p>
+              <p className="eyebrow">แก้ไขอุปกรณ์</p>
               <h2>แก้ไขข้อมูล “{editingDevice.display_name}” ({editingDevice.device_code})</h2>
             </div>
             <button className="text-action" type="button" onClick={() => setEditingDevice(null)}>ปิด</button>
@@ -378,6 +385,7 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
             <div className="form-field"><label htmlFor="edit-device-name">ชื่ออุปกรณ์</label><input id="edit-device-name" name="display_name" defaultValue={editingDevice.display_name} required /></div>
             <div className="form-field"><label htmlFor="edit-device-plot">แปลงที่ติดตั้ง</label><select id="edit-device-plot" name="plot_id" defaultValue={editingDevice.plot_id || ""}><option value="">ยังไม่กำหนด</option>{plots.map((plot) => <option key={plot.id} value={plot.id}>{plot.name}</option>)}</select></div>
             <div className="form-field"><label htmlFor="edit-firmware">เวอร์ชันเฟิร์มแวร์</label><input id="edit-firmware" name="firmware_version" defaultValue={editingDevice.firmware_version || ""} /></div>
+            {editingDevice.kind === "WEATHER_STATION" && <SensorLimitField id="edit-sensor-limit" value={editingDevice.max_soil_sensors} />}
           </div>
           <div className="registry-form__actions">
             <button className="button button--primary" type="submit">บันทึกการแก้ไข</button>
@@ -448,6 +456,7 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
               <div className="form-field"><label htmlFor="scale-factor">ตัวคูณ (a) <small style={{ color: "var(--ink-500)" }}>(ปกติใช้ 1)</small></label><input id="scale-factor" name="scale_factor" type="number" step="0.0001" defaultValue="1.0" /></div>
               <div className="form-field"><label htmlFor="offset-value">ค่าชดเชย (b) <small style={{ color: "var(--ink-500)" }}>(ค่าน้ำยา - ค่าที่อ่านได้)</small></label><input id="offset-value" name="offset_value" type="number" step="0.0001" defaultValue="0.0" /></div>
               <div className="form-field"><label htmlFor="temp-comp">เซนเซอร์ชดเชยอุณหภูมิ</label><select id="temp-comp" name="temperature_compensation"><option value="false">ไม่ชดเชย</option><option value="true">ชดเชยแล้ว</option></select></div>
+              <div className="form-field"><label htmlFor="cal-next">ครั้งต่อไปควรสอบเทียบวันที่ <span>(ไม่บังคับ)</span></label><input id="cal-next" name="next_due_on" type="date" min={today()} /></div>
               <div className="form-field registry-form__wide"><label htmlFor="cal-notes">น้ำยามาตรฐานที่ใช้หรือหมายเหตุ</label><input id="cal-notes" name="notes" placeholder="เช่น น้ำยา pH 7.00 ล็อต 2026/08" /></div>
             </div>
             <button className="button button--primary" type="submit">บันทึกผลการสอบเทียบ</button>
@@ -465,6 +474,7 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
                   <div key={cal.id} style={{ padding: "var(--space-3) var(--space-4)", background: "var(--canvas-soft)", border: "1px solid var(--line)", borderRadius: "var(--radius-sm)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                     <div>
                       <strong>{new Date(cal.calibrated_at).toLocaleString("th-TH")}</strong> — {cal.metric_key ? CALIBRATED_METRICS[cal.metric_key] ?? cal.metric_key : "ความชื้นดิน EC และ pH พร้อมกัน"} · {CALIBRATION_LABELS[cal.formula_type || "LINEAR"] ?? cal.formula_type} (ตัวคูณ {cal.scale_factor ?? 1}, ค่าชดเชย {cal.offset_value ?? 0})
+                      {cal.next_due_on && <p style={{ margin: "2px 0 0", color: "var(--ink-600)", fontSize: 13 }}>ครั้งต่อไป {formatDay(cal.next_due_on)}</p>}
                       {cal.notes && <p style={{ margin: "2px 0 0", color: "var(--ink-600)", fontSize: 13 }}>{cal.notes}</p>}
                     </div>
                     {cal.temperature_compensation && <span className="registry-status registry-status--active" style={{ fontSize: 12 }}>ชดเชยอุณหภูมิแล้ว</span>}
@@ -568,6 +578,26 @@ export function DeviceRegistry({ onSwitchToHealth }: { onSwitchToHealth?: () => 
   );
 }
 
+const numberOrNull = (value: FormDataEntryValue | null) => (value ? Number(value) : null);
+
+/** Today in Thailand, as "2026-12-31". */
+const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" });
+
+function SensorLimitField({ id, value }: { id: string; value?: number | null }) {
+  return (
+    <div className="form-field">
+      <label htmlFor={id}>รับเซนเซอร์วัดดินได้กี่ตัว <span>(ไม่บังคับ)</span></label>
+      <input id={id} name="max_soil_sensors" type="number" min={1} max={247} step={1} defaultValue={value ?? ""} />
+      <span className="form-field__hint">เว้นว่างถ้าไม่ทราบ ระบบจะไม่จำกัดจำนวน</span>
+    </div>
+  );
+}
+
+function CalibrationDue({ day }: { day: string }) {
+  const due = day <= today();
+  return <span className={due ? "device-row__label device-row__label--due" : "device-row__label"}>{due ? `ถึงกำหนดสอบเทียบแล้ว (${formatDay(day)})` : `สอบเทียบครั้งต่อไป ${formatDay(day)}`}</span>;
+}
+
 function DeviceForm({ kind, plots, onSubmit, onCancel }: { kind: "station" | "sensor"; plots: Plot[]; onSubmit: (event: FormEvent<HTMLFormElement>, kind: "station" | "sensor") => void; onCancel: () => void }) {
   return <form className="registry-form" onSubmit={(event) => onSubmit(event, kind)}>
     <div className="registry-form__heading"><div><h2>เพิ่ม{kind === "station" ? "สถานีตรวจอากาศ" : "เซนเซอร์วัดดิน"}</h2></div><button className="text-action" type="button" onClick={onCancel}>ยกเลิก</button></div>
@@ -576,7 +606,7 @@ function DeviceForm({ kind, plots, onSubmit, onCancel }: { kind: "station" | "se
       <div className="form-field"><label htmlFor="display-name">ชื่ออุปกรณ์</label><input id="display-name" name="display_name" required /></div>
       <div className="form-field"><label htmlFor="device-plot">แปลงที่ติดตั้ง</label><select id="device-plot" name="plot_id"><option value="">ยังไม่กำหนด</option>{plots.map((plot) => <option key={plot.id} value={plot.id}>{plot.name}</option>)}</select></div>
       <div className="form-field"><label htmlFor="firmware">เวอร์ชันเฟิร์มแวร์</label><input id="firmware" name="firmware_version" placeholder="เช่น 2.0.0" /></div>
-      {kind === "station" ? <><div className="form-field"><label htmlFor="model">รุ่น</label><input id="model" name="model" /></div><div className="form-field"><label htmlFor="serial">หมายเลขเครื่อง (Serial number)</label><input id="serial" name="serial_number" /></div></> : <><div className="form-field"><label htmlFor="sensor-type">ชนิดเซนเซอร์</label><select id="sensor-type" name="sensor_type">{Object.entries(SENSOR_TYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></div><div className="form-field"><label htmlFor="modbus">หมายเลข Modbus (1–247)</label><input id="modbus" name="modbus_address" type="number" min="1" max="247" /></div></>}
+      {kind === "station" ? <><div className="form-field"><label htmlFor="model">รุ่น</label><input id="model" name="model" /></div><div className="form-field"><label htmlFor="serial">หมายเลขเครื่อง (Serial number)</label><input id="serial" name="serial_number" /></div><SensorLimitField id="sensor-limit" /></> : <><div className="form-field"><label htmlFor="sensor-type">ชนิดเซนเซอร์</label><select id="sensor-type" name="sensor_type">{Object.entries(SENSOR_TYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></div><div className="form-field"><label htmlFor="modbus">หมายเลข Modbus (1–247)</label><input id="modbus" name="modbus_address" type="number" min="1" max="247" /></div></>}
     </div>
     <button className="button button--primary" type="submit">บันทึกอุปกรณ์</button>
   </form>;
@@ -649,6 +679,7 @@ function DeviceList({
             <div className="device-row__identity">
               <strong>{device.display_name}</strong>
               <code>{device.device_code}</code>
+              {device.status === "ACTIVE" && device.calibration_due_on && <CalibrationDue day={device.calibration_due_on} />}
             </div>
             <div>
               <span className="device-row__label">แปลงที่ติดตั้ง</span>
@@ -657,6 +688,7 @@ function DeviceList({
             <div>
               <span className="device-row__label">รายละเอียด</span>
               <strong>{device.kind === "SOIL_SENSOR" ? `${SENSOR_TYPE_LABELS[device.sensor_type ?? ""] ?? "ไม่ระบุชนิด"}${device.modbus_address ? ` · Modbus ${device.modbus_address}` : ""}` : device.model || "ไม่ระบุรุ่น"}</strong>
+              {device.max_soil_sensors && <span className="device-row__label">รับเซนเซอร์วัดดินได้ {device.max_soil_sensors} ตัว</span>}
               {device.kind === "WEATHER_STATION" && device.status === "ACTIVE" && (
                 <span className="device-row__label">{device.credential_created_at ? `สร้างรหัสเชื่อมต่อเมื่อ ${new Date(device.credential_created_at).toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "numeric" })}` : "ยังไม่ได้สร้างรหัสเชื่อมต่อ"}</span>
               )}

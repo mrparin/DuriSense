@@ -1,8 +1,8 @@
 import enum
-from datetime import datetime
+from datetime import date, datetime
 from uuid import UUID
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, Enum, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, Enum, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, IdMixin, TimestampMixin
@@ -126,10 +126,15 @@ class Device(IdMixin, TimestampMixin, Base):
 
 class WeatherStation(Base):
     __tablename__ = "weather_stations"
+    __table_args__ = (
+        CheckConstraint("max_soil_sensors IS NULL OR (max_soil_sensors >= 1 AND max_soil_sensors <= 247)", name="max_soil_sensors_range"),
+    )
 
     device_id: Mapped[UUID] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"), primary_key=True)
     model: Mapped[str | None] = mapped_column(String(120))
     serial_number: Mapped[str | None] = mapped_column(String(120))
+    # How many soil sensors this board can read. Empty: not known, so not limited.
+    max_soil_sensors: Mapped[int | None] = mapped_column(Integer)
 
     device: Mapped[Device] = relationship(back_populates="weather_station")
 
@@ -204,6 +209,7 @@ class CalibrationRecord(IdMixin, Base):
     offset_value: Mapped[float | None] = mapped_column(Float, default=0.0)
     scale_factor: Mapped[float | None] = mapped_column(Float, default=1.0)
     temperature_compensation: Mapped[bool] = mapped_column(Boolean, default=False)
+    next_due_on: Mapped[date | None] = mapped_column(Date)
     notes: Mapped[str | None] = mapped_column(Text)
 
     @property

@@ -57,7 +57,10 @@ async def rename_relay_channel(
         channel.id,
         actor_id=auth.user.id,
         tenant_id=channel.tenant_id,
-        detail={"farm_id": str(farm_id), "previous_name": previous_name, "display_name": channel.display_name},
+        detail={
+            "farm_id": str(farm_id), "previous_name": previous_name, "display_name": channel.display_name,
+            "contact_mode": channel.contact_mode, "power_on_state": channel.power_on_state,
+        },
     )
     await db.commit()
     channels = await service.get_farm_relay_channels(db, farm_id, auth.user)

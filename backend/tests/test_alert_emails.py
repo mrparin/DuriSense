@@ -159,6 +159,10 @@ async def test_every_account_email_can_be_written():
         "account_rejected": ({"reason": "ข้อมูลไม่ครบ"}, "ข้อมูลไม่ครบ"),
         "registration_status": ({"status": "ACTIVE"}, "ACTIVE"),
         "password_changed": ({}, "ถูกเปลี่ยนแล้ว"),
+        "deletion_requested": ({}, "/profile"),
+        "deletion_cancelled": ({}, "ยังใช้งานได้ตามเดิม"),
+        "deletion_completed": ({}, "บัญชีของคุณถูกลบแล้ว"),
+        "deletion_to_review": ({}, "/admin/users"),
     }
     async with SessionLocal() as db:
         for template, (payload, _) in expected.items():

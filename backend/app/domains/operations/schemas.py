@@ -40,6 +40,16 @@ class RelayScheduleResponse(BaseModel):
     last_run_error: str | None
 
 
+class ContactMode(str, enum.Enum):
+    NO = "NO"  # the load runs while the relay is on
+    NC = "NC"  # the load runs while the relay is off
+
+
+class PowerOnState(str, enum.Enum):
+    OFF = "OFF"
+    RESTORE = "RESTORE"  # as it was before the power went away
+
+
 class RelayChannelResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -53,6 +63,8 @@ class RelayChannelResponse(BaseModel):
     display_name: str
     gpio_pin: int | None
     description: str | None
+    contact_mode: ContactMode
+    power_on_state: PowerOnState
     desired_state: str
     reported_state: str
     last_command_at: datetime | None
@@ -78,6 +90,9 @@ class RelayChannelUpdate(BaseModel):
 
     display_name: str = Field(min_length=2, max_length=100)
     description: str | None = Field(default=None, max_length=255)
+    # Left out: unchanged.
+    contact_mode: ContactMode | None = None
+    power_on_state: PowerOnState | None = None
 
 
 class DispatchRelayCommandRequest(BaseModel):

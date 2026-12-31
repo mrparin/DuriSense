@@ -4,6 +4,7 @@ import { AlertCircle, CheckCircle2, LoaderCircle, Save } from "lucide-react";
 import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import { ApiError, apiFetch } from "@/lib/api";
+import { MyData } from "./my-data";
 
 type Profile = { email: string; full_name: string; phone?: string | null; timezone: string };
 
@@ -79,6 +80,7 @@ export function ProfileForm() {
           บันทึกโปรไฟล์
         </button>
       </form>
+      <MyData />
     </>
   );
 }

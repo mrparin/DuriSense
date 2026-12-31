@@ -46,6 +46,10 @@ class RelayChannel(Base):
     display_name: Mapped[str] = mapped_column(String(100), nullable=False)  # e.g., ปั๊มน้ำหลัก, วาล์วโซน 1
     gpio_pin: Mapped[int | None] = mapped_column(Integer, nullable=True)  # e.g., 26, 27, 25, 18
     description: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # How the load is wired. On NC the load runs while the relay is off, also when the board has no power.
+    contact_mode: Mapped[str] = mapped_column(String(2), nullable=False, default="NO", server_default="NO")  # NO / NC
+    # What the relay should do when the power is back: OFF or RESTORE. Kept for people; the board's own program decides.
+    power_on_state: Mapped[str] = mapped_column(String(8), nullable=False, default="OFF", server_default="OFF")
 
     desired_state: Mapped[str] = mapped_column(String(10), nullable=False, default="OFF")  # ON / OFF
     reported_state: Mapped[str] = mapped_column(String(10), nullable=False, default="OFF")  # ON / OFF

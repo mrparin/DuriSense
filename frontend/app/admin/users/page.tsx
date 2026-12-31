@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { PendingUsers } from "@/components/admin/pending-users";
+import { MembersAdmin } from "@/components/admin/members-admin";
 
-export const metadata: Metadata = { title: "ตรวจสอบสมาชิก" };
-export default function AdminUsersPage() { return <PendingUsers />; }
+export const metadata: Metadata = { title: "สมาชิก" };
+export default function AdminUsersPage() { return <MembersAdmin />; }

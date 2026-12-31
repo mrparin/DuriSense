@@ -42,6 +42,9 @@ type RelayChannel = {
   display_name: string;
   gpio_pin: number | null;
   description: string | null;
+  /** NC: the load runs while the relay is off, so "on" stops it. */
+  contact_mode: "NO" | "NC";
+  power_on_state: "OFF" | "RESTORE";
   desired_state: "ON" | "OFF";
   reported_state: "ON" | "OFF";
   last_command_at: string | null;
@@ -170,11 +173,14 @@ function ChannelNameForm({
       onSaved(
         await apiFetch<RelayChannel>(`/farms/${farmId}/relays/${channel.id}`, {
           method: "PATCH",
-          body: JSON.stringify({ display_name: form.get("display_name"), description: form.get("description") }),
+          body: JSON.stringify({
+            display_name: form.get("display_name"), description: form.get("description"),
+            contact_mode: form.get("contact_mode"), power_on_state: form.get("power_on_state"),
+          }),
         })
       );
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "บันทึกชื่อไม่สำเร็จ กรุณาลองใหม่อีกครั้ง");
+      setError(err instanceof ApiError ? err.message : "บันทึกไม่สำเร็จ กรุณาลองใหม่อีกครั้ง");
       setSaving(false);
     }
   };
@@ -212,10 +218,26 @@ function ChannelNameForm({
           autoComplete="off"
         />
       </div>
+      <div className="form-field">
+        <label htmlFor={`relay-contact-${channel.id}`}>สายที่ต่อกับรีเลย์</label>
+        <select id={`relay-contact-${channel.id}`} name="contact_mode" defaultValue={channel.contact_mode}>
+          <option value="NO">ขั้ว NO: สั่งเปิดแล้วทำงาน</option>
+          <option value="NC">ขั้ว NC: สั่งเปิดแล้วหยุด</option>
+        </select>
+        <span className="form-field__hint">ปั๊มและวาล์วควรต่อขั้ว NO เพราะถ้าต่อขั้ว NC จะทำงานเองเมื่อบอร์ดไม่มีไฟ</span>
+      </div>
+      <div className="form-field">
+        <label htmlFor={`relay-power-${channel.id}`}>เมื่อไฟกลับมาหลังไฟดับ</label>
+        <select id={`relay-power-${channel.id}`} name="power_on_state" defaultValue={channel.power_on_state}>
+          <option value="OFF">ปิดไว้ก่อน (แนะนำ)</option>
+          <option value="RESTORE">กลับไปเหมือนก่อนไฟดับ</option>
+        </select>
+        <span className="form-field__hint">สองช่องนี้เป็นการจดไว้ให้ทุกคนรู้ตรงกัน ระบบตั้งค่าในบอร์ดให้ไม่ได้ ต้องต่อสายและตั้งโปรแกรมของบอร์ดให้ตรงกันด้วย</span>
+      </div>
       {error && <p role="alert" style={{ margin: 0, fontSize: 13, fontWeight: 600, color: "var(--danger)" }}>{error}</p>}
       <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
         <button className="button button--primary" type="submit" disabled={saving}>
-          {saving ? "กำลังบันทึก..." : "บันทึกชื่อ"}
+          {saving ? "กำลังบันทึก..." : "บันทึก"}
         </button>
         <button className="button button--secondary" type="button" onClick={onCancel} disabled={saving}>ยกเลิก</button>
       </div>
@@ -885,11 +907,14 @@ export function RelayControlCenter() {
                                 setChannels((prev) =>
                                   prev.map((c) =>
                                     c.id === saved.id
-                                      ? { ...c, display_name: saved.display_name, description: saved.description }
+                                      ? {
+                                          ...c, display_name: saved.display_name, description: saved.description,
+                                          contact_mode: saved.contact_mode, power_on_state: saved.power_on_state,
+                                        }
                                       : c
                                   )
                                 );
-                                addToast("success", "บันทึกชื่อแล้ว", `ช่อง ${saved.channel_number}: ${saved.display_name}`);
+                                addToast("success", "บันทึกแล้ว", `ช่อง ${saved.channel_number}: ${saved.display_name}`);
                               }}
                             />
                           ) : (
@@ -902,8 +927,8 @@ export function RelayControlCenter() {
                                   <button
                                     type="button"
                                     onClick={() => setEditingChannelId(ch.id)}
-                                    aria-label={`ตั้งชื่อช่อง ${ch.channel_number} (${ch.display_name})`}
-                                    title="ตั้งชื่อช่องนี้"
+                                    aria-label={`แก้ไขช่อง ${ch.channel_number} (${ch.display_name})`}
+                                    title="แก้ไขชื่อและการต่อสาย"
                                     style={{
                                       flexShrink: 0,
                                       width: 36,
@@ -924,6 +949,15 @@ export function RelayControlCenter() {
                               <p style={{ fontSize: "0.85rem", color: "var(--ink-600)", margin: "0 0 0.85rem", minHeight: 36, overflowWrap: "anywhere" }}>
                                 {ch.description || (ch.plot_name ? `ใช้กับ ${ch.plot_name}` : "ใช้ร่วมกันทั้งสวน")}
                               </p>
+                              {ch.contact_mode === "NC" && (
+                                <p style={{ display: "flex", gap: 6, margin: "0 0 0.85rem", padding: "6px 10px", borderRadius: "var(--radius-sm)", background: "var(--warning-soft)", color: "var(--warning)", fontSize: 13, fontWeight: 600 }}>
+                                  <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 2 }} aria-hidden="true" />
+                                  ต่อขั้ว NC: สั่งเปิดแล้วอุปกรณ์จะหยุด สั่งปิดแล้วอุปกรณ์จะทำงาน
+                                </p>
+                              )}
+                              {ch.power_on_state === "RESTORE" && (
+                                <p style={{ margin: "0 0 0.85rem", color: "var(--ink-600)", fontSize: 13 }}>หลังไฟดับ จะกลับไปเหมือนก่อนไฟดับเอง</p>
+                              )}
                             </>
                           )}
 

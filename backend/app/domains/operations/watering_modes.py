@@ -146,6 +146,8 @@ async def save_watering_mode(
 async def _check_auto(db: AsyncSession, plot: Plot, channel: RelayChannel) -> None:
     if not await only_simulated(db, plot.farm_id, channel.station_id):
         raise APIError(409, "AUTO_WATERING_SIMULATED_ONLY", "Automatic watering has not been tried with a real relay board")
+    if channel.contact_mode != "NO":
+        raise APIError(409, "AUTO_WATERING_NEEDS_NO", "On a normally closed contact the pump would run while the relay is off")
     if _missing(plot, plot.id in await _plots_with_sensor(db, plot.farm_id)):
         raise APIError(409, "AUTO_WATERING_INCOMPLETE", "The plot lacks a soil sensor or the figures of its emitters")
     if await db.scalar(select(AutoWatering.id).where(

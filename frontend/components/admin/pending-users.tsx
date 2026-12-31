@@ -7,7 +7,7 @@ import { ApiError, apiFetch } from "@/lib/api";
 type PendingUser = { id: string; email: string; full_name: string; phone?: string | null; email_verified_at?: string | null; created_at: string };
 type ViewState = "loading" | "ready" | "unauthorized" | "error";
 
-export function PendingUsers() {
+export function PendingUsers({ onChanged }: { onChanged?: () => void }) {
   const [users, setUsers] = useState<PendingUser[]>([]);
   const [state, setState] = useState<ViewState>("loading");
   const [workingId, setWorkingId] = useState<string | null>(null);
@@ -46,6 +46,7 @@ export function PendingUsers() {
       await apiFetch(`/admin/users/${user.id}/${action}`, { method: "POST", body: JSON.stringify({ reason }) });
       setUsers((current) => current.filter((item) => item.id !== user.id));
       setNotice(action === "approve" ? `อนุมัติบัญชี ${user.full_name} แล้ว` : `ปฏิเสธบัญชี ${user.full_name} แล้ว`);
+      onChanged?.();
     } catch { setNotice("ทำรายการไม่สำเร็จ กรุณาลองใหม่อีกครั้ง"); }
     finally { setWorkingId(null); }
   }
@@ -62,7 +63,7 @@ export function PendingUsers() {
       </div>
       {notice && <div className="form-status form-status--success" role="status"><Check /><div><strong>{notice}</strong></div></div>}
       {users.length === 0 ? (
-        <div className="admin-state"><Inbox /><h2>ไม่มีผู้สมัครที่รออนุมัติ</h2><p>เมื่อมีคนสมัครใหม่ รายชื่อจะแสดงที่นี่</p></div>
+        <div className="admin-state admin-state--small"><Inbox /><h2>ไม่มีผู้สมัครที่รออนุมัติ</h2><p>เมื่อมีคนสมัครใหม่ รายชื่อจะแสดงที่นี่</p></div>
       ) : (
         <div className="admin-user-list" role="list">
           <div className="admin-user-list__head"><span>ผู้สมัคร</span><span>อีเมล</span><span>วันที่สมัคร</span><span>อนุมัติ</span></div>

@@ -1,15 +1,16 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import AuthContext, require_admin, require_admin_mutation
 from app.api.errors import APIError
 from app.db.session import get_db
 from app.core.config import Settings, get_settings
-from app.domains.identity.models import AccountStatus, ActivationMethod, RoleCode, Session, User
-from app.domains.identity.schemas import AdminDecisionRequest, GenericResponse, PendingUserResponse, RoleAssignmentRequest
+from app.domains.administration.service import person_matches
+from app.domains.identity.models import AccountStatus, ActivationMethod, LoginHistory, RoleCode, Session, User
+from app.domains.identity.schemas import AdminDecisionRequest, AdminUserResponse, GenericResponse, PendingUserResponse, RoleAssignmentRequest
 from app.domains.identity.service import audit, change_status, ensure_roles, now_utc, queue_email
 
 router = APIRouter(prefix="/admin/users", tags=["Administration"])
@@ -26,18 +27,32 @@ async def list_pending(
     return users
 
 
-@router.get("", response_model=list[PendingUserResponse])
+@router.get("", response_model=list[AdminUserResponse])
 async def list_users(
     _: AuthContext = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
     status: AccountStatus | None = None,
+    search: str | None = Query(default=None, min_length=1, max_length=200),
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ):
-    query = select(User).order_by(User.created_at).limit(limit).offset(offset)
-    if status:
-        query = query.where(User.status == status)
-    return (await db.scalars(query)).all()
+    query = select(User).order_by(User.created_at, User.id).limit(limit).offset(offset)
+    # A deleted account tells nothing any more, so it only shows when asked for.
+    query = query.where(User.status == status if status else User.status != AccountStatus.DELETED)
+    if search:
+        query = query.where(person_matches(search))
+    users = (await db.scalars(query)).all()
+    last_logins = dict((await db.execute(
+        select(LoginHistory.user_id, func.max(LoginHistory.attempted_at))
+        .where(LoginHistory.user_id.in_([user.id for user in users]), LoginHistory.success.is_(True)).group_by(LoginHistory.user_id)
+    )).all())
+    return [
+        AdminUserResponse(
+            id=user.id, email=user.email, full_name=user.full_name, phone=user.phone, status=user.status,
+            email_verified_at=user.email_verified_at, created_at=user.created_at,
+            roles=[role.code for role in user.roles], last_login_at=last_logins.get(user.id),
+        ) for user in users
+    ]
 
 
 async def get_target(user_id: UUID, db: AsyncSession) -> User:

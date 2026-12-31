@@ -8,6 +8,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.api.errors import APIError
 from app.core.config import Settings
 from app.core.security import decrypt_secret, encrypt_secret, hash_password, normalize_email, random_token, token_hash
 from app.domains.identity.models import (
@@ -284,12 +285,13 @@ async def audit(db: AsyncSession, request_id: str, action: str, resource_type: s
 async def change_status(db: AsyncSession, user: User, target: AccountStatus, actor_id: UUID | None, reason: str | None, activation_method: ActivationMethod | None = None) -> None:
     allowed = {
         AccountStatus.PENDING_VERIFICATION: {AccountStatus.ACTIVE, AccountStatus.REJECTED, AccountStatus.SUSPENDED},
-        AccountStatus.ACTIVE: {AccountStatus.SUSPENDED},
+        AccountStatus.ACTIVE: {AccountStatus.SUSPENDED, AccountStatus.DELETED},
         AccountStatus.REJECTED: {AccountStatus.ACTIVE},
-        AccountStatus.SUSPENDED: {AccountStatus.ACTIVE},
+        AccountStatus.SUSPENDED: {AccountStatus.ACTIVE, AccountStatus.DELETED},
+        AccountStatus.DELETED: set(),
     }
     if target != user.status and target not in allowed[user.status]:
-        raise ValueError("invalid account status transition")
+        raise APIError(409, "ACCOUNT_STATUS_CHANGED", "The account cannot go from its present status to this one")
     previous = user.status
     user.status = target
     if activation_method:

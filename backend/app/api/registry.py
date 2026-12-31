@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -14,7 +14,6 @@ from app.domains.identity.schemas import GenericResponse
 from app.domains.identity.service import audit, now_utc
 from app.domains.registry.models import (
     CalibrationRecord,
-    DecommissionRecord,
     Device,
     DeviceCredential,
     DeviceKind,
@@ -28,6 +27,7 @@ from app.domains.registry.models import (
     SoilSensor,
     WeatherStation,
 )
+from app.domains.registry.decommission import refuse_while_running, retire_device
 from app.domains.registry.schemas import (
     AssignmentCreate,
     AssignmentResponse,
@@ -170,7 +170,28 @@ async def credential_dates(device_ids: list[UUID], db: AsyncSession) -> dict[UUI
     )).all())
 
 
-def device_response(device: Device, credential_created_at: datetime | None = None) -> DeviceResponse:
+async def calibration_due_dates(sensor_ids: list[UUID], db: AsyncSession) -> dict[UUID, date]:
+    """When the first calibration in use is due again. A later calibration of the same value replaces the earlier one."""
+    latest: dict[tuple[UUID, str], CalibrationRecord] = {}
+    for record in await db.scalars(
+        select(CalibrationRecord).where(CalibrationRecord.sensor_id.in_(sensor_ids)).order_by(CalibrationRecord.calibrated_at)
+    ):
+        latest.update({(record.sensor_id, key): record for key in record.metric_keys})
+    due: dict[UUID, date] = {}
+    for (sensor_id, _), record in latest.items():
+        if record.next_due_on:
+            due[sensor_id] = min(record.next_due_on, due.get(sensor_id, record.next_due_on))
+    return due
+
+
+async def sensors_on_station(station_id: UUID, db: AsyncSession, *, besides: UUID | None = None) -> int:
+    query = select(func.count(func.distinct(SensorAssignment.sensor_id))).where(
+        SensorAssignment.station_id == station_id, SensorAssignment.valid_to.is_(None)
+    )
+    return await db.scalar(query.where(SensorAssignment.sensor_id != besides) if besides else query) or 0
+
+
+def device_response(device: Device, credential_created_at: datetime | None = None, calibration_due_on: date | None = None) -> DeviceResponse:
     station = device.weather_station if device.kind == DeviceKind.WEATHER_STATION else None
     sensor = device.soil_sensor if device.kind == DeviceKind.SOIL_SENSOR else None
     return DeviceResponse(
@@ -181,8 +202,16 @@ def device_response(device: Device, credential_created_at: datetime | None = Non
         modbus_address=sensor.modbus_address if sensor else None,
         model=station.model if station else None,
         serial_number=station.serial_number if station else None,
+        max_soil_sensors=station.max_soil_sensors if station else None,
+        calibration_due_on=calibration_due_on,
         credential_created_at=credential_created_at,
         created_at=device.created_at,
+    )
+
+
+async def device_with_dates(device: Device, db: AsyncSession) -> DeviceResponse:
+    return device_response(
+        device, (await credential_dates([device.id], db)).get(device.id), (await calibration_due_dates([device.id], db)).get(device.id)
     )
 
 
@@ -385,6 +414,7 @@ async def update_farm(farm_id: UUID, payload: FarmUpdate, request: Request, auth
 @router.delete("/farms/{farm_id}", response_model=GenericResponse)
 async def archive_farm(farm_id: UUID, request: Request, auth: AuthContext = Depends(csrf_protected), db: AsyncSession = Depends(get_db)):
     farm, _ = await farm_access(farm_id, auth.user.id, db, manage=True)
+    await refuse_while_running(db, farm_id=farm.id)
     farm.status = FarmStatus.ARCHIVED
     await audit(db, request.state.request_id, "registry.farm_archived", "farm", farm.id, actor_id=auth.user.id, tenant_id=farm.tenant_id)
     await db.commit()
@@ -466,7 +496,8 @@ async def list_devices(farm_id: UUID, kind: DeviceKind | None = None, include_de
         query = query.where(Device.status == DeviceStatus.ACTIVE)
     devices = (await db.scalars(query)).unique().all()
     created = await credential_dates([item.id for item in devices], db)
-    return [device_response(item, created.get(item.id)) for item in devices]
+    due = await calibration_due_dates([item.id for item in devices if item.kind == DeviceKind.SOIL_SENSOR], db)
+    return [device_response(item, created.get(item.id), due.get(item.id)) for item in devices]
 
 
 @router.post("/weather-stations", response_model=DeviceResponse, status_code=201)
@@ -478,7 +509,9 @@ async def create_weather_station(payload: WeatherStationCreate, request: Request
         device_code=await ensure_device_code(farm, payload.device_code, db), display_name=payload.display_name.strip(),
         kind=DeviceKind.WEATHER_STATION, firmware_version=clean(payload.firmware_version),
     )
-    device.weather_station = WeatherStation(model=clean(payload.model), serial_number=clean(payload.serial_number))
+    device.weather_station = WeatherStation(
+        model=clean(payload.model), serial_number=clean(payload.serial_number), max_soil_sensors=payload.max_soil_sensors,
+    )
     db.add(device)
     await db.flush()
     await audit(db, request.state.request_id, "registry.weather_station_created", "device", device.id, actor_id=auth.user.id, tenant_id=farm.tenant_id, detail={"farm_id": str(farm.id)})
@@ -506,7 +539,7 @@ async def create_soil_sensor(payload: SoilSensorCreate, request: Request, auth: 
 @router.get("/devices/{device_id}", response_model=DeviceResponse)
 async def read_device(device_id: UUID, auth: AuthContext = Depends(current_auth), db: AsyncSession = Depends(get_db)):
     device, _ = await device_access(device_id, auth.user.id, db)
-    return device_response(device, (await credential_dates([device.id], db)).get(device.id))
+    return await device_with_dates(device, db)
 
 
 @router.patch("/devices/{device_id}", response_model=DeviceResponse)
@@ -519,11 +552,20 @@ async def update_device(device_id: UUID, payload: DeviceUpdate, request: Request
         changes["display_name"] = payload.display_name.strip()
     if "firmware_version" in changes:
         changes["firmware_version"] = clean(changes["firmware_version"])
+    if "max_soil_sensors" in changes:
+        if device.weather_station is None:
+            raise APIError(422, "STATION_REQUIRED", "Only a weather station has a number of soil sensors")
+        await lock_station(db, device.id)
+        limit = changes["max_soil_sensors"]
+        if limit is not None and await sensors_on_station(device.id, db) > limit:
+            raise APIError(409, "STATION_SENSOR_LIMIT_TOO_LOW", "More soil sensors are installed on this station already")
+        device.weather_station.max_soil_sensors = limit
     for field, value in changes.items():
-        setattr(device, field, value)
+        if field != "max_soil_sensors":
+            setattr(device, field, value)
     await audit(db, request.state.request_id, "registry.device_updated", "device", device.id, actor_id=auth.user.id, tenant_id=farm.tenant_id, detail={"fields": list(changes)})
     await db.commit()
-    return device_response(device, (await credential_dates([device.id], db)).get(device.id))
+    return await device_with_dates(device, db)
 
 
 @router.post("/sensor-assignments", response_model=AssignmentResponse, status_code=201)
@@ -535,6 +577,11 @@ async def assign_sensor(payload: AssignmentCreate, request: Request, auth: AuthC
     if sensor.status != DeviceStatus.ACTIVE or station.status != DeviceStatus.ACTIVE:
         raise APIError(409, "DEVICE_INACTIVE", "Decommissioned devices cannot be assigned")
     await plot_in_farm(payload.plot_id, farm, db)
+    # The lock makes two sensors installed at the same moment count each other.
+    await lock_station(db, station.id)
+    limit = station.weather_station.max_soil_sensors
+    if limit is not None and await sensors_on_station(station.id, db, besides=sensor.id) >= limit:
+        raise APIError(409, "STATION_SENSORS_FULL", "The station already has as many soil sensors as it can read")
     start = as_utc(payload.valid_from)
     current = await db.scalar(select(SensorAssignment).where(SensorAssignment.sensor_id == sensor.id, SensorAssignment.valid_to.is_(None)))
     if current:
@@ -602,15 +649,8 @@ async def decommission_device(device_id: UUID, payload: DecommissionRequest, req
     device, farm = await device_access(device_id, auth.user.id, db, manage=True)
     if device.status == DeviceStatus.DECOMMISSIONED:
         raise APIError(409, "DEVICE_ALREADY_DECOMMISSIONED", "Device is already decommissioned")
-    timestamp = now_utc()
-    device.status = DeviceStatus.DECOMMISSIONED
-    await lock_station(db, device.id)
-    await revoke_station_credential(db, device.id)
-    if device.kind == DeviceKind.SOIL_SENSOR:
-        await db.execute(update(SensorAssignment).where(SensorAssignment.sensor_id == device.id, SensorAssignment.valid_to.is_(None)).values(valid_to=timestamp))
-    else:
-        await db.execute(update(SensorAssignment).where(SensorAssignment.station_id == device.id, SensorAssignment.valid_to.is_(None)).values(valid_to=timestamp))
-    db.add(DecommissionRecord(device_id=device.id, actor_id=auth.user.id, reason=payload.reason.strip(), created_at=timestamp))
+    await refuse_while_running(db, station_id=device.id)
+    await retire_device(db, device, auth.user.id, payload.reason.strip())
     await audit(db, request.state.request_id, "registry.device_decommissioned", "device", device.id, actor_id=auth.user.id, tenant_id=farm.tenant_id, detail={"reason": payload.reason.strip()})
     await db.commit()
     return GenericResponse(message="Device decommissioned")
@@ -638,6 +678,7 @@ async def create_calibration(
         offset_value=payload.offset_value,
         scale_factor=payload.scale_factor,
         temperature_compensation=payload.temperature_compensation,
+        next_due_on=payload.next_due_on,
         notes=clean(payload.notes),
     )
     db.add(cal)
@@ -650,7 +691,7 @@ async def create_calibration(
         cal.id,
         actor_id=auth.user.id,
         tenant_id=farm.tenant_id,
-        detail={"sensor_id": str(sensor_id), "metric_key": cal.metric_key, "formula_type": cal.formula_type, "offset": payload.offset_value, "scale": payload.scale_factor},
+        detail={"sensor_id": str(sensor_id), "metric_key": cal.metric_key, "formula_type": cal.formula_type, "offset": payload.offset_value, "scale": payload.scale_factor, "next_due_on": payload.next_due_on.isoformat() if payload.next_due_on else None},
     )
     await db.commit()
     return cal

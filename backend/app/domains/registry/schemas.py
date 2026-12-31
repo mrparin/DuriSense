@@ -1,7 +1,7 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 
 from app.domains.registry.models import CalibratedMetric, DeviceKind, DeviceStatus, FarmRole, FarmStatus, GrowthStage, SoilSensorType
 
@@ -118,6 +118,7 @@ class WeatherStationCreate(BaseModel):
     firmware_version: str | None = Field(default=None, max_length=100)
     model: str | None = Field(default=None, max_length=120)
     serial_number: str | None = Field(default=None, max_length=120)
+    max_soil_sensors: int | None = Field(default=None, ge=1, le=247)
 
 
 class SoilSensorCreate(BaseModel):
@@ -134,6 +135,7 @@ class DeviceUpdate(BaseModel):
     display_name: str | None = Field(default=None, min_length=2, max_length=200)
     plot_id: UUID | None = None
     firmware_version: str | None = Field(default=None, max_length=100)
+    max_soil_sensors: int | None = Field(default=None, ge=1, le=247)  # weather stations only
 
 
 class DeviceResponse(BaseModel):
@@ -151,6 +153,9 @@ class DeviceResponse(BaseModel):
     modbus_address: int | None = None
     model: str | None = None
     serial_number: str | None = None
+    max_soil_sensors: int | None = None
+    # The first date one of the calibrations now in use is due again.
+    calibration_due_on: date | None = None
     credential_created_at: datetime | None = None
     created_at: datetime
 
@@ -202,7 +207,15 @@ class CalibrationCreate(BaseModel):
     offset_value: float | None = Field(default=0.0)
     scale_factor: float | None = Field(default=1.0)
     temperature_compensation: bool = False
+    next_due_on: date | None = None
     notes: str | None = Field(default=None, max_length=2000)
+
+    @model_validator(mode="after")
+    def check_next_due(self):
+        # The day of the calibration depends on the time zone, so one day of difference is let through.
+        if self.next_due_on and self.next_due_on < self.calibrated_at.date() - timedelta(days=1):
+            raise ValueError("next_due_on must be after the calibration")
+        return self
 
 
 class CalibrationResponse(ORMModel):
@@ -217,5 +230,6 @@ class CalibrationResponse(ORMModel):
     offset_value: float | None
     scale_factor: float | None
     temperature_compensation: bool
+    next_due_on: date | None
     notes: str | None
 
