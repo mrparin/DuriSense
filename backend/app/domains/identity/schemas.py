@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, EmailStr, Field, model_validator
@@ -14,6 +15,7 @@ class RegisterRequest(BaseModel):
     password_confirmation: str
     farm_name: str = Field(min_length=2, max_length=200)
     accept_terms: bool
+    terms_version: str = Field(max_length=32)
 
     @model_validator(mode="after")
     def validate_registration(self):
@@ -108,6 +110,59 @@ class UserResponse(BaseModel):
     tenants: list[TenantSummary]
 
 
+class ProviderInfo(BaseModel):
+    code: str
+    name: str
+
+
+class SignInOptions(BaseModel):
+    providers: list[ProviderInfo]
+    contact_email: str | None
+
+
+class SocialPending(BaseModel):
+    """What the provider told about somebody who has no account here yet."""
+
+    provider: ProviderInfo
+    full_name: str
+    email: str | None
+    email_verified: bool
+    account_exists: bool
+
+
+class SocialSignUpRequest(BaseModel):
+    full_name: str = Field(min_length=2, max_length=200)
+    phone: str | None = Field(default=None, max_length=32)
+    farm_name: str = Field(min_length=2, max_length=200)
+    email: EmailStr
+    accept_terms: Literal[True]
+    terms_version: str = Field(max_length=32)
+
+
+class LinkExistingRequest(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=1, max_length=128)
+
+
+class CurrentPasswordRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=128)
+
+
+class LinkedProvider(ProviderInfo):
+    linked_at: datetime
+    last_used_at: datetime
+
+
+class SignInMethods(BaseModel):
+    has_password: bool
+    linked: list[LinkedProvider]
+    available: list[ProviderInfo]
+
+
+class RedirectTo(BaseModel):
+    url: str
+
+
 class AuthResponse(BaseModel):
     user: UserResponse
     csrf_token: str
@@ -142,6 +197,8 @@ class PendingUserResponse(BaseModel):
 class AdminUserResponse(PendingUserResponse):
     roles: list[RoleCode]
     last_login_at: datetime | None = None
+    has_password: bool
+    linked: list[ProviderInfo]
 
 
 class ErrorBody(BaseModel):

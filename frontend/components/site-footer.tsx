@@ -20,6 +20,8 @@ export function SiteFooter() {
             <Link href="/about">เกี่ยวกับระบบ</Link>
             <Link href="/login">เข้าสู่ระบบ</Link>
             <Link href="/register">สมัครสมาชิก</Link>
+            <Link href="/terms">เงื่อนไขการใช้งาน</Link>
+            <Link href="/privacy">นโยบายความเป็นส่วนตัว</Link>
           </nav>
         </div>
 

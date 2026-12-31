@@ -9,6 +9,10 @@ export type ApiErrorBody = {
 
 // Pages show these messages as they are, but the API writes most of them in English.
 const ERROR_MESSAGES: Record<string, string> = {
+  ACCOUNT_LOCKED: "ใส่รหัสผ่านผิดหลายครั้ง กรุณารอสักครู่แล้วลองใหม่",
+  ACCOUNT_PENDING_VERIFICATION: "บัญชีนี้ยังไม่ได้ยืนยันอีเมล กรุณากดลิงก์ในอีเมลก่อน",
+  ACCOUNT_REJECTED: "บัญชีนี้ไม่ได้รับอนุมัติ กรุณาติดต่อผู้ดูแลระบบ",
+  ACCOUNT_SUSPENDED: "บัญชีนี้ถูกระงับ กรุณาติดต่อผู้ดูแลระบบ",
   ACCOUNT_STATUS_CHANGED: "สถานะของบัญชีนี้เปลี่ยนไปแล้ว กรุณาโหลดหน้าใหม่",
   ACCOUNT_UNAVAILABLE: "บัญชีนี้ใช้งานไม่ได้ในขณะนี้ กรุณาติดต่อผู้ดูแลระบบ",
   ACTIVITY_NOT_FOUND: "ไม่พบบันทึกกิจกรรมนี้ อาจถูกลบไปแล้ว",
@@ -48,14 +52,22 @@ const ERROR_MESSAGES: Record<string, string> = {
   FARM_OWNER_IMMUTABLE: "เปลี่ยนสิทธิ์ของเจ้าของสวนไม่ได้",
   FARM_OWNER_REQUIRED: "เฉพาะเจ้าของสวนเท่านั้นที่ทำรายการนี้ได้",
   FARM_ROLE_INVALID: "ไม่มีหน้าที่นี้ในระบบ กรุณาเลือกใหม่",
+  INVALID_CREDENTIALS: "อีเมลหรือรหัสผ่านไม่ถูกต้อง",
   MEMBERSHIP_SELF_CHANGE_FORBIDDEN: "เปลี่ยนสิทธิ์ของตัวเองไม่ได้",
   ORIGIN_REJECTED: "ระบบไม่รับคำขอจากที่อยู่เว็บนี้ กรุณาเข้าใช้งานจากเว็บ DuriSense",
   OWNER_TRANSFER_REQUIRED: "เพิ่มเจ้าของสวนจากหน้านี้ไม่ได้",
   PASSWORD_INCORRECT: "รหัสผ่านไม่ถูกต้อง",
+  PASSWORD_NOT_SET: "บัญชีนี้ยังไม่มีรหัสผ่าน กรุณาตั้งรหัสผ่านก่อน ที่หัวข้อวิธีเข้าสู่ระบบ",
   PLOT_NAME_EXISTS: "มีแปลงชื่อนี้อยู่แล้ว กรุณาใช้ชื่ออื่น",
   PLOT_NOT_FOUND: "ไม่พบแปลงนี้ในสวน",
   PUMP_STILL_RUNNING: "ยังมีปั๊มหรือวาล์วเปิดอยู่ กรุณาสั่งปิดก่อน",
   RATE_LIMITED: "ส่งคำขอถี่เกินไป กรุณารอสักครู่แล้วลองใหม่",
+  REGISTRATION_UNAVAILABLE: "ใช้ข้อมูลนี้สมัครไม่ได้ ถ้าเคยสมัครแล้ว ให้เลือก “มีบัญชี DuriSense อยู่แล้ว”",
+  SOCIAL_ADMIN_FORBIDDEN: "ผู้ดูแลระบบใช้บัญชีอื่นเข้าสู่ระบบไม่ได้ ต้องใช้รหัสผ่านกับรหัส 6 หลัก",
+  SOCIAL_EXPIRED: "หมดเวลาแล้ว กรุณาเริ่มใหม่อีกครั้ง",
+  SOCIAL_IN_USE: "ผูกไม่ได้ บัญชีนั้นใช้กับสมาชิกคนอื่นอยู่ หรือบัญชี DuriSense นี้ผูกกับผู้ให้บริการรายนี้ไว้แล้ว",
+  SOCIAL_NOT_LINKED: "ไม่ได้ผูกบัญชีนี้ไว้แล้ว กรุณาโหลดหน้าใหม่",
+  SOCIAL_UNAVAILABLE: "ตอนนี้ใช้วิธีนี้เข้าสู่ระบบไม่ได้",
   STATION_REQUIRED: "กำหนดจำนวนเซนเซอร์ได้เฉพาะสถานีตรวจอากาศ",
   STATION_SENSORS_FULL: "สถานีนี้มีเซนเซอร์วัดดินครบจำนวนที่รับได้แล้ว",
   STATION_SENSOR_LIMIT_TOO_LOW: "สถานีนี้มีเซนเซอร์วัดดินติดตั้งอยู่มากกว่าจำนวนที่กรอก",
@@ -82,6 +94,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   SENSOR_REQUIRED: "กรุณาเลือกเซนเซอร์วัดดิน",
   SERIES_TOO_LARGE: "ช่วงเวลานี้มีค่าที่วัดได้มากเกินกว่าจะแสดงทีละค่า กรุณาเลือกช่วงเวลาสั้นลง หรือเลือกดูเป็นค่าเฉลี่ย",
   SESSION_INVALID: "หมดเวลาการเข้าสู่ระบบ กรุณาเข้าสู่ระบบใหม่",
+  TERMS_CHANGED: "เงื่อนไขการใช้งานมีการเปลี่ยนแปลง กรุณาโหลดหน้าใหม่แล้วอ่านอีกครั้ง",
   VALIDATION_ERROR: "ข้อมูลบางช่องไม่ถูกต้อง กรุณาตรวจสอบแล้วลองอีกครั้ง",
 };
 

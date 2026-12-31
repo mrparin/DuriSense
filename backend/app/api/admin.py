@@ -9,9 +9,11 @@ from app.api.errors import APIError
 from app.db.session import get_db
 from app.core.config import Settings, get_settings
 from app.domains.administration.service import person_matches
-from app.domains.identity.models import AccountStatus, ActivationMethod, LoginHistory, RoleCode, Session, User
-from app.domains.identity.schemas import AdminDecisionRequest, AdminUserResponse, GenericResponse, PendingUserResponse, RoleAssignmentRequest
+from app.domains.identity.models import AccountStatus, ActivationMethod, LoginHistory, RoleCode, Session, User, UserIdentity
+from app.domains.identity.schemas import AdminDecisionRequest, AdminUserResponse, GenericResponse, PendingUserResponse, ProviderInfo, RoleAssignmentRequest
 from app.domains.identity.service import audit, change_status, ensure_roles, now_utc, queue_email
+from app.domains.identity.social import NAMES
+from app.domains.identity.social_accounts import unlink
 
 router = APIRouter(prefix="/admin/users", tags=["Administration"])
 
@@ -46,11 +48,15 @@ async def list_users(
         select(LoginHistory.user_id, func.max(LoginHistory.attempted_at))
         .where(LoginHistory.user_id.in_([user.id for user in users]), LoginHistory.success.is_(True)).group_by(LoginHistory.user_id)
     )).all())
+    linked: dict[UUID, list[ProviderInfo]] = {}
+    for identity in await db.scalars(select(UserIdentity).where(UserIdentity.user_id.in_([user.id for user in users])).order_by(UserIdentity.linked_at)):
+        linked.setdefault(identity.user_id, []).append(ProviderInfo(code=identity.provider, name=NAMES.get(identity.provider, identity.provider)))
     return [
         AdminUserResponse(
             id=user.id, email=user.email, full_name=user.full_name, phone=user.phone, status=user.status,
             email_verified_at=user.email_verified_at, created_at=user.created_at,
             roles=[role.code for role in user.roles], last_login_at=last_logins.get(user.id),
+            has_password=bool(user.password_hash), linked=linked.get(user.id, []),
         ) for user in users
     ]
 
@@ -99,6 +105,17 @@ async def suspend_user(user_id: UUID, payload: AdminDecisionRequest, request: Re
     await audit(db, request.state.request_id, "admin.user_suspended", "user", user.id, actor_id=auth.user.id, detail={"reason": payload.reason})
     await db.commit()
     return GenericResponse(message="User suspended")
+
+
+@router.post("/{user_id}/sign-in-methods/{provider}/remove", response_model=GenericResponse)
+async def remove_sign_in_method(user_id: UUID, provider: str, payload: AdminDecisionRequest, request: Request, auth: AuthContext = Depends(require_admin_mutation), db: AsyncSession = Depends(get_db), settings: Settings = Depends(get_settings)):
+    """For somebody who lost the account at the provider to someone else."""
+    user = await get_target(user_id, db)
+    if not payload.reason:
+        raise APIError(422, "REASON_REQUIRED", "A reason is required")
+    await unlink(db, user, provider, request.state.request_id, settings, admin=auth.user, reason=payload.reason)
+    await db.commit()
+    return GenericResponse(message="Provider unlinked")
 
 
 @router.put("/{user_id}/roles", response_model=GenericResponse)

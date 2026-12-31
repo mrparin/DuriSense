@@ -43,6 +43,10 @@ class Settings(BaseSettings):
     email_poll_seconds: int = 10
     # Who hears about trouble with the system itself, such as failed backups. Empty: all administrators.
     operations_email: str | None = None
+    # Shown on the pages about privacy and terms, for questions and requests about personal data.
+    contact_email: str | None = None
+    # Sign-in with a made-up account, for tests. Whoever opens the page can be anyone.
+    social_simulated: bool = False
     login_attempts: int = 5
     lockout_minutes: int = 15
     # Before this day, readings of devices with the same code in different organisations could be mixed up.
@@ -67,6 +71,8 @@ class Settings(BaseSettings):
             raise ValueError("production requires SMTP host and sender")
         if self.environment == "production" and not (self.mqtt_username and self.mqtt_password_file and self.mqtt_ca_file):
             raise ValueError("production requires an MQTT account and the broker's CA certificate")
+        if self.environment == "production" and self.social_simulated:
+            raise ValueError("the simulated sign-in provider cannot run in production")
         return self
 
 

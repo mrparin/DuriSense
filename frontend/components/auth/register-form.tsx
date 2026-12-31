@@ -4,14 +4,18 @@ import { AlertCircle, ArrowRight, Check, CheckCircle2, LoaderCircle } from "luci
 import Link from "next/link";
 import { FormEvent, useMemo, useState } from "react";
 import { ApiError, apiFetch } from "@/lib/api";
+import { TERMS_VERSION } from "@/lib/terms";
 import { PasswordField } from "./password-field";
+import { SocialButtons } from "./social-buttons";
+import { TermsCheck } from "./terms-check";
 
-type RegisterState = "idle" | "duplicate" | "submitting" | "success";
+type RegisterState = "idle" | "duplicate" | "failed" | "submitting" | "success";
 
 export function RegisterForm({ initialState = "idle" }: { initialState?: RegisterState }) {
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [status, setStatus] = useState<RegisterState>(initialState);
+  const [problem, setProblem] = useState("");
   const [verificationToken, setVerificationToken] = useState<string | null>(null);
 
   const checks = useMemo(
@@ -39,12 +43,15 @@ export function RegisterForm({ initialState = "idle" }: { initialState?: Registe
             password,
             password_confirmation: confirmation,
             accept_terms: form.get("accept_terms") === "on",
+            terms_version: TERMS_VERSION,
           }),
         });
         setVerificationToken(result.verification_token ?? null);
         setStatus("success");
       } catch (error) {
-        setStatus(error instanceof ApiError && (error.status === 409 || error.status === 429) ? "duplicate" : "idle");
+        const code = error instanceof ApiError ? error.body.code : "";
+        setProblem(error instanceof ApiError ? error.message : "ส่งคำขอไม่สำเร็จ กรุณาตรวจอินเทอร์เน็ตแล้วลองใหม่");
+        setStatus(code === "REGISTRATION_UNAVAILABLE" ? "duplicate" : "failed");
       }
     }
   }
@@ -80,6 +87,10 @@ export function RegisterForm({ initialState = "idle" }: { initialState?: Registe
           </div>
         </div>
       )}
+      {status === "failed" && (
+        <div className="form-status form-status--danger" role="alert"><AlertCircle aria-hidden="true" /><strong>{problem}</strong></div>
+      )}
+      <SocialButtons verb="สมัคร" />
       <form className="auth-form" onSubmit={handleSubmit}>
         <div className="form-row">
           <div className="form-field">
@@ -131,12 +142,7 @@ export function RegisterForm({ initialState = "idle" }: { initialState?: Registe
           ))}
         </ul>
 
-        <label className="check-control check-control--terms">
-          <input type="checkbox" name="accept_terms" required />
-          <span>
-            ฉันยอมรับ <Link href="/about">เงื่อนไขการใช้งานและนโยบายความเป็นส่วนตัว</Link>
-          </span>
-        </label>
+        <TermsCheck />
 
         <button className="button button--primary button--full button--large" type="submit" disabled={status === "submitting"}>
           {status === "submitting" ? <><LoaderCircle className="is-spinning" aria-hidden="true" />กำลังส่งคำขอ</> : <>สมัครสมาชิก<ArrowRight aria-hidden="true" /></>}

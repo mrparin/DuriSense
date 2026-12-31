@@ -95,3 +95,17 @@ University Firewall/WAF/Reverse Proxy เป็น public web edge และ Ngi
 ซอฟต์แวร์รองรับ hardware จริงตั้งแต่ contract แรก แต่ production command ไปยังโหลดจริงจะยังไม่เปิด
 จนกว่าจะผ่าน permission test, timeout/offline test, reconnect state sync, fail-safe review,
 electrical review และ field acceptance test
+
+## ADR-011: เข้าสู่ระบบด้วยบัญชีของผู้ให้บริการ
+
+**สถานะ:** Accepted (31 ธันวาคม 2026)
+
+- ใช้ OpenID Connect แบบ Authorization Code พร้อม PKCE, `state` และ `nonce` โดย FastAPI เป็นผู้คุยกับผู้ให้บริการ
+  และตรวจลายเซ็นของ ID token ทุกครั้ง
+- หลังยืนยันแล้วออก session แบบเดิมตาม ADR-003 ไม่เก็บ token ของผู้ให้บริการ
+- จำผู้ใช้ด้วยรหัสของผู้ให้บริการ และไม่รวมบัญชีเองเมื่ออีเมลตรงกัน เจ้าของต้องใส่รหัสผ่านเพื่อผูก
+- ผู้ดูแลระบบใช้วิธีนี้ไม่ได้ เพราะจะข้ามรหัส 6 หลัก
+- เขียนเองด้วย `httpx` และ `PyJWT` แทนการใช้บริการหรือไลบรารีจัดการผู้ใช้สำเร็จรูป เพราะมี session, บทบาท และประวัติการใช้งานของตัวเองอยู่แล้ว
+- ผู้ให้บริการจำลองใช้ protocol เดียวกับของจริง ชุดทดสอบจึงผ่านขั้นตอนเดียวกันทั้งหมด
+
+รายละเอียด: [Phase 4A](../phase-4/01-phase-4a-social-sign-in.md)

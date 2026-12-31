@@ -8,14 +8,16 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api import admin, administration, alerts, auth, operations, privacy, registry, reports, research, telemetry, tenants
+from app.api import admin, administration, alerts, auth, operations, privacy, registry, reports, research, social, telemetry, tenants
 from app.api.errors import APIError, api_error_handler
 from app.core.config import get_settings
+from app.core.logs import hide_sign_in_codes
 from app.db.session import SessionLocal
 from app.domains.identity.service import bootstrap_admin, ensure_roles
 from app.services.email_delivery import email_worker
 
 settings = get_settings()
+hide_sign_in_codes()
 
 
 @asynccontextmanager
@@ -85,6 +87,11 @@ async def health():
 
 app.include_router(auth.router, prefix="/api/v1")
 app.include_router(auth.users_router, prefix="/api/v1")
+app.include_router(social.router, prefix="/api/v1")
+if settings.social_simulated:
+    from app.domains.identity import simulated_provider
+
+    app.include_router(simulated_provider.router)
 app.include_router(privacy.router, prefix="/api/v1")
 app.include_router(admin.router, prefix="/api/v1")
 app.include_router(administration.router, prefix="/api/v1")

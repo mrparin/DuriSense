@@ -9,7 +9,8 @@ from app.api.errors import APIError
 from app.core.config import Settings, get_settings
 from app.core.security import hash_password, normalize_email, verify_password
 from app.db.session import get_db
-from app.domains.identity.models import AccountStatus, ActivationMethod, Membership, OneTimeToken, RoleCode, Session, Tenant, User
+from app.domains.identity.models import AccountStatus, ActivationMethod, RoleCode, Session, User
+from app.domains.identity.registration import add_farmer, check_terms, send_verification
 from app.domains.identity.schemas import (
     AuthResponse,
     EmailRequest,
@@ -37,7 +38,6 @@ from app.domains.identity.service import (
     consume_recovery_code,
     confirm_mfa_enrollment,
     create_session,
-    ensure_roles,
     issue_token,
     now_utc,
     queue_email,
@@ -46,7 +46,7 @@ from app.domains.identity.service import (
     serialize_user,
     verify_admin_totp,
 )
-from app.domains.registry.models import Farm, FarmMembership, FarmRole
+from app.domains.identity.social_accounts import names_of
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 users_router = APIRouter(prefix="/users", tags=["Users"])
@@ -68,25 +68,17 @@ def clear_auth_cookies(response: Response, settings: Settings) -> None:
 
 @router.post("/register", response_model=RegistrationResponse, status_code=201)
 async def register(payload: RegisterRequest, request: Request, db: AsyncSession = Depends(get_db), settings: Settings = Depends(get_settings)):
+    check_terms(payload.terms_version)
     email = normalize_email(str(payload.email))
     if not await check_throttle(db, "register", f"{email}:{client_ip(request)}", 3, 60, settings):
         raise APIError(429, "RATE_LIMITED", "Too many registration attempts")
     if await db.scalar(select(User.id).where(User.email == email)):
         raise APIError(409, "REGISTRATION_UNAVAILABLE", "Registration cannot be completed with these details")
-    roles = await ensure_roles(db)
-    user = User(email=email, full_name=payload.full_name.strip(), phone=payload.phone, password_hash=hash_password(payload.password), roles=[roles[RoleCode.FARMER]])
-    tenant = Tenant(name=payload.farm_name.strip())
-    db.add_all([user, tenant])
-    await db.flush()
-    db.add(Membership(tenant_id=tenant.id, user_id=user.id, role=RoleCode.FARMER))
-    farm = Farm(tenant_id=tenant.id, name=payload.farm_name.strip(), timezone=user.timezone)
-    db.add(farm)
-    await db.flush()
-    db.add(FarmMembership(tenant_id=tenant.id, farm_id=farm.id, user_id=user.id, role=FarmRole.OWNER))
-    verification = await issue_token(db, user, "VERIFY_EMAIL", settings.verification_minutes, settings)
-    await queue_email(db, email, "verify_email", {"token": verification}, settings)
-    await change_status(db, user, AccountStatus.PENDING_VERIFICATION, None, "registration")
-    await audit(db, request.state.request_id, "identity.registered", "user", user.id, tenant_id=tenant.id, detail={"farm_id": str(farm.id)})
+    user = await add_farmer(
+        db, request.state.request_id, email=email, full_name=payload.full_name, phone=payload.phone, farm_name=payload.farm_name,
+        password_hash=hash_password(payload.password),
+    )
+    verification = await send_verification(db, user, settings)
     await db.commit()
     return RegistrationResponse(status=user.status, message="Registration received", verification_token=verification if settings.expose_dev_tokens else None)
 
@@ -116,8 +108,9 @@ async def resend_verification(payload: EmailRequest, request: Request, db: Async
     user = await db.scalar(select(User).where(User.email == email))
     development_token = None
     if user and user.status == AccountStatus.PENDING_VERIFICATION:
-        development_token = await issue_token(db, user, "VERIFY_EMAIL", settings.verification_minutes, settings)
-        await queue_email(db, email, "verify_email", {"token": development_token}, settings)
+        # Somebody who has a password as well chose it at the ordinary form.
+        names = [] if user.password_hash else await names_of(db, user)
+        development_token = await send_verification(db, user, settings, names[0] if names else None)
     await db.commit()
     return GenericResponse(message="If the account is eligible, a verification message will be sent", development_token=development_token if settings.expose_dev_tokens else None)
 
@@ -134,15 +127,13 @@ async def registration_status(payload: EmailRequest, request: Request, db: Async
     return RegistrationStatusResponse(status=user.status if settings.expose_dev_tokens and user else None, message="If this email is registered, its status will be sent")
 
 
-@router.post("/login", response_model=AuthResponse)
-async def login(payload: LoginRequest, request: Request, response: Response, db: AsyncSession = Depends(get_db), settings: Settings = Depends(get_settings)):
-    email = normalize_email(str(payload.email))
+async def check_password(db: AsyncSession, email: str, password: str, ip: str, settings: Settings) -> User:
+    """The member with this address and password, if they may sign in. Counts the attempts and locks the account."""
     user = await db.scalar(select(User).where(User.email == email))
-    ip = client_ip(request)
     if not await check_throttle(db, "login", f"{email}:{ip}", 10, settings.lockout_minutes, settings):
         await db.commit()
         raise APIError(429, "RATE_LIMITED", "Too many login attempts")
-    if not user or not verify_password(user.password_hash, payload.password):
+    if not user or not verify_password(user.password_hash, password):
         if user:
             user.failed_login_count += 1
             if user.failed_login_count >= settings.login_attempts:
@@ -158,6 +149,23 @@ async def login(payload: LoginRequest, request: Request, response: Response, db:
         await record_login(db, user, email, False, user.status.value, ip, settings)
         await db.commit()
         raise APIError(403, f"ACCOUNT_{user.status.value}", "Account is not available for login")
+    return user
+
+
+async def open_session(db: AsyncSession, user: User, request: Request, settings: Settings, method: str | None = None) -> tuple[str, str]:
+    """`method` is the provider somebody signed in with, empty for a password."""
+    ip = client_ip(request)
+    tokens = await create_session(db, user, ip, request.headers.get("user-agent", ""), settings)
+    await record_login(db, user, user.email, True, "SUCCESS", ip, settings)
+    await audit(db, request.state.request_id, "identity.login", "session", None, actor_id=user.id, detail={"method": method} if method else None)
+    return tokens
+
+
+@router.post("/login", response_model=AuthResponse)
+async def login(payload: LoginRequest, request: Request, response: Response, db: AsyncSession = Depends(get_db), settings: Settings = Depends(get_settings)):
+    email = normalize_email(str(payload.email))
+    ip = client_ip(request)
+    user = await check_password(db, email, payload.password, ip, settings)
     is_admin = any(role.code == RoleCode.ADMIN for role in user.roles)
     mfa_valid = verify_admin_totp(user, payload.otp, settings)
     if is_admin and not mfa_valid:
@@ -168,9 +176,7 @@ async def login(payload: LoginRequest, request: Request, response: Response, db:
         raise APIError(401, "MFA_REQUIRED", "A valid administrator MFA code is required")
     user.failed_login_count = 0
     user.locked_until = None
-    session_token, csrf_token = await create_session(db, user, ip, request.headers.get("user-agent", ""), settings)
-    await record_login(db, user, email, True, "SUCCESS", ip, settings)
-    await audit(db, request.state.request_id, "identity.login", "session", None, actor_id=user.id)
+    session_token, csrf_token = await open_session(db, user, request, settings)
     await db.commit()
     set_auth_cookies(response, session_token, csrf_token, settings)
     return AuthResponse(user=serialize_user(user), csrf_token=csrf_token)
@@ -227,7 +233,7 @@ async def reset_password(payload: ResetPasswordRequest, request: Request, db: As
     user.locked_until = None
     await db.execute(update(Session).where(Session.user_id == user.id, Session.revoked_at.is_(None)).values(revoked_at=now_utc()))
     await audit(db, request.state.request_id, "identity.password_reset", "user", user.id, actor_id=user.id)
-    await queue_email(db, user.email, "password_changed", {}, settings)
+    await queue_email(db, user.email, "password_changed", {"providers": await names_of(db, user)}, settings)
     await db.commit()
     return GenericResponse(message="Password reset completed")
 

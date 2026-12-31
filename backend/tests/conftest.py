@@ -7,6 +7,7 @@ os.environ.setdefault("DURISENSE_DATABASE_URL", "sqlite+aiosqlite:////tmp/test.d
 os.environ.setdefault("DURISENSE_SECRET_KEY", "test-secret-key-at-least-32-characters")
 os.environ.setdefault("DURISENSE_COOKIE_SECURE", "false")
 os.environ.setdefault("DURISENSE_EXPOSE_DEV_TOKENS", "true")
+os.environ.setdefault("DURISENSE_SOCIAL_SIMULATED", "true")
 
 from alembic import command
 from alembic.config import Config

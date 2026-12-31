@@ -5,6 +5,7 @@ from app.core.config import get_settings
 from app.core.security import encrypt_secret, hash_password
 from app.db.session import SessionLocal
 from app.domains.identity.models import AccountStatus, ActivationMethod, EmailOutbox, RoleCode, Session, User
+from app.domains.identity.registration import TERMS_VERSION
 from app.domains.identity.service import ensure_roles
 from app.services.email_delivery import deliver_pending_emails
 
@@ -17,6 +18,7 @@ REGISTRATION = {
     "password_confirmation": "StrongPass123",
     "farm_name": "Orchard One",
     "accept_terms": True,
+    "terms_version": TERMS_VERSION,
 }
 
 

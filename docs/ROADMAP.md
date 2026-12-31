@@ -75,7 +75,7 @@
 | --- | --- | --- |
 | Preparation: Architecture | เสร็จ | Requirement, ADR, architecture, data model, MQTT/API/screen contract และ UI direction |
 | Phase 1A: Frontend Foundation | เสร็จ | Scaffold, tokens, Landing/About/Guide, Authentication UI states, Reset Password และ Profile simulation |
-| Phase 1B: Identity and Isolation | เสร็จ | Identity, Admin approval UI, SMTP outbox, MFA lifecycle, RBAC, tenant isolation, ประวัติการใช้งาน และการขอสำเนาหรือลบข้อมูลส่วนตัว; หน้านโยบายความเป็นส่วนตัวอยู่ในแผน Phase 4A |
+| Phase 1B: Identity and Isolation | เสร็จ | Identity, Admin approval UI, SMTP outbox, MFA lifecycle, RBAC, tenant isolation, ประวัติการใช้งาน และการขอสำเนาหรือลบข้อมูลส่วนตัว; หน้านโยบายความเป็นส่วนตัวอยู่ใน Phase 4A |
 | Phase 1C: Farm and Device Registry | เสร็จ | Registry, Farm membership, Calibration พร้อมวันครบกำหนด, Edit/Archive UI และหน้าผู้ดูแลระบบสำหรับสวนและอุปกรณ์ |
 | Phase 1D: Telemetry Vertical Slice | ใช้งานได้ ยังไม่ครบ | Mosquitto, MQTT ingestion, validation, PostgreSQL กับตารางสรุปทุก 5 นาที, simulator, Farmer dashboard และ Admin monitor |
 | Phase 1E: Relay Control and Activity Tracking | ใช้งานได้ ยังไม่ครบ | Relay command/ACK, pulse timers พร้อม live countdown, 4-channel control รายแปลง, audit trail และ farm activity logs |
@@ -84,7 +84,7 @@
 | Phase 2C: Export & Summary Reports | เสร็จ | ส่งออกข้อมูล CSV/XLSX แบบหลายชีต, รายงานสรุปภาพรวมรายวัน/สัปดาห์/เดือน, ค่า VPD และประวัติการส่งออก |
 | Phase 3A: Research Data | ใช้งานได้ ยังไม่ครบ | ความยินยอมของเจ้าของสวน, คำขอและการอนุมัติ, รหัสแทนชื่อ และที่มาของข้อมูล; ข้อความขอความยินยอมยังเป็นฉบับร่าง |
 | Phase 3B: Analytics, Recommendation and Automation | กำลังทำ | ค่าที่คำนวณจากข้อมูลวัด ปริมาณน้ำฝน และพยากรณ์ความชื้นดินพร้อมคำแนะนำและการแจ้งเตือนให้น้ำเสร็จแล้ว; ให้ระบบสั่งปั๊มได้เฉพาะสวนข้อมูลจำลอง; เกณฑ์ให้น้ำรอผู้เชี่ยวชาญยืนยัน และ automation กับบอร์ดจริงต้องผ่าน risk assessment |
-| Phase 4A: Social Sign-in | ร่างแผน | สมัครและเข้าสู่ระบบด้วย LINE, Google และ Facebook; ยังไม่ได้เขียนโค้ด รอเจ้าของโครงการตัดสินใจ 8 เรื่อง ([แผน](./phase-4/01-phase-4a-social-sign-in.md)) |
+| Phase 4A: Social Sign-in | กำลังทำ | หน้านโยบาย การบันทึกการยอมรับเงื่อนไข และโครงเข้าสู่ระบบด้วยบัญชีอื่นเสร็จในเครื่องพัฒนาโดยใช้ผู้ให้บริการจำลอง; ยังไม่ได้เชื่อม Google, LINE และ Facebook จริง ([แผนและผล](./phase-4/01-phase-4a-social-sign-in.md)) |
 | Production Readiness: ใช้งานบน server จริง | กำลังทำ | ติดตั้งและย้ายข้อมูลขึ้น server จริงแล้ว 30 ธันวาคม 2026; ที่เหลืออยู่ใน [ก่อนเปิดให้คนทั่วไปใช้](#ก่อนเปิดให้คนทั่วไปใช้) |
 
 ทุก Phase ทดสอบกับ simulator และเซนเซอร์จริง 2 จุด ยังไม่เคยสั่งรีเลย์จริง
@@ -287,12 +287,11 @@ Continuous aggregate ใช้ตาราง `reading_summaries` แทน เ�
 
 ## Phase 4: Onboarding and Access
 
-### Phase 4A: Social Sign-in — ร่างแผน
+### Phase 4A: Social Sign-in — กำลังทำ
 
 - สมัครและเข้าสู่ระบบด้วยบัญชี LINE, Google หรือ Facebook โดยวิธีเดิมยังใช้ได้
 - ผูกหรือยกเลิกการผูกกับบัญชีที่มีอยู่ ไม่รวมบัญชีให้เองจากอีเมลที่ตรงกัน
-- ทำหน้านโยบายความเป็นส่วนตัวและบันทึกการยอมรับเงื่อนไขก่อน ส่วนการขอสำเนาหรือลบข้อมูลเสร็จแล้ว
-- ลำดับที่เสนอ: นโยบายและการยอมรับ → โครงกลาง → Google → LINE → Facebook
+- ลำดับ: นโยบายและการยอมรับ (เสร็จแล้ว รอตรวจข้อความ) → โครงกลาง (เสร็จแล้ว) → Google → LINE → Facebook
 
 รายละเอียด: [Phase 4A สมัครและเข้าสู่ระบบด้วย LINE, Google และ Facebook](./phase-4/01-phase-4a-social-sign-in.md)
 

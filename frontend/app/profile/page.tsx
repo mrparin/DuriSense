@@ -6,10 +6,11 @@ export const metadata: Metadata = {
   title: "โปรไฟล์ผู้ใช้",
 };
 
-export default function ProfilePage() {
+export default async function ProfilePage({ searchParams }: { searchParams: Promise<{ social?: string }> }) {
+  const { social } = await searchParams;
   return (
     <AuthShell eyebrow="ข้อมูลบัญชี" title="โปรไฟล์ผู้ใช้" description="ตรวจและแก้ไขข้อมูลติดต่อของบัญชีโดยไม่แสดงข้อมูลสวนในหน้าสาธารณะ">
-      <ProfileForm />
+      <ProfileForm socialOutcome={typeof social === "string" ? social : undefined} />
     </AuthShell>
   );
 }

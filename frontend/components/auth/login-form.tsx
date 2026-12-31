@@ -6,8 +6,9 @@ import { FormEvent, useEffect, useState } from "react";
 import { ApiError, apiFetch } from "@/lib/api";
 import { SessionUser, leaveTo, workspacePath } from "@/lib/session";
 import { PasswordField } from "./password-field";
+import { SocialButtons } from "./social-buttons";
 
-type LoginState = "default" | "invalid" | "pending" | "suspended" | "rate-limited" | "expired" | "mfa" | "submitting";
+type LoginState = keyof typeof loginStates | "default" | "submitting";
 
 const loginStates = {
   invalid: {
@@ -45,6 +46,36 @@ const loginStates = {
     title: "ต้องยืนยันตัวตนสำหรับผู้ดูแลระบบ",
     detail: "กรอกรหัส 6 หลักจากแอปยืนยันตัวตน แล้วเข้าสู่ระบบอีกครั้ง",
     tone: "warning",
+  },
+  "social-cancelled": {
+    icon: LogIn,
+    title: "ยังไม่ได้เข้าสู่ระบบ",
+    detail: "คุณกดยกเลิกไว้ ลองใหม่หรือใช้วิธีอื่นได้",
+    tone: "warning",
+  },
+  "social-failed": {
+    icon: AlertCircle,
+    title: "เข้าสู่ระบบด้วยบัญชีนั้นไม่สำเร็จ",
+    detail: "กรุณาลองใหม่อีกครั้ง หรือใช้อีเมลและรหัสผ่าน",
+    tone: "danger",
+  },
+  "social-admin": {
+    icon: KeyRound,
+    title: "ผู้ดูแลระบบใช้วิธีนี้ไม่ได้",
+    detail: "กรุณาเข้าสู่ระบบด้วยอีเมล รหัสผ่าน และรหัส 6 หลัก",
+    tone: "warning",
+  },
+  "social-pending": {
+    icon: Clock3,
+    title: "บัญชียังไม่พร้อมใช้งาน",
+    detail: "กดลิงก์ยืนยันในอีเมลก่อน แล้วลองเข้าสู่ระบบอีกครั้ง",
+    tone: "warning",
+  },
+  "social-suspended": {
+    icon: ShieldX,
+    title: "บัญชีถูกระงับการใช้งาน",
+    detail: "กรุณาติดต่อผู้ดูแลระบบ ไม่ต้องสมัครใหม่",
+    tone: "danger",
   },
 } as const;
 
@@ -116,6 +147,8 @@ export function LoginForm({ initialState = "default" }: { initialState?: LoginSt
           </div>
         </div>
       )}
+
+      <SocialButtons verb="เข้าสู่ระบบ" />
 
       <form className="auth-form" onSubmit={handleSubmit}>
         <div className="form-field">

@@ -27,8 +27,11 @@ from app.domains.identity.models import (
     Role,
     RoleCode,
     Session,
+    SocialLoginAttempt,
     Tenant,
+    TermsAcceptance,
     User,
+    UserIdentity,
 )
 from app.domains.identity.service import audit, change_status, check_throttle, now_utc, queue_email
 from app.domains.operations.models import FarmActivity, RelayChannel
@@ -60,6 +63,8 @@ async def confirm_password(db: AsyncSession, user: User, password: str, settings
     await db.commit()
     if not allowed:
         raise APIError(429, "RATE_LIMITED", "Too many requests")
+    if not user.password_hash:
+        raise APIError(409, "PASSWORD_NOT_SET", "This account has no password yet, set one with a link by e-mail first")
     if not verify_password(user.password_hash, password):
         raise APIError(403, "PASSWORD_INCORRECT", "The password is incorrect")
 
@@ -104,6 +109,12 @@ async def copy_of_data(db: AsyncSession, user: User, request_id: str) -> dict:
         },
         "account": values_of(user, "password_hash", "mfa_secret", "admin_approved_by", "failed_login_count", "locked_until")
         | {"roles": [role.code for role in user.roles]},
+        "sign_in_providers": await rows_of(
+            db, select(UserIdentity).where(UserIdentity.user_id == user.id).order_by(UserIdentity.linked_at), "user_id"
+        ),
+        "accepted_terms": await rows_of(
+            db, select(TermsAcceptance).where(TermsAcceptance.user_id == user.id).order_by(TermsAcceptance.accepted_at), "user_id"
+        ),
         "organizations": [
             {"name": item.tenant.name, "role": item.role, "active": item.active, "since": item.created_at} for item in user.memberships
         ],
@@ -272,7 +283,7 @@ async def delete_account(db: AsyncSession, deletion_id: UUID, admin: User, reque
         .execution_options(synchronize_session=False)
     )
 
-    for model in (Session, OneTimeToken, MfaEnrollment, MfaRecoveryCode, NotificationPreference):
+    for model in (Session, OneTimeToken, MfaEnrollment, MfaRecoveryCode, NotificationPreference, UserIdentity, SocialLoginAttempt):
         await db.execute(delete(model).where(model.user_id == user.id))
     await db.execute(delete(ExportJob).where(ExportJob.requested_by_id == user.id))
     await db.execute(delete(EmailOutbox).where(EmailOutbox.recipient == address))

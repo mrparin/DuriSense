@@ -5,10 +5,11 @@ import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import { ApiError, apiFetch } from "@/lib/api";
 import { MyData } from "./my-data";
+import { SignInMethods } from "./sign-in-methods";
 
 type Profile = { email: string; full_name: string; phone?: string | null; timezone: string };
 
-export function ProfileForm() {
+export function ProfileForm({ socialOutcome }: { socialOutcome?: string }) {
   const [saved, setSaved] = useState(false);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
@@ -80,6 +81,7 @@ export function ProfileForm() {
           บันทึกโปรไฟล์
         </button>
       </form>
+      <SignInMethods email={profile.email} outcome={socialOutcome} />
       <MyData />
     </>
   );

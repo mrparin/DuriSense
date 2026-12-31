@@ -14,6 +14,7 @@ from app.db.session import SessionLocal
 from app.domains.alerts.emails import notify_by_email
 from app.domains.identity.models import EmailOutbox
 from app.domains.identity.service import now_utc
+from app.domains.identity.social_accounts import forget_expired
 from app.services.backup_watch import watch_backups
 
 logger = logging.getLogger("durisense-email")
@@ -30,7 +31,10 @@ def render_email(item: EmailOutbox, settings: Settings) -> tuple[str, str]:
     app_url = settings.public_app_url.rstrip("/")
     match item.template:
         case "verify_email":
-            return "ยืนยันอีเมล DuriSense", f"ยืนยันอีเมลเพื่อเปิดใช้งานบัญชี: {app_url}/verify-email?token={quote(payload['token'])}"
+            provider = payload.get("provider")
+            # Whoever confirms this lets that account in, so it has to say so.
+            warning = f"\nมีการสมัครด้วยบัญชี {provider} และกรอกอีเมลนี้ไว้ ถ้าคุณไม่ได้สมัคร อย่ากดลิงก์นี้" if provider else ""
+            return "ยืนยันอีเมล DuriSense", f"ยืนยันอีเมลเพื่อเปิดใช้งานบัญชี: {app_url}/verify-email?token={quote(payload['token'])}{warning}"
         case "reset_password":
             return "ตั้งรหัสผ่าน DuriSense ใหม่", f"ตั้งรหัสผ่านใหม่ภายในเวลาที่กำหนด: {app_url}/reset-password?token={quote(payload['token'])}"
         case "account_activated":
@@ -40,7 +44,19 @@ def render_email(item: EmailOutbox, settings: Settings) -> tuple[str, str]:
         case "registration_status":
             return "สถานะการสมัคร DuriSense", f"สถานะบัญชีปัจจุบัน: {payload.get('status', 'ไม่ทราบสถานะ')}"
         case "password_changed":
-            return "รหัสผ่าน DuriSense ถูกเปลี่ยน", "รหัสผ่านบัญชีของคุณถูกเปลี่ยนแล้ว หากไม่ได้ดำเนินการ กรุณาติดต่อผู้ดูแลระบบ"
+            providers = " และ ".join(payload.get("providers", []))
+            also = f"\nบัญชีนี้ยังเข้าสู่ระบบด้วย {providers} ได้ ถ้าไม่ใช่บัญชีของคุณ ให้ยกเลิกที่หน้าโปรไฟล์: {app_url}/profile" if providers else ""
+            return "รหัสผ่าน DuriSense ถูกเปลี่ยน", f"รหัสผ่านบัญชีของคุณถูกเปลี่ยนแล้ว หากไม่ได้ดำเนินการ กรุณาติดต่อผู้ดูแลระบบ{also}"
+        case "sign_in_method_added":
+            return "เพิ่มวิธีเข้าสู่ระบบ DuriSense แล้ว", (
+                f"ตอนนี้คุณเข้าสู่ระบบด้วยบัญชี {payload['provider']} ได้แล้ว\n"
+                f"ถ้าคุณไม่ได้ทำ ให้ยกเลิกการผูกที่หน้าโปรไฟล์ แล้วตั้งรหัสผ่านใหม่: {app_url}/profile"
+            )
+        case "sign_in_method_removed":
+            return "ยกเลิกวิธีเข้าสู่ระบบ DuriSense แล้ว", (
+                f"บัญชี {payload['provider']} เข้าสู่ระบบ DuriSense ของคุณไม่ได้แล้ว\n"
+                f"เข้าด้วยอีเมลและรหัสผ่านได้ตามเดิม ถ้ายังไม่มีรหัสผ่านหรือจำไม่ได้ ตั้งใหม่ได้ที่: {app_url}/forgot-password"
+            )
         case "email_changed":
             return "เปลี่ยนอีเมลของบัญชี DuriSense แล้ว", (
                 "บัญชีผู้ดูแลระบบ DuriSense ใช้อีเมลนี้เข้าสู่ระบบแล้ว รหัสผ่านและรหัส 6 หลักยังเป็นของเดิม\n"
@@ -129,6 +145,7 @@ async def email_worker(settings: Settings) -> None:
                 await notify_by_email(db, settings)
             await deliver_pending_emails(settings)
             async with SessionLocal() as db:
+                await forget_expired(db, now_utc())
                 await watch_backups(db, settings, now_utc())
         except Exception:
             # One failed round, such as a database restart, must not end all e-mail until the next deployment.

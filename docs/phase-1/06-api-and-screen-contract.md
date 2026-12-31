@@ -14,6 +14,8 @@
 | Group | ตัวอย่าง path | Permission |
 | --- | --- | --- |
 | Public/Auth | `/auth/register`, `/auth/login`, `/auth/verify-email`, `/auth/registration-status` | Public/Owner |
+| Public/Auth | `/auth/options`, `/auth/social/*` | Public/Owner ([Phase 4A](../phase-4/01-phase-4a-social-sign-in.md)) |
+| Session | `/auth/sign-in-methods` | Authenticated |
 | Session | `/auth/logout`, `/auth/sessions`, `/auth/password/*` | Authenticated |
 | Profile | `/users/me`, `/users/me/data-export`, `/users/me/deletion-request` | Authenticated owner |
 | Farms | `/farms`, `/farms/{farm_id}`, `/farms/{farm_id}/memberships` | Farm member/manager |

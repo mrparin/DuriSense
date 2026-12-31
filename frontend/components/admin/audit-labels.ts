@@ -29,6 +29,7 @@ const ACTIONS: Record<string, string> = {
   "admin.device_decommissioned": "เลิกใช้อุปกรณ์แทนเจ้าของสวน",
   "admin.farm_archived": "ปิดสวน",
   "admin.farm_restored": "เปิดสวนกลับมาใช้",
+  "admin.sign_in_method_removed": "ยกเลิกบัญชีที่สมาชิกใช้เข้าสู่ระบบ",
   "admin.user_approved": "เปิดใช้งานบัญชี",
   "admin.user_rejected": "ไม่อนุมัติบัญชี",
   "admin.user_roles_changed": "เปลี่ยนสิทธิ์ของสมาชิก",
@@ -45,6 +46,8 @@ const ACTIONS: Record<string, string> = {
   "identity.password_reset": "ตั้งรหัสผ่านใหม่",
   "identity.profile_updated": "แก้ไขข้อมูลส่วนตัว",
   "identity.registered": "สมัครสมาชิก",
+  "identity.sign_in_method_added": "ผูกบัญชีอื่นไว้เข้าสู่ระบบ",
+  "identity.sign_in_method_removed": "ยกเลิกบัญชีที่ผูกไว้",
   "operations.relay_channel_renamed": "แก้ไขชื่อหรือรายละเอียดของช่องควบคุม",
   "operations.relay_command_issued": "สั่งเปิดหรือปิดอุปกรณ์",
   "operations.relay_schedule_created": "ตั้งเวลาเปิดปิด",
@@ -85,6 +88,7 @@ const ACTIONS: Record<string, string> = {
 
 export const ACCOUNT_ROLES: Record<string, string> = { ADMIN: "ผู้ดูแลระบบ", FARMER: "ชาวสวน", RESEARCHER: "ผู้วิจัย" };
 const FARM_ROLES: Record<string, string> = { OWNER: "เจ้าของสวน", MANAGER: "ผู้จัดการ", MEMBER: "สมาชิก", TECHNICIAN: "ช่างเทคนิค" };
+const PROVIDERS: Record<string, string> = { google: "Google", line: "LINE", facebook: "Facebook", simulated: "บัญชีจำลอง" };
 const METRICS: Record<string, string> = { soil_moisture: "ความชื้นดิน", soil_ec: "ค่า EC", soil_ph: "ค่า pH" };
 const DATASETS: Record<string, string> = { TELEMETRY: "ค่าที่วัดได้", SUMMARY: "สรุปรายงาน", ACTIVITIES: "บันทึกกิจกรรม", ALERTS: "การแจ้งเตือน" };
 
@@ -112,6 +116,7 @@ export function auditDetails(entry: AuditEntry): string[] {
   else if (detail.role) add("หน้าที่", FARM_ROLES[text(detail.role)] ?? "");
   if (Array.isArray(detail.roles)) add("สิทธิ์", detail.roles.map((role) => ACCOUNT_ROLES[text(role)] ?? text(role)).join(", "));
   add("", SENSOR_TYPE_LABELS[text(detail.sensor_type)] ?? "");
+  add("ใช้บัญชี", PROVIDERS[text(detail.method)] ?? "");
   add("ค่าที่สอบเทียบ", METRICS[text(detail.metric_key)] ?? "");
   add("ชื่อคำขอ", text(detail.title));
   add("ข้อมูล", DATASETS[text(detail.dataset_type)] ?? "");
@@ -130,4 +135,5 @@ export const LOGIN_REASONS: Record<string, string> = {
   PENDING_VERIFICATION: "บัญชียังไม่ได้ยืนยันอีเมล",
   REJECTED: "บัญชีไม่ได้รับอนุมัติ",
   SUSPENDED: "บัญชีถูกระงับ",
+  ADMIN_SOCIAL: "ผู้ดูแลระบบพยายามเข้าด้วยบัญชีอื่น ระบบไม่อนุญาต",
 };

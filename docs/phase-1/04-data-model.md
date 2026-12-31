@@ -26,7 +26,7 @@ erDiagram
 
 | Domain | Entities |
 | --- | --- |
-| Identity | `users`, `roles`, `permissions`, `user_roles`, `sessions`, `login_history`, `account_deletion_requests` |
+| Identity | `users`, `roles`, `permissions`, `user_roles`, `sessions`, `login_history`, `account_deletion_requests`, `user_identities`, `social_login_attempts`, `terms_acceptances` |
 | Activation | `email_verification_tokens`, `account_status_history` |
 | Tenant | `tenants`, `memberships` |
 | Farm | `farms`, `plots`, `farm_memberships`, `farm_activities`, `irrigation_events` |

@@ -3,13 +3,14 @@
 import { AlertCircle, CheckCircle2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import type { Provider } from "@/lib/sign-in-options";
 import { formatMoment } from "@/lib/thai-date";
 import { AdminSearch, askReason, errorOf } from "./admin-list";
 import { ACCOUNT_ROLES } from "./audit-labels";
 import { PendingUsers } from "./pending-users";
 
 type Status = "ACTIVE" | "PENDING_VERIFICATION" | "REJECTED" | "SUSPENDED" | "DELETED";
-type Member = { id: string; email: string; full_name: string; phone: string | null; status: Status; roles: string[]; created_at: string; last_login_at: string | null };
+type Member = { id: string; email: string; full_name: string; phone: string | null; status: Status; roles: string[]; created_at: string; last_login_at: string | null; has_password: boolean; linked: Provider[] };
 type DeletionRequest = { id: string; user_id: string; full_name: string; email: string; reason: string | null; requested_at: string; closing_farms: string[]; shared_farms: string[] };
 
 const STATUSES: Record<Status, string> = {
@@ -108,6 +109,17 @@ function MemberList({ round, onChanged }: { round: number; onChanged: () => void
     finally { setBusy(false); onChanged(); }
   }
 
+  async function removeProvider(member: Member, provider: Provider) {
+    const reason = askReason(`เหตุผลที่ยกเลิกการเข้าสู่ระบบด้วย ${provider.name} ของ ${member.full_name} สมาชิกจะออกจากระบบทันที`);
+    if (!reason) return;
+    setBusy(true); setNotice(""); setError("");
+    try {
+      await apiFetch(`/admin/users/${member.id}/sign-in-methods/${provider.code}/remove`, { method: "POST", body: JSON.stringify({ reason }) });
+      setNotice(`${member.full_name} เข้าสู่ระบบด้วย ${provider.name} ไม่ได้แล้ว`);
+    } catch (reasonValue) { setError(errorOf(reasonValue)); }
+    finally { setBusy(false); onChanged(); }
+  }
+
   const shown = members?.slice(0, limit) ?? [];
   return (
     <section className="admin-section" aria-labelledby="members-title">
@@ -129,7 +141,10 @@ function MemberList({ round, onChanged }: { round: number; onChanged: () => void
             {shown.map((member) => (
               <article className="admin-item-row" role="listitem" key={member.id}>
                 <div><strong>{member.full_name}</strong>{member.status !== "DELETED" && <><span>{member.email}</span><span>{member.phone || "ไม่ระบุเบอร์โทร"}</span></>}</div>
-                <div><span>{member.roles.map((role) => ACCOUNT_ROLES[role] ?? role).join(", ") || "ไม่มีสิทธิ์"}</span></div>
+                <div><span>{member.roles.map((role) => ACCOUNT_ROLES[role] ?? role).join(", ") || "ไม่มีสิทธิ์"}</span>
+                  {member.linked.length > 0 && <span>เข้าด้วย {[...(member.has_password ? ["รหัสผ่าน"] : []), ...member.linked.map((provider) => provider.name)].join(", ")}</span>}
+                  {member.linked.map((provider) => <button className="text-action" type="button" key={provider.code} disabled={busy} onClick={() => removeProvider(member, provider)}>ยกเลิกการผูก {provider.name}</button>)}
+                </div>
                 <div><span>สมัครเมื่อ {formatMoment(member.created_at)}</span><span>{member.last_login_at ? `เข้าใช้ล่าสุด ${formatMoment(member.last_login_at)}` : "ไม่มีประวัติเข้าใช้"}</span></div>
                 <div className="admin-item-row__end">
                   <span className={`registry-status ${member.status === "ACTIVE" ? "registry-status--active" : member.status === "PENDING_VERIFICATION" ? "" : "registry-status--off"}`}>{STATUSES[member.status]}</span>

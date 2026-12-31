@@ -208,7 +208,7 @@ async def test_simulator_stands_back_for_a_real_board(client, simulator, monkeyp
 
 def test_production_needs_a_broker_account():
     production = {
-        "environment": "production", "expose_dev_tokens": False, "secret_key": "k" * 40,
+        "environment": "production", "expose_dev_tokens": False, "social_simulated": False, "secret_key": "k" * 40,
         "smtp_host": "mail", "smtp_from_email": "a@example.com",
     }
     with pytest.raises(ValidationError, match="MQTT account"):

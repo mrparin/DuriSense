@@ -10,7 +10,12 @@ map $server_port $visitor {
     8081 $http_x_forwarded_for;
     default $remote_addr;
 }
-log_format visitor '$visitor [$time_local] "$request" $status $body_bytes_sent $request_time "$http_user_agent"';
+# A provider such as Google sends people back with a code in the address. It must not end up in the log.
+map $request_uri $logged_request {
+    "~^(?<without_code>[^?]*/auth/social/[^?]*)\?" "$request_method $without_code $server_protocol";
+    default $request;
+}
+log_format visitor '$visitor [$time_local] "$logged_request" $status $body_bytes_sent $request_time "$http_user_agent"';
 access_log /var/log/nginx/access.log visitor;
 
 limit_req_zone $visitor zone=sign_in:1m rate=5r/s;
@@ -60,6 +65,12 @@ server {
     location ${DURISENSE_BASE_PATH}/api/v1/auth/ {
         limit_req zone=sign_in burst=40 nodelay;
         proxy_pass http://api/api/v1/auth/;
+    }
+    location ${DURISENSE_BASE_PATH}/api/v1/auth/social/ {
+        limit_req zone=sign_in burst=40 nodelay;
+        # The error log always writes the whole address; the access log above still shows failed requests.
+        error_log /var/log/nginx/error.log crit;
+        proxy_pass http://api/api/v1/auth/social/;
     }
     location ${DURISENSE_BASE_PATH}/api/ { proxy_pass http://api/api/; }
     location / { proxy_pass http://web; }
