@@ -16,7 +16,7 @@ from app.domains.alerts.models import AlertEmail, AlertEvent, AlertRule, AlertSe
 from app.domains.alerts.service import now_utc, severities_from
 from app.domains.identity.models import AccountStatus, User
 from app.domains.identity.service import queue_email
-from app.domains.registry.models import Farm, FarmMembership
+from app.domains.registry.models import Farm, FarmMembership, FarmStatus
 
 # If mail was switched off for a while, old news is not sent afterwards.
 OLDEST_ALERT = timedelta(hours=24)
@@ -94,6 +94,7 @@ async def queue_waiting_alerts(db: AsyncSession, settings: Settings, now: dateti
             AlertEmail.queued_at.is_(None),
             AlertEvent.created_at > now - OLDEST_ALERT,
             User.status == AccountStatus.ACTIVE,
+            Farm.status == FarmStatus.ACTIVE,
             or_(NotificationPreference.id.is_(None), NotificationPreference.email_enabled.is_(True)),
         )
         .order_by(User.id, AlertEvent.created_at)

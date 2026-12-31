@@ -220,7 +220,7 @@ async def list_farms(auth: AuthContext = Depends(current_auth), db: AsyncSession
     rows = (await db.execute(
         select(Farm, FarmMembership)
         .join(FarmMembership, FarmMembership.farm_id == Farm.id)
-        .where(FarmMembership.user_id == auth.user.id, FarmMembership.active.is_(True))
+        .where(FarmMembership.user_id == auth.user.id, FarmMembership.active.is_(True), Farm.status == FarmStatus.ACTIVE)
         .order_by(Farm.name)
     )).all()
     simulated = await simulated_farms([farm.id for farm, _ in rows], db)

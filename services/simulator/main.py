@@ -18,8 +18,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from app.domains.identity import models as identity_models  # noqa: F401
 from app.domains.operations.models import AutoWatering, RelayChannel
 from app.domains.registry.models import (
-    CalibrationRecord, Device, DeviceCredential, DeviceKind, DeviceStatus, Farm, Plot, SensorAssignment, SoilSensor,
-    SoilSensorType, WeatherStation,
+    CalibrationRecord, Device, DeviceCredential, DeviceKind, DeviceStatus, Farm, FarmStatus, Plot, SensorAssignment,
+    SoilSensor, SoilSensorType, WeatherStation,
 )
 from app.domains.registry.station_credentials import active_credential, issue_station_credential, lock_station
 from app.domains.telemetry.models import ReadingSummary, SensorReading
@@ -457,17 +457,19 @@ async def simulate_iteration(connected: dict[UUID, SimulatedStation | None], seq
     async with SessionLocal() as db:
         real_farms = await farms_with_real_boards(db)
         await leave_farms(db, real_farms)
-        await ensure_demo_devices(db, real_farms)
+        # A farm that is no longer in use gets no values, but stays marked as simulated in case it comes back.
+        skip_farms = real_farms | set(await db.scalars(select(Farm.id).where(Farm.status != FarmStatus.ACTIVE)))
+        await ensure_demo_devices(db, skip_farms)
 
         stations = (await db.scalars(
             select(Device).where(
-                Device.farm_id.not_in(real_farms),
+                Device.farm_id.not_in(skip_farms),
                 Device.kind == DeviceKind.WEATHER_STATION,
                 Device.status == DeviceStatus.ACTIVE,
             )
         )).all()
 
-        for station_id in set(connected) - {st.id for st in stations}:  # no longer in use, or in a farm with a real board
+        for station_id in set(connected) - {st.id for st in stations}:  # no longer in use, or in a farm that is skipped
             if board := connected.pop(station_id):
                 board.close()
 

@@ -28,7 +28,7 @@ from app.domains.alerts.schemas import (
 )
 from app.domains.identity.models import RoleCode, User
 from app.domains.registry.access import check_farm_access
-from app.domains.registry.models import Device, DeviceKind, Farm, FarmMembership
+from app.domains.registry.models import Device, DeviceKind, Farm, FarmMembership, FarmStatus
 from app.domains.telemetry.models import UNTRUSTED_QUALITIES, SensorReading
 
 logger = logging.getLogger("durisense-alerts")
@@ -420,7 +420,7 @@ async def get_user_notification_inbox(
     events = (await db.scalars(
         select(AlertEvent)
         .where(
-            AlertEvent.farm_id.in_(farm_ids),
+            AlertEvent.farm_id.in_(select(Farm.id).where(Farm.id.in_(farm_ids), Farm.status == FarmStatus.ACTIVE)),
             AlertEvent.state.in_([AlertState.OPEN, AlertState.ACKNOWLEDGED]),
             AlertEvent.severity.in_(severities_from(preference.min_severity)),
         )
@@ -605,12 +605,14 @@ async def evaluate_readings(
     `source` is the device that measured the values: the station itself or a soil sensor. Events are
     tracked per rule and source, so a wet plot cannot resolve the alert of a dry one.
     Callers must not run this concurrently, or the same breach could open two events.
+    A farm that is no longer in use raises no alerts; its values are still stored.
     """
     metric_keys = {METRIC_KEY_TO_RULE_TYPE[key]: key for key in readings if key in METRIC_KEY_TO_RULE_TYPE}
     if not metric_keys:
         return []
     rules = (await db.scalars(
-        select(AlertRule).where(
+        select(AlertRule).join(Farm, Farm.id == AlertRule.farm_id).where(
+            Farm.status == FarmStatus.ACTIVE,
             AlertRule.farm_id == source.farm_id,
             AlertRule.is_active.is_(True),
             AlertRule.metric_type.in_(list(metric_keys)),

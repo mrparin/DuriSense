@@ -327,3 +327,9 @@ async def test_farm_plot_device_edit_and_archive_workflow(client):
     assert device_updated.json()["display_name"] == "Station After Edit"
     assert device_updated.json()["firmware_version"] == "2.1.0"
 
+    # Close the farm: gone from the list for good, but what it recorded can still be read.
+    other = await client.post("/api/v1/farms", json={"tenant_id": farm["tenant_id"], "name": "Second Orchard"}, headers=headers)
+    assert (await client.delete(f"/api/v1/farms/{farm['id']}", headers=headers)).status_code == 200
+    assert [item["id"] for item in (await client.get("/api/v1/farms")).json()] == [other.json()["id"]]
+    assert (await client.get(f"/api/v1/farms/{farm['id']}")).json()["status"] == "ARCHIVED"
+

@@ -9,7 +9,7 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domains.alerts.models import AlertEvent, AlertSeverity, AlertState
-from app.domains.registry.models import Device, DeviceStatus
+from app.domains.registry.models import Device, DeviceStatus, Farm, FarmStatus
 from app.domains.telemetry.models import DeviceHealthHistory
 from app.domains.telemetry.service import LOW_BATTERY_STATUSES, get_battery_status
 
@@ -53,6 +53,8 @@ async def report_battery(
         return alert
 
     if battery not in LOW_BATTERY_STATUSES or station.status != DeviceStatus.ACTIVE:
+        return None
+    if await db.scalar(select(Farm.status).where(Farm.id == station.farm_id)) != FarmStatus.ACTIVE:
         return None
     if alert is not None and not await db.scalar(reports.where(
         DeviceHealthHistory.created_at > alert.created_at,  # when it was stored: the clock of a station can be wrong

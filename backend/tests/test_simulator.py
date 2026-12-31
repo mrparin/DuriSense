@@ -108,6 +108,12 @@ async def test_made_up_values_never_enter_a_farm_with_a_real_board(client, simul
     # Also while the station is being replaced.
     assert await simulate() == (only_demo, only_demo) and await devices() == before
 
+    # A farm that is no longer in use gets nothing more, and is gone from the list of farms.
+    assert (await client.delete(f"/api/v1/farms/{demo['id']}", headers=headers)).status_code == 200
+    assert await simulate() == (set(), set())
+    assert not any(connected.values())
+    assert (await client.get(f"/api/v1/farms/{demo['id']}")).json()["simulated"]
+
 
 @pytest.mark.parametrize("utc_hour, light", [
     (22, "dark"),  # 05:00 in Thailand

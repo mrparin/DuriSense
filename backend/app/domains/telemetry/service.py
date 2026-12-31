@@ -15,7 +15,7 @@ from app.domains.operations.backups import STATUS_ROW, backup_state
 from app.domains.operations.models import AutoWatering, BackupStatus, RelayChannel, RelaySchedule
 from app.domains.registry.access import check_farm_access
 from app.domains.registry.models import (
-    CalibratedMetric, CalibrationRecord, Device, DeviceKind, DeviceStatus, Farm, GrowthStage, Plot,
+    CalibratedMetric, CalibrationRecord, Device, DeviceKind, DeviceStatus, Farm, FarmStatus, GrowthStage, Plot,
     SensorAssignment,
 )
 from app.domains.telemetry import forecast, watering
@@ -1033,7 +1033,8 @@ def is_offline_rule():
 
 async def farms_with_offline_rules(db: AsyncSession) -> list[UUID]:
     return list(await db.scalars(
-        select(AlertRule.farm_id).where(AlertRule.is_active.is_(True), is_offline_rule()).distinct()
+        select(AlertRule.farm_id).join(Farm, Farm.id == AlertRule.farm_id)
+        .where(Farm.status == FarmStatus.ACTIVE, AlertRule.is_active.is_(True), is_offline_rule()).distinct()
     ))
 
 

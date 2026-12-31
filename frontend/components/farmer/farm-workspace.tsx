@@ -161,7 +161,7 @@ export function FarmWorkspace() {
   }
 
   async function archiveFarm(farm: Farm) {
-    if (!window.confirm(`เลิกใช้สวน “${farm.name}” หรือไม่? ข้อมูลเดิมยังเก็บไว้`)) return;
+    if (!window.confirm(`เลิกใช้สวน “${farm.name}” หรือไม่?\n\nสวนนี้จะหายไปจากทุกหน้าและหยุดแจ้งเตือน ข้อมูลเดิมยังเก็บไว้ ถ้าต้องการใช้อีก ให้แจ้งผู้ดูแลระบบเปิดให้`)) return;
     setError("");
     try {
       await apiFetch(`/farms/${farm.id}`, { method: "DELETE" });

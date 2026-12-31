@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 import json
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import select, update
@@ -14,11 +14,11 @@ from app.domains.alerts import emails
 from app.domains.alerts.models import AlertEmail, AlertEvent, AlertSeverity, AlertState
 from app.domains.identity.models import AccountStatus, EmailOutbox, User
 from app.domains.identity.service import queue_email
-from app.domains.registry.models import FarmMembership
+from app.domains.registry.models import Device, Farm, FarmMembership, FarmStatus
 from app.services.email_delivery import deliver_pending_emails, email_worker, render_email
 
 from .test_auth import REGISTRATION
-from .test_ingestor import add_station, create_rule, ingestor, report_moisture, set_up_farm  # noqa: F401
+from .test_ingestor import add_station, create_rule, ingestor, publish, report_moisture, set_up_farm  # noqa: F401
 
 NOON = datetime.now(timezone.utc).replace(hour=5, minute=0, second=0, microsecond=0)  # 12:00 in Bangkok
 
@@ -82,6 +82,44 @@ async def test_alert_is_sent_once_to_active_members_only(client, clock):
     await raise_alert(farm, "หลังออกจากสวน")
     await raise_alert(other_farm, "บัญชีถูกระงับ")
     assert await send_round() == []
+
+
+async def test_a_farm_that_is_no_longer_in_use_is_silent(client, clock, ingestor):  # noqa: F811
+    farm, headers = await set_up_farm(client)
+    site = await add_station(client, headers, farm, "Plot", "A")
+    await create_rule(client, headers, farm)
+    await create_rule(
+        client, headers, farm, name="offline", metric_type="OFFLINE_TIMEOUT",
+        operator="OFFLINE_TIMEOUT", threshold_min=None, duration_seconds=300,
+    )
+    await send_round()
+    now = datetime.now(timezone.utc)
+    async with SessionLocal() as db:
+        (await db.get(Device, UUID(site["station"]["id"]))).created_at = now - timedelta(days=1)
+        await db.commit()
+    await raise_alert(farm, "ก่อนเลิกใช้สวน")
+    assert (await client.delete(f"/api/v1/farms/{farm['id']}", headers=headers)).status_code == 200
+
+    async def alerts(minutes_ago):
+        """After a dry value and a low battery from a station that then fell silent."""
+        at = datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)
+        await report_moisture(ingestor, site, 5.0, at)
+        await publish(ingestor, f"{site['topic']}/status", {
+            "schema_version": "2.0", "message_id": uuid4().hex, "station_id": site["station"]["device_code"],
+            "observed_at": at.isoformat(), "battery_pct": 5,
+        })
+        await ingestor.run_maintenance_once(now - timedelta(hours=1))
+        return len((await client.get(f"/api/v1/farms/{farm['id']}/alerts/events")).json())
+
+    assert await alerts(20) == 1  # only the one from before
+    assert (await client.get("/api/v1/notifications/inbox")).json() == []
+    assert await send_round() == []
+
+    async with SessionLocal() as db:  # back in use
+        await db.execute(update(Farm).where(Farm.id == UUID(farm["id"])).values(status=FarmStatus.ACTIVE))
+        await db.commit()
+    assert await alerts(10) == 4
+    assert len((await client.get("/api/v1/notifications/inbox")).json()) == 4
 
 
 async def test_settings_decide_what_is_sent_and_shown(client, clock):

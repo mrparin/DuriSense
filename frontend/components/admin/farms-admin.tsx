@@ -23,7 +23,7 @@ export function FarmsAdmin() {
 
   async function change(farm: AdminFarm, action: "archive" | "restore") {
     const reason = askReason(action === "archive"
-      ? `เหตุผลที่ปิดสวน “${farm.name}” ข้อมูลเดิมยังอยู่ แต่ระบบจะหยุดเตือนเรื่องให้น้ำและหยุดเปิดปิดตามเวลา`
+      ? `เหตุผลที่ปิดสวน “${farm.name}” ข้อมูลเดิมยังอยู่ แต่สวนจะหายไปจากหน้าของสมาชิก หยุดแจ้งเตือน และหยุดเปิดปิดตามเวลา`
       : `เหตุผลที่เปิดสวน “${farm.name}” กลับมาใช้`);
     if (!reason) return;
     setBusy(true); setNotice(""); setError("");
