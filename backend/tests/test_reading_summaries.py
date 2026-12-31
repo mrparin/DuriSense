@@ -276,7 +276,10 @@ async def check_report(orchard, span: timedelta, plot_number: int | None) -> Non
         shown = summary[metric]
         assert shown.sample_count == len(values)
         assert shown.missing_or_suspect_count == sum(r.metric_key == metric and used_of(r) is None for r in rows)
-        assert close(shown.avg_value, mean(values)) and close(shown.latest_value, values[-1] if values else None)
+        assert close(shown.avg_value, mean(values))
+        # Two stations may both have a calculated value for the newest five minutes; neither is later than the other.
+        newest = [v for at, v in calculated[metric] if at == calculated[metric][-1][0]] if metric in calculated else values[-1:]
+        assert any(close(shown.latest_value, value) for value in newest or [None])
         assert close(shown.min_value, min(values, default=None)) and close(shown.max_value, max(values, default=None))
 
     def average(metric: str, chosen) -> float | None:
