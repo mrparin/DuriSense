@@ -10,6 +10,8 @@ const nextConfig: NextConfig = {
   distDir: process.env.DURISENSE_NEXT_DIST_DIR ?? ".next",
   allowedDevOrigins: ["127.0.0.1", "localhost"],
   output: "standalone",
+  // Libraries are updated on purpose, after the checks of .github/workflows/checks.yml.
+  experimental: { agentUpgrade: false },
   images: {
     formats: ["image/avif", "image/webp"],
   },
