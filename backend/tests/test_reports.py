@@ -13,7 +13,9 @@ from app.domains.alerts.models import AlertEvent, AlertRule, AlertSeverity, Aler
 from app.domains.identity.models import AuditLog
 from app.domains.operations.models import ActivityType, FarmActivity
 from app.domains.reports.exporters import WorksheetSpec, build_csv_bytes, build_xlsx_bytes
-from app.domains.telemetry.derived import DERIVED_METRICS, calculate_dew_point_c, calculate_vpd_kpa
+from app.domains.telemetry.derived import (
+    DERIVED_METRICS, calculate_dew_point_c, calculate_vpd_kpa, estimate_solar_radiation_wm2,
+)
 from app.domains.telemetry.models import SensorReading
 
 from .test_auth import REGISTRATION, login, register_and_activate
@@ -79,6 +81,12 @@ def test_dew_point_calculation():
     assert calculate_dew_point_c(28.0, 100.0) == pytest.approx(28.0)
     assert calculate_dew_point_c(28.0, 104.0) == pytest.approx(28.0)  # sensors may read a little above 100
     assert calculate_dew_point_c(28.0, 0.0) is None
+
+
+def test_solar_radiation_estimate():
+    assert estimate_solar_radiation_wm2(120_000.0) == 1000.0  # full sun
+    assert estimate_solar_radiation_wm2(0.0) == 0.0
+    assert estimate_solar_radiation_wm2(-3.0) == 0.0
 
 
 def test_every_calculated_metric_names_its_formula_unit_and_version():

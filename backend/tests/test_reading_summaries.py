@@ -20,7 +20,8 @@ from app.domains.telemetry.models import (
 from tests.test_auth import login, register_and_activate
 from tests.test_registry import mutation_headers
 
-WEATHER = {"air_temperature": (31.0, "degC"), "air_relative_humidity": (72.0, "%RH"), "gust_speed": (3.0, "m/s")}
+WEATHER = {"air_temperature": (31.0, "degC"), "air_relative_humidity": (72.0, "%RH"), "gust_speed": (3.0, "m/s"),
+           "illuminance": (900.0, "lux")}
 SOIL = {"soil_moisture": (55.0, "%"), "soil_ph": (6.1, "pH")}
 # Not on a five-minute mark, so both ends of a period stick out of the stored summaries.
 NOW = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=17)
@@ -120,16 +121,15 @@ def of_bucket(row: SensorReading, seconds: int) -> int:
 
 def calculated_values(rows) -> dict[str, list[tuple[int, float]]]:
     """One value per station and five minutes, with the time at which these five minutes begin."""
-    pairs = defaultdict(lambda: defaultdict(list))
+    together = defaultdict(lambda: defaultdict(list))
     for r in rows:
-        if r.metric_key in ("air_temperature", "air_relative_humidity") and used_of(r) is not None:
-            pairs[(of_bucket(r, 300), r.station_id)][r.metric_key].append(used_of(r))
+        if used_of(r) is not None:
+            together[(of_bucket(r, 300), r.station_id)][r.metric_key].append(used_of(r))
     found = defaultdict(list)
-    for (begin, _), pair in pairs.items():
-        if len(pair) == 2:
-            air = mean(pair["air_temperature"]), mean(pair["air_relative_humidity"])
-            for metric in DERIVED_METRICS.values():
-                found[metric.key].append((begin, metric.calculate(*air)))
+    for (begin, _), measured in together.items():
+        for metric in DERIVED_METRICS.values():
+            if all(key in measured for key in metric.inputs):
+                found[metric.key].append((begin, metric.calculate(*(mean(measured[key]) for key in metric.inputs))))
     return found
 
 
@@ -233,10 +233,13 @@ async def test_current_calculated_values_need_trusted_readings_taken_together(or
         return {key: (value["value"], value["unit"]) for key, value in found.items()}
 
     both = {"air_temperature": (30.0, "valid"), "air_relative_humidity": (80.0, "calculated")}
-    assert await measure(1, **both) == {"vpd_kpa": (0.849, "kPa"), "dew_point": (26.17, "°C")}
+    light = {"illuminance": (18590.0, "suspect")}
+    assert await measure(1, **both, **light) == {"vpd_kpa": (0.849, "kPa"), "dew_point": (26.17, "°C")}
     assert await measure(4, air_temperature=(31.0, "valid")) != {}  # three minutes apart
     assert await measure(9, air_temperature=(31.0, "valid")) == {}  # eight minutes apart
     assert await measure(10, air_temperature=(30.0, "valid"), air_relative_humidity=(80.0, "suspect")) == {}
+    # Light is enough for the solar radiation, whatever the air sensor does.
+    assert await measure(11, illuminance=(18590.0, "valid")) == {"solar_radiation_est": (154.9, "W/m²")}
 
 
 async def test_the_report_matches_the_single_readings(orchard):

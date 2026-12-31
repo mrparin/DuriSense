@@ -40,7 +40,7 @@ from app.domains.telemetry.derived import DERIVED_METRICS
 from app.domains.telemetry.models import SensorReading
 from app.domains.telemetry.queries import (
     TooManyReadingsError,
-    air_pairs,
+    measured_together,
     period_start,
     reading_value,
     station_spans,
@@ -400,13 +400,15 @@ async def get_farm_summary_report(
     bucket_rain = rain_per_period(row for row in rain_rows if plot_id is None or row.plot_id == plot_id)
     period_rain = total_rain(bucket_rain)
 
-    for at, air_temp, air_rh, _ in await air_pairs(db, summed):
-        for metric in DERIVED_METRICS.values():
-            value = metric.calculate(air_temp, air_rh)
-            if value is not None:
-                metric_stats[metric.key].add_value(value)
-                bucket_stats[(at - (at + utc_offset) % bucket_sec, metric.key)].add_value(value)
-                metric_latest[metric.key] = value
+    for inputs in dict.fromkeys(metric.inputs for metric in DERIVED_METRICS.values()):
+        metrics = [metric for metric in DERIVED_METRICS.values() if metric.inputs == inputs]
+        for at, readings, _ in await measured_together(db, summed, inputs):
+            for metric in metrics:
+                value = metric.calculate(*readings)
+                if value is not None:
+                    metric_stats[metric.key].add_value(value)
+                    bucket_stats[(at - (at + utc_offset) % bucket_sec, metric.key)].add_value(value)
+                    metric_latest[metric.key] = value
 
     if gauge_stats:
         metric_stats[RAINFALL] = ReadingStats(used=gauge_stats.used, readings=gauge_stats.readings)

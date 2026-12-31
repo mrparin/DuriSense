@@ -111,20 +111,25 @@ type MetricLabel = {
   color: string;
   desc: string;
   digits?: number;
+  // What a calculated value follows from, for the note below its chart.
+  from?: string;
   // What one point of the chart says about its hour or day: the average unless told otherwise.
   per?: "sum" | "max";
 };
+
+const AIR_READINGS = "อุณหภูมิอากาศ (T) และความชื้นอากาศ (RH)";
 
 const METRIC_LABELS: Record<string, MetricLabel> = {
   air_temperature: { label: "อุณหภูมิอากาศ", unit: "°C", icon: Thermometer, color: "#e0633b", desc: "ช่วงเหมาะสม 24-34°C" },
   air_relative_humidity: { label: "ความชื้นอากาศ", unit: "%RH", icon: Droplets, color: "#1982c4", desc: "ช่วงเหมาะสม 60-85%RH" },
   illuminance: { label: "ความเข้มแสง", unit: "lux", icon: Sun, color: "#e89923", desc: "แสงที่ใบใช้สร้างอาหาร" },
+  solar_radiation_est: { label: "พลังงานแสงอาทิตย์ (ค่าประมาณ)", unit: "W/m²", icon: Sun, color: "#be123c", desc: "พลังงานแสงแดดที่ตกถึงเซนเซอร์ ถ้าเซนเซอร์อยู่ในร่มหรือมีฝาครอบ ค่าจะต่ำกว่ากลางแจ้ง", from: "ความเข้มแสง (lux)" },
   wind_speed_avg_5m: { label: "ความเร็วลมเฉลี่ย", unit: "m/s", icon: Wind, color: "#6a7b82", desc: "ช่วยให้อากาศในพุ่มใบถ่ายเท" },
   wind_gust: { label: "ลมกระโชกแรงสุด", unit: "m/s", icon: Wind, color: "#475569", desc: "ลมแรงชั่วขณะ อาจทำให้กิ่งหักหรือผลร่วง", per: "max" },
   uv_index: { label: "ดัชนีรังสียูวี (UV)", unit: "", icon: Sun, color: "#a16207", desc: "ตั้งแต่ 8 ขึ้นไปถือว่าแรงมาก ควรป้องกันผิวหนังเมื่อทำงานกลางแจ้ง" },
   rainfall_mm: { label: "ปริมาณน้ำฝน", unit: "มม.", icon: CloudRain, color: "#0369a1", desc: "ฝน 1 มม. เท่ากับน้ำ 1 ลิตรต่อพื้นที่ 1 ตารางเมตร", per: "sum" },
-  vpd_kpa: { label: "แรงดึงระเหยน้ำของอากาศ (VPD)", unit: "kPa", icon: CloudSun, color: "#c2410c", desc: "ยิ่งสูง อากาศยิ่งดึงน้ำออกจากใบมาก", digits: 2 },
-  dew_point: { label: "อุณหภูมิจุดน้ำค้าง", unit: "°C", icon: Droplets, color: "#4f46e5", desc: "เมื่ออากาศเย็นลงถึงอุณหภูมินี้ น้ำค้างจะเริ่มเกาะใบ" },
+  vpd_kpa: { label: "แรงดึงระเหยน้ำของอากาศ (VPD)", unit: "kPa", icon: CloudSun, color: "#c2410c", desc: "ยิ่งสูง อากาศยิ่งดึงน้ำออกจากใบมาก", digits: 2, from: AIR_READINGS },
+  dew_point: { label: "อุณหภูมิจุดน้ำค้าง", unit: "°C", icon: Droplets, color: "#4f46e5", desc: "เมื่ออากาศเย็นลงถึงอุณหภูมินี้ น้ำค้างจะเริ่มเกาะใบ", from: AIR_READINGS },
   soil_temperature: { label: "อุณหภูมิดิน", unit: "°C", icon: Thermometer, color: "#b36200", desc: "ช่วงเหมาะสม 25-30°C" },
   soil_moisture: { label: "ความชื้นดิน", unit: "%", icon: Droplets, color: "#2563eb", desc: `ช่วงเหมาะสม ${SOIL_MOISTURE_RANGE.min}-${SOIL_MOISTURE_RANGE.max}%` },
   soil_ec: { label: "การนำไฟฟ้าของดิน (EC)", unit: "µS/cm", icon: Zap, color: "#8b5cf6", desc: "ช่วงเหมาะสม 800-1500 µS/cm" },
@@ -368,7 +373,7 @@ export function TelemetryDashboard() {
       onClick={() => showChart(key, station.station_id)}
     />
   );
-  const calculatedCard = (key: string, station: StationSummary) => (
+  const calculatedCard = (key: string, station: StationSummary, note = "คำนวณจากค่าที่วัด") => (
     <MetricCard
       icon={METRIC_LABELS[key].icon}
       label={METRIC_LABELS[key].label}
@@ -376,7 +381,7 @@ export function TelemetryDashboard() {
       unit={METRIC_LABELS[key].unit}
       digits={METRIC_LABELS[key].digits}
       color={METRIC_LABELS[key].color}
-      note="คำนวณจากค่าที่วัด"
+      note={note}
       deviceName={station.display_name}
       active={isCharted(key, station.station_id)}
       onClick={() => showChart(key, station.station_id)}
@@ -531,6 +536,7 @@ export function TelemetryDashboard() {
                         active={isCharted("illuminance", station.station_id)}
                         onClick={() => showChart("illuminance", station.station_id)}
                       />
+                      {station.metrics?.illuminance && calculatedCard("solar_radiation_est", station, "ประมาณจากความเข้มแสง")}
                       <MetricCard
                         icon={Wind}
                         label="ความเร็วลม"
@@ -799,7 +805,7 @@ export function TelemetryDashboard() {
                 </div>
                 {seriesData.series.filter((item) => item.formula).map((item) => (
                   <p key={item.metric_key} style={{ margin: "var(--space-2) 0 0", fontSize: 13, color: "var(--ink-600)", overflowWrap: "anywhere" }}>
-                    {isAirChart ? METRIC_LABELS[item.metric_key].label : "ค่านี้"}ไม่ได้มาจากเซนเซอร์โดยตรง ระบบคำนวณจากอุณหภูมิอากาศ (T) และความชื้นอากาศ (RH) ที่สถานีเดียวกันวัดได้ ด้วยสูตร {item.formula}
+                    {isAirChart ? METRIC_LABELS[item.metric_key].label : "ค่านี้"}ไม่ได้มาจากเซนเซอร์โดยตรง ระบบคำนวณจาก{METRIC_LABELS[item.metric_key]?.from ?? "ค่าอื่น"} ที่สถานีเดียวกันวัดได้ ด้วยสูตร {item.formula}
                   </p>
                 ))}
               </div>

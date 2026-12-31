@@ -110,26 +110,28 @@ def period_start(summed: Subquery, seconds: int, utc_offset: int = 0) -> ColumnE
     return summed.c.bucket - (summed.c.bucket + offset) % length
 
 
-async def air_pairs(db: AsyncSession, summed: Subquery) -> list[tuple[int, float, float, UUID]]:
-    """Air temperature and humidity of each station per five minutes, oldest first, for calculated values.
+async def measured_together(
+    db: AsyncSession, summed: Subquery, metric_keys: Sequence[str]
+) -> list[tuple[int, tuple[float, ...], UUID]]:
+    """These readings of each station per five minutes, oldest first, where it has them all, for calculated values.
 
-    These do not follow the readings in a straight line, so they are calculated first and averaged afterwards.
+    Calculated values do not follow the readings in a straight line, so they are calculated first and averaged afterwards.
     """
     def average(metric_key: str):
         of_metric = summed.c.metric_key == metric_key
         count = func.sum(case((of_metric, summed.c.used_count), else_=0))
         return func.sum(case((of_metric, summed.c.used_total))) / func.nullif(count, 0)
 
-    temperature, humidity = average("air_temperature"), average("air_relative_humidity")
+    averages = [average(key) for key in metric_keys]
     start = period_start(summed, PAIR_SECONDS)
     rows = await db.execute(
-        select(start, temperature, humidity, summed.c.station_id)
-        .where(summed.c.metric_key.in_(("air_temperature", "air_relative_humidity")), summed.c.used_count > 0)
+        select(start, summed.c.station_id, *averages)
+        .where(summed.c.metric_key.in_(metric_keys), summed.c.used_count > 0)
         .group_by(summed.c.station_id, start)
-        .having(temperature.is_not(None), humidity.is_not(None))
+        .having(*(value.is_not(None) for value in averages))
         .order_by(start, func.min(summed.c.first_at), summed.c.station_id)
     )
-    return [(int(at), float(air_temp), float(air_rh), station_id) for at, air_temp, air_rh, station_id in rows]
+    return [(int(at), tuple(map(float, values)), station_id) for at, station_id, *values in rows]
 
 
 async def hourly_soil_moisture(

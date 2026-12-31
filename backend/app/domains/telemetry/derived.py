@@ -6,8 +6,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 import math
 
-# Air temperature and humidity of one station within the same five minutes give one calculated value.
+# Readings of one station within the same five minutes give one calculated value.
 PAIR_SECONDS = 300
+
+# How many lux of daylight go with one W/m2 of solar radiation. Between about 110 and 130, depending on sun and cloud.
+LUX_PER_WM2 = 120.0
 
 
 @dataclass(frozen=True)
@@ -17,7 +20,9 @@ class DerivedMetric:
     unit: str
     formula: str
     version: str
-    calculate: Callable[[float, float], float | None]  # air temperature (degC), relative humidity (%)
+    calculate: Callable[..., float | None]
+    # The readings it follows from, in the order in which `calculate` takes them.
+    inputs: tuple[str, ...] = ("air_temperature", "air_relative_humidity")
 
     @property
     def description(self) -> str:
@@ -40,6 +45,11 @@ def calculate_dew_point_c(air_temp_c: float, air_rh_pct: float) -> float | None:
     return round(237.3 * gamma / (17.27 - gamma), 2)
 
 
+def estimate_solar_radiation_wm2(illuminance_lux: float) -> float:
+    """What a pyranometer would show, roughly. A lux meter sees only visible light, so this is no measurement."""
+    return round(max(0.0, illuminance_lux) / LUX_PER_WM2, 1)
+
+
 DERIVED_METRICS = {
     metric.key: metric
     for metric in (
@@ -51,6 +61,11 @@ DERIVED_METRICS = {
             "dew_point", "อุณหภูมิจุดน้ำค้าง", "°C",
             "Magnus-Tetens: 237.3 g / (17.27 − g), g = ln(RH / 100) + 17.27 T / (T + 237.3)", "1.0",
             calculate_dew_point_c,
+        ),
+        # Not "solar_radiation": that key is kept for stations that measure it.
+        DerivedMetric(
+            "solar_radiation_est", "พลังงานแสงอาทิตย์ (ค่าประมาณ)", "W/m²",
+            f"ความเข้มแสง (lux) ÷ {LUX_PER_WM2:g}", "1.0", estimate_solar_radiation_wm2, ("illuminance",),
         ),
     )
 }

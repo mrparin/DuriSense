@@ -26,12 +26,12 @@ from app.domains.telemetry.models import (
 from app.domains.telemetry.queries import (
     RECENT,
     TooManyReadingsError,
-    air_pairs,
     as_utc,
     hourly_soil_moisture,
     last_reading_times,
     latest_health,
     latest_readings,
+    measured_together,
     period_start,
     reading_value,
     station_spans,
@@ -163,17 +163,19 @@ def _metric_values(readings: list[SensorReading]) -> dict[str, MetricValue]:
 
 def _calculated_values(metrics: dict[str, MetricValue]) -> dict[str, MetricValue]:
     """Only from trusted readings that were measured together."""
-    air = [metrics.get("air_temperature"), metrics.get("air_relative_humidity")]
-    if any(m is None or m.value is None or m.quality in UNTRUSTED_QUALITIES for m in air):
-        return {}
-    times = [as_utc(m.observed_at) for m in air]
-    if max(times) - min(times) > timedelta(seconds=PAIR_SECONDS):
-        return {}
-    return {
-        metric.key: MetricValue(metric_key=metric.key, value=value, unit=metric.unit, observed_at=min(times))
-        for metric in DERIVED_METRICS.values()
-        if (value := metric.calculate(*(m.value for m in air))) is not None
-    }
+    calculated = {}
+    for metric in DERIVED_METRICS.values():
+        inputs = [metrics.get(key) for key in metric.inputs]
+        if any(m is None or m.value is None or m.quality in UNTRUSTED_QUALITIES for m in inputs):
+            continue
+        times = [as_utc(m.observed_at) for m in inputs]
+        if max(times) - min(times) > timedelta(seconds=PAIR_SECONDS):
+            continue
+        if (value := metric.calculate(*(m.value for m in inputs))) is not None:
+            calculated[metric.key] = MetricValue(
+                metric_key=metric.key, value=value, unit=metric.unit, observed_at=min(times)
+            )
+    return calculated
 
 
 async def _recent_rain(db: AsyncSession, farm: Farm, now: datetime) -> dict[UUID, StationRainSummary]:
@@ -311,7 +313,7 @@ async def get_time_series(
     from_time, to_time = as_utc(from_time), as_utc(to_time)
 
     derived = DERIVED_METRICS.get(metric_key)
-    metric_keys = ("air_temperature", "air_relative_humidity") if derived else (metric_key,)
+    metric_keys = derived.inputs if derived else (metric_key,)
 
     def selected(table) -> list:
         conditions = [table.farm_id == farm_id, table.metric_key.in_(metric_keys)]
@@ -341,8 +343,9 @@ async def get_time_series(
         seconds = SERIES_INTERVAL_SECONDS[interval]
         unit = derived.unit
         values_of: dict[int, list[float]] = defaultdict(list)
-        for at, air_temp, air_rh, _ in await air_pairs(db, summed_readings(from_time, to_time, selected)):
-            if (value := derived.calculate(air_temp, air_rh)) is not None:
+        summed = summed_readings(from_time, to_time, selected)
+        for at, readings, _ in await measured_together(db, summed, derived.inputs):
+            if (value := derived.calculate(*readings)) is not None:
                 values_of[at - (at + utc_offset) % seconds].append(value)
         points = [
             TimeSeriesPoint(
@@ -430,10 +433,11 @@ async def _daytime_vpd(db: AsyncSession, farm: Farm, now: datetime) -> dict[UUID
     tz = resolve_tz(farm.timezone)
     values: dict[UUID, dict[int, list[float]]] = defaultdict(lambda: defaultdict(list))
     summed = summed_readings(now - timedelta(hours=24), now, lambda table: [table.farm_id == farm.id])
-    for at, air_temp, air_rh, station_id in await air_pairs(db, summed):
+    air = ("air_temperature", "air_relative_humidity")
+    for at, readings, station_id in await measured_together(db, summed, air):
         hour = datetime.fromtimestamp(at, tz).hour
         if forecast.AIR_FROM_HOUR <= hour < forecast.AIR_UNTIL_HOUR:
-            values[station_id][hour].append(calculate_vpd_kpa(air_temp, air_rh))
+            values[station_id][hour].append(calculate_vpd_kpa(*readings))
     # Every hour counts the same, however often the station reported in it.
     return {
         station_id: fmean(map(fmean, by_hour.values()))
