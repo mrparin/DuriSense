@@ -87,7 +87,7 @@ export function RegistrationStatusForm({ initialState = "default" }: { initialSt
           <p>{detail.detail}</p>
           {status === "active" && <Link className="button button--primary button--full" href="/login">ไปหน้าเข้าสู่ระบบ</Link>}
           {status === "pending" && (resent ? (
-            <p className="inline-success"><Mail aria-hidden="true" />ส่งลิงก์ยืนยันอีกครั้งแล้ว</p>
+            <p className="inline-success"><Mail aria-hidden="true" />ส่งลิงก์ยืนยันอีกครั้งแล้ว ถ้าไม่พบ ให้ดูในโฟลเดอร์เมลขยะ (Junk หรือ Spam)</p>
           ) : (
             <button className="button button--secondary button--full" type="button" onClick={resend}>
               <RefreshCw aria-hidden="true" />

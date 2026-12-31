@@ -35,6 +35,7 @@ export function ForgotPasswordForm({ rateLimited = false }: { rateLimited?: bool
         <MailCheck aria-hidden="true" />
         <h2>ตรวจสอบอีเมลของคุณ</h2>
         <p>หากอีเมลนี้อยู่ในระบบ เราจะส่งขั้นตอนตั้งรหัสผ่านใหม่ให้ โดยไม่เปิดเผยว่ามีบัญชีอยู่หรือไม่</p>
+        <p>ถ้าไม่พบอีเมลจาก DuriSense ให้ดูในโฟลเดอร์เมลขยะ (Junk หรือ Spam)</p>
         {resetToken && <Link className="button button--secondary button--full" href={`/reset-password?token=${encodeURIComponent(resetToken)}`}>เปิดลิงก์กู้คืนสำหรับการทดสอบ</Link>}
         <Link className="button button--primary button--full" href="/login">
           กลับไปเข้าสู่ระบบ

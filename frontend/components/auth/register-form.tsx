@@ -55,6 +55,7 @@ export function RegisterForm({ initialState = "idle" }: { initialState?: Registe
         <CheckCircle2 aria-hidden="true" />
         <h2>ส่งคำขอสมัครสมาชิกแล้ว</h2>
         <p>กดลิงก์ยืนยันที่ส่งไปทางอีเมล หรือรอผู้ดูแลระบบอนุมัติ</p>
+        <p>ถ้าไม่พบอีเมลจาก DuriSense ให้ดูในโฟลเดอร์เมลขยะ (Junk หรือ Spam)</p>
         {verificationToken && (
           <Link className="button button--secondary button--full" href={`/verify-email?token=${encodeURIComponent(verificationToken)}`}>
             เปิดลิงก์ยืนยันสำหรับการทดสอบ
