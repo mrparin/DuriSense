@@ -1,0 +1,115 @@
+# Runs on every push and pull request. Uses made-up values only: no secrets, no real farm, no server, no pump.
+name: checks
+
+on:
+  push:
+    branches: [02_phase1]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 1 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: backend, ${{ matrix.database }}, part ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [sqlite, timescaledb]
+        part: [0, 1, 2]
+    env:
+      URL: ${{ matrix.database == 'sqlite' && 'sqlite+aiosqlite:////dev/shm/test.db' || 'postgresql+asyncpg://test:test@db-test:5432/test' }}
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &test-image
+        run: docker compose --profile test build --quiet api-test
+      - &test-database
+        name: Start TimescaleDB
+        run: |
+          docker compose --profile test up -d db-test
+          # By address: while a new database is being made, it only answers through a file.
+          timeout 120 sh -c 'until docker compose --profile test exec -T db-test pg_isready -h 127.0.0.1 -U test; do sleep 1; done'
+      # On TimescaleDB every service has only the rights of its own database account.
+      - name: Test
+        run: |
+          mapfile -t files < <(cd backend && find tests -name 'test_*.py' | sort | awk 'NR % 3 == ${{ matrix.part }}')
+          docker compose --profile test run --rm --no-deps -T -e DURISENSE_DATABASE_URL="$URL" api-test \
+            pytest -q -p no:cacheprovider --tb=short "${files[@]}"
+
+  migrations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - *test-image
+      - *test-database
+      - name: The tables of the migrations are those of the models, and the newest migration can be undone
+        run: |
+          docker compose --profile test run --rm --no-deps -T \
+            -e DURISENSE_DATABASE_URL=postgresql+asyncpg://test:test@db-test:5432/test api-test \
+            sh -ec 'alembic upgrade head; alembic check; alembic downgrade -1; alembic upgrade head'
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: 1
+
+  bridges:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: node --test services/node-red/*.test.mjs
+      - run: npm ci --no-audit --no-fund && npm test
+        working-directory: services/orchard-bridge
+
+  # Libraries with known security problems. Also on Mondays, because new ones become known without a change here.
+  libraries:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - run: npm audit --omit=dev --audit-level=high
+      - run: npm audit --omit=dev --audit-level=high
+        working-directory: services/orchard-bridge
+      - run: |
+          cat services/*/requirements.txt | sort -u > /tmp/services.txt
+          pipx run pip-audit --progress-spinner off backend
+          pipx run pip-audit --progress-spinner off -r /tmp/services.txt
+
+  server:
+    name: server installation
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - name: Scripts
+        run: shellcheck --severity=warning --exclude=SC1007,SC2053,SC2337 infrastructure/backup/backup.sh infrastructure/server/setup.sh tests/server-accounts.sh
+      - name: Start a new installation, with a database account for each service
+        run: bash tests/server-accounts.sh

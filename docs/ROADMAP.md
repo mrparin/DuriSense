@@ -8,16 +8,24 @@
 
 ## สถานะปัจจุบัน
 
-วันที่ตรวจสถานะ: 30 ธันวาคม 2026 งานทั้งหมดอยู่ใน branch `02_phase1`
+วันที่ตรวจสถานะ: 31 ธันวาคม 2026 งานทั้งหมดอยู่ใน branch `02_phase1`
 
-รายงานงานรอบล่าสุดและรายการที่รอตัดสินใจ: [29 ธันวาคม 2026 รอบที่ 2](./reports/2026-12-29-2.md) ต่อจาก [รอบแรก](./reports/2026-12-29.md)
+รายงานงานรอบล่าสุดและรายการที่รอตัดสินใจ: [31 ธันวาคม 2026](./reports/2026-12-31.md) ก่อนหน้านี้: [29 ธันวาคม 2026](./reports/2026-12-29.md) และ [รอบที่ 2](./reports/2026-12-29-2.md)
 
 งานล่าสุด:
 
 | วันที่ | งาน | รายละเอียด |
 | --- | --- | --- |
+| 31 ธ.ค. 2026 | แต่ละบริการบน server มีบัญชีฐานข้อมูลของตัวเองที่ทำได้เท่าที่จำเป็น และชุดทดสอบใช้สิทธิ์เดียวกันนี้ | [บัญชีฐานข้อมูล](../infrastructure/README.md#บัญชีฐานข้อมูลของแต่ละบริการ) |
+| 31 ธ.ค. 2026 | GitHub Actions ตรวจโค้ด ชุดทดสอบ migration ไลบรารี และการติดตั้งบน server เริ่มทำงานเมื่อ push ครั้งแรก | `.github/workflows/checks.yml` |
+| 31 ธ.ค. 2026 | คู่มือรับมือเหตุขัดข้อง | [คู่มือ](./operations/incident-runbook.md) |
+| 31 ธ.ค. 2026 | ปรับรุ่น Next.js, FastAPI และ cryptography เพื่อปิดช่องโหว่ที่ประกาศแล้ว | [รายงาน](./reports/2026-12-31.md) |
+| 31 ธ.ค. 2026 | สมาชิกขอสำเนาหรือขอลบข้อมูลของตัวเองได้ และผู้ดูแลระบบดำเนินการลบให้ | [Phase 1B](./phase-1/08-phase-1b-delivery.md#เพิ่มเติม-31-ธันวาคม-2026) |
+| 31 ธ.ค. 2026 | หน้าผู้ดูแลระบบสำหรับสมาชิก สวน อุปกรณ์ และประวัติการใช้งาน | [Phase 1B](./phase-1/08-phase-1b-delivery.md#เพิ่มเติม-31-ธันวาคม-2026), [Phase 1C](./phase-1/09-phase-1c-progress.md#เพิ่มเติม-31-ธันวาคม-2026) |
+| 31 ธ.ค. 2026 | วันครบกำหนดสอบเทียบครั้งถัดไป และจำนวนเซนเซอร์ดินสูงสุดต่อสถานี | [Phase 1C](./phase-1/09-phase-1c-progress.md#เพิ่มเติม-31-ธันวาคม-2026) |
+| 31 ธ.ค. 2026 | บันทึกชนิดหน้าสัมผัส `NO`/`NC` และสถานะหลังไฟดับของแต่ละช่องปั๊ม | [Phase 1E ข้อ 2.8](./phase-1/11-phase-1e-delivery.md#28-เพิ่มเติม-31-ธันวาคม-2026-ชนิดหน้าสัมผัสและสถานะหลังไฟดับ) |
 | 31 ธ.ค. 2026 | แสดงพลังงานแสงอาทิตย์เป็น W/m² ที่ประมาณจากความเข้มแสง ทั้งค่าปัจจุบัน กราฟย้อนหลัง และรายงาน | [Phase 3B ค่าที่คำนวณจากข้อมูลวัด](./phase-3/02-phase-3b-derived-metrics.md) |
-| 30 ธ.ค. 2026 | ตัวแปลงที่ดึงค่าจาก broker ของระบบเดิมบน server โดยไม่ต้องเปิด Raspberry Pi ไว้ ทดสอบบนเครื่องทดสอบแล้ว ยังไม่ได้เปิดใช้บน server | [Orchard Bridge](../services/orchard-bridge/README.md) |
+| 30 ธ.ค. 2026 | ตัวแปลงที่ดึงค่าจาก broker ของระบบเดิมบน server โดยไม่ต้องเปิด Raspberry Pi ไว้ เปิดใช้บน server แล้ว 31 ธันวาคม 2026 | [Orchard Bridge](../services/orchard-bridge/README.md) |
 | 30 ธ.ค. 2026 | ค่าจากสถานีไม่หายเมื่อฐานข้อมูล ตัวรับข้อมูล หรือ Mosquitto หยุดทำงานชั่วคราว ทดสอบกรณีไฟดับทั้งระบบแล้ว | [MQTT Ingestor](../services/mqtt-ingestor/README.md) |
 | 30 ธ.ค. 2026 | ย้ายระบบและข้อมูลทั้งหมดขึ้น server จริง | [ติดตั้งบน server](../infrastructure/server/README.md) |
 | 30 ธ.ค. 2026 | ชุดติดตั้งบน server ที่มีระบบอื่นอยู่แล้ว: หน้าเว็บผ่าน Nginx และ HTTPS, อยู่หลัง Coolify ได้, เพดานทรัพยากรของทุกส่วน, ตัวตรวจ server ก่อนติดตั้ง และวิธีย้ายข้อมูลพร้อมเปลี่ยนกุญแจลับ ทดสอบทั้งชุดบนเครื่องทดสอบแล้ว | [ติดตั้งบน server](../infrastructure/server/README.md) |
@@ -57,7 +65,7 @@
 | 25 ธ.ค. 2026 | ตั้งชื่อช่องปั๊ม ตั้งเวลาเปิดปิด และเตือนที่กระดิ่งเมื่อเปิดตามเวลาไม่สำเร็จ | [Phase 1E](./phase-1/11-phase-1e-delivery.md) |
 | 25 ธ.ค. 2026 | ยืนยันสถานะรีเลย์จากอุปกรณ์ และความพร้อมก่อนต่อบอร์ดจริง | [Device Readiness](./phase-2/04-device-readiness-update.md) |
 
-สถานะแต่ละ Phase เทียบกับข้อกำหนดใน `prompt.md` และ `structure.md` (ทบทวนกับโค้ด 29 ธันวาคม 2026):
+สถานะแต่ละ Phase เทียบกับข้อกำหนดใน `prompt.md` และ `structure.md` (ทบทวนกับโค้ด 31 ธันวาคม 2026):
 
 - **เสร็จ** ทำครบตามข้อกำหนดของ Phase นั้น
 - **ใช้งานได้ ยังไม่ครบ** ส่วนหลักทำงานและทดสอบแล้ว แต่ข้อกำหนดบางข้อยังไม่มี ดู [ข้อกำหนดที่ยังไม่มี](#ข้อกำหนดที่ยังไม่มี)
@@ -67,8 +75,8 @@
 | --- | --- | --- |
 | Preparation: Architecture | เสร็จ | Requirement, ADR, architecture, data model, MQTT/API/screen contract และ UI direction |
 | Phase 1A: Frontend Foundation | เสร็จ | Scaffold, tokens, Landing/About/Guide, Authentication UI states, Reset Password และ Profile simulation |
-| Phase 1B: Identity and Isolation | ใช้งานได้ ยังไม่ครบ | Identity, Admin approval UI, SMTP outbox, MFA lifecycle, RBAC และ tenant isolation ใช้งานและทดสอบแล้ว |
-| Phase 1C: Farm and Device Registry | ใช้งานได้ ยังไม่ครบ | Registry, Farm membership, Calibration metadata, Edit/Archive UI ครบทุก flow |
+| Phase 1B: Identity and Isolation | เสร็จ | Identity, Admin approval UI, SMTP outbox, MFA lifecycle, RBAC, tenant isolation, ประวัติการใช้งาน และการขอสำเนาหรือลบข้อมูลส่วนตัว; หน้านโยบายความเป็นส่วนตัวอยู่ในแผน Phase 4A |
+| Phase 1C: Farm and Device Registry | เสร็จ | Registry, Farm membership, Calibration พร้อมวันครบกำหนด, Edit/Archive UI และหน้าผู้ดูแลระบบสำหรับสวนและอุปกรณ์ |
 | Phase 1D: Telemetry Vertical Slice | ใช้งานได้ ยังไม่ครบ | Mosquitto, MQTT ingestion, validation, PostgreSQL กับตารางสรุปทุก 5 นาที, simulator, Farmer dashboard และ Admin monitor |
 | Phase 1E: Relay Control and Activity Tracking | ใช้งานได้ ยังไม่ครบ | Relay command/ACK, pulse timers พร้อม live countdown, 4-channel control รายแปลง, audit trail และ farm activity logs |
 | Phase 2A: Alert Rules & Notifications | ใช้งานได้ ยังไม่ครบ | กฎเตือนภัย, hysteresis/debounce, วงจรชีวิตเหตุการณ์ (Open/Ack/Resolve), In-app bell, quiet hours และ preferences |
@@ -95,7 +103,7 @@ Phase 1 จะถือว่าเสร็จเมื่อ vertical slice �
 - UI states ตาม screen contract: loading, success, invalid, pending, active, rejected, suspended และ rate-limited
 - ณ วันที่ปิด Phase 1A ทุก flow เป็น simulation; Phase 1B ได้แทนที่ Authentication/Profile ด้วย API จริงแล้ว
 
-### Phase 1B: Identity and Isolation — ใช้งานได้ ยังไม่ครบ
+### Phase 1B: Identity and Isolation — Complete
 
 ส่งมอบแล้ว:
 
@@ -114,7 +122,7 @@ Phase 1 จะถือว่าเสร็จเมื่อ vertical slice �
 - Farm-level isolation test อยู่ใน Definition of Done ของ Phase 1C หลังมี `farms`/`farm_memberships`
 - Production ingress, secure cookie/TLS, secret injection และ database restore เป็น University Production Readiness Gate ก่อน deploy จริง
 
-### Phase 1C: Farm and Device Registry — ใช้งานได้ ยังไม่ครบ
+### Phase 1C: Farm and Device Registry — Complete
 
 ส่งมอบแล้ว:
 
@@ -208,10 +216,8 @@ Phase 1 จะถือว่าเสร็จเมื่อ vertical slice �
 
 | Phase | ยังไม่มี |
 | --- | --- |
-| 1B | หน้าดู `audit_logs` (มีการบันทึกแล้ว แต่ยังไม่มี API และหน้าจอ); การขอสำเนาหรือลบข้อมูลส่วนตัวตาม PDPA |
-| 1C | หน้าให้ผู้ดูแลระบบจัดการสวนและอุปกรณ์; วันครบกำหนดสอบเทียบครั้งถัดไป; ตั้งจำนวนเซนเซอร์ดินสูงสุดต่อสถานี |
 | 1D | รับ Payload แบบ Legacy และ `2.0-batch` ที่ Ingestor (ตอนนี้แปลงใน Node-RED); SSE ([ADR-004](./phase-1/02-architecture-decisions.md) ให้ใช้การโหลดซ้ำแทนได้ หน้าเว็บโหลดใหม่ทุก 10 วินาที) |
-| 1E | ทดสอบกับบอร์ดรีเลย์จริง; ชนิดหน้าสัมผัส `NO`/`NC` และสถานะหลังไฟดับของแต่ละช่อง |
+| 1E | ทดสอบกับบอร์ดรีเลย์จริง รวมถึงดูว่าหลังไฟดับบอร์ดทำตามที่บันทึกไว้หรือไม่ |
 | 2A | LINE และ SMS อยู่นอกขอบเขตรอบแรก |
 | 3A | ข้อความขอความยินยอมที่ผ่านการตรวจด้าน PDPA และจริยธรรม |
 | 3B | หักน้ำฝนจากคำแนะนำให้น้ำ, เกณฑ์ให้น้ำที่ระบบหาเอง, ET0 และให้ระบบสั่งปั๊มกับบอร์ดจริง ([เงื่อนไข](./phase-3/03-phase-3b-soil-moisture-forecast.md)) |
@@ -220,10 +226,11 @@ Continuous aggregate ใช้ตาราง `reading_summaries` แทน เ�
 
 ### ก่อนเปิดให้คนทั่วไปใช้
 
-- แยกสิทธิ์ฐานข้อมูลตามบริการ ตอนนี้ทุกบริการใช้บัญชี `durisense` บัญชีเดียว
+- เปิดใช้บัญชีฐานข้อมูลแยกตามบริการบน server จริง ชุดติดตั้งพร้อมแล้ว ([วิธีทำ](../infrastructure/server/README.md#6-ดูแลระบบ))
 - เก็บสำเนาข้อมูลสำรองแบบเข้ารหัสไว้นอกเครื่อง
-- ระบบเฝ้าดู (monitoring), คู่มือรับมือเหตุขัดข้อง และ CI
-- ชุดทดสอบทั้งเส้นทางผ่านหน้าเว็บใน repository และการทดสอบโหลด
+- ระบบเฝ้าดู (monitoring) ที่แจ้งได้แม้ server ล่มทั้งเครื่อง
+- กรอกรายชื่อคนที่ต้องแจ้งตาม[คู่มือรับมือเหตุขัดข้อง](./operations/incident-runbook.md#11-แจ้งใคร) และซ้อมใช้หนึ่งครั้ง
+- ชุดทดสอบผ่านหน้าเว็บใน repository และการทดสอบโหลด
 - มหาวิทยาลัยอนุมัติโดเมน พอร์ต `443`/`8883` และ reverse proxy
 - ทดลองใช้ในสวน 3-5 แห่ง รวมทั้งกรณีขาดการเชื่อมต่อและไฟดับ
 
@@ -284,8 +291,8 @@ Continuous aggregate ใช้ตาราง `reading_summaries` แทน เ�
 
 - สมัครและเข้าสู่ระบบด้วยบัญชี LINE, Google หรือ Facebook โดยวิธีเดิมยังใช้ได้
 - ผูกหรือยกเลิกการผูกกับบัญชีที่มีอยู่ ไม่รวมบัญชีให้เองจากอีเมลที่ตรงกัน
-- ทำเรื่องนโยบายความเป็นส่วนตัวและการขอสำเนาหรือลบข้อมูล (ค้างจาก Phase 1B) ก่อน
-- ลำดับที่เสนอ: ข้อมูลส่วนตัว → โครงกลาง → Google → LINE → Facebook
+- ทำหน้านโยบายความเป็นส่วนตัวและบันทึกการยอมรับเงื่อนไขก่อน ส่วนการขอสำเนาหรือลบข้อมูลเสร็จแล้ว
+- ลำดับที่เสนอ: นโยบายและการยอมรับ → โครงกลาง → Google → LINE → Facebook
 
 รายละเอียด: [Phase 4A สมัครและเข้าสู่ระบบด้วย LINE, Google และ Facebook](./phase-4/01-phase-4a-social-sign-in.md)
 

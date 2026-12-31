@@ -90,7 +90,7 @@ UI ห้ามเปลี่ยนเป็น `ON` หรือ `OFF` แบ�
 - Mosquitto ตรวจ device credential และ topic ACL ก่อนถึง Ingestor
 - FastAPI ตรวจ role และ resource scope ทุก endpoint
 - Ingestor ยึด authenticated connection + registry มากกว่า ID ใน payload
-- Database runtime roles แยก migration, API, ingestor, readonly และ backup
+- Database runtime roles แยก migration, API, ingestor, mqtt-access, simulator และ backup (`backend/app/db/accounts.py`)
 - Raw telemetry เป็น immutable; normalization/derived metrics มี version และ provenance
 
 ## Operational Signals

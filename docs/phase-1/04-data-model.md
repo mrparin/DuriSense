@@ -26,7 +26,7 @@ erDiagram
 
 | Domain | Entities |
 | --- | --- |
-| Identity | `users`, `roles`, `permissions`, `user_roles`, `sessions`, `login_history` |
+| Identity | `users`, `roles`, `permissions`, `user_roles`, `sessions`, `login_history`, `account_deletion_requests` |
 | Activation | `email_verification_tokens`, `account_status_history` |
 | Tenant | `tenants`, `memberships` |
 | Farm | `farms`, `plots`, `farm_memberships`, `farm_activities`, `irrigation_events` |
@@ -62,6 +62,7 @@ erDiagram
 `calibration_records` เก็บสูตร `scale_factor × ค่าดิบ + offset_value` แยกตาม `metric_key`
 (`soil_moisture`, `soil_ec`, `soil_ph`) ค่าที่วัดแต่ละค่าใช้รายการล่าสุดของตัวเองที่ไม่ใหม่กว่าเวลาที่วัด
 รายการที่ไม่มี `metric_key` บันทึกไว้ก่อน migration `20261229_26` และใช้กับทั้งสามค่า
+`next_due_on` คือวันครบกำหนดครั้งถัดไป นับจากรายการล่าสุดของแต่ละค่า
 
 ## TimescaleDB Hypertables
 
@@ -99,7 +100,7 @@ validation status และ quarantine reason เพื่อ provenance แล�
 ## Relay State Model
 
 - Hardware mapping คงที่: 1/GPIO26, 2/GPIO27, 3/GPIO25, 4/GPIO18
-- Farmer แก้เฉพาะ display name, description, contact mode และ fail-safe policy ที่อนุญาต
+- Farmer แก้เฉพาะ display name, description, `contact_mode` (`NO`/`NC`) และ `power_on_state` (`OFF`/`RESTORE`)
 - แยก `desired_state` จาก `reported_state`
 - Command state: `PENDING`, `ACKNOWLEDGED`, `FAILED`, `TIMEOUT`, `EXPIRED`, `STATE_MISMATCH`
 - Command/event ใช้ append history; ห้าม overwrite หลักฐานเดิม

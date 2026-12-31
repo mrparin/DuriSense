@@ -15,7 +15,7 @@
 | --- | --- | --- |
 | Public/Auth | `/auth/register`, `/auth/login`, `/auth/verify-email`, `/auth/registration-status` | Public/Owner |
 | Session | `/auth/logout`, `/auth/sessions`, `/auth/password/*` | Authenticated |
-| Profile | `/users/me` | Authenticated owner |
+| Profile | `/users/me`, `/users/me/data-export`, `/users/me/deletion-request` | Authenticated owner |
 | Farms | `/farms`, `/farms/{farm_id}`, `/farms/{farm_id}/memberships` | Farm member/manager |
 | Plots | `/farms/{farm_id}/plots`, `/plots/{plot_id}` | Farm scoped |
 | Stations | `/weather-stations`, `/weather-stations/{station_id}` | Farm manager |
@@ -25,7 +25,7 @@
 | Commands | `/devices/{device_id}/relays/{channel}/commands` | Control permission |
 | Alerts | `/alerts`, `/alert-rules`, `/notifications` | Farm member/manager |
 | Activities | `/activities`, `/irrigation-events` | Farm member |
-| Admin | `/admin/users`, `/admin/farms`, `/admin/devices`, `/admin/audit-logs` | Admin |
+| Admin | `/admin/users`, `/admin/farms`, `/admin/devices`, `/admin/audit-logs`, `/admin/login-history`, `/admin/account-deletions` | Admin |
 | Operations | `/health`, `/ready`, `/stream` | Policy-specific |
 
 ## Core Command Contract
