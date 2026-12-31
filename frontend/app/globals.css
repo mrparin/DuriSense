@@ -3246,6 +3246,10 @@ h3 {
 .admin-log-row .registry-status--off, .admin-item-row .registry-status--off { color: var(--danger); font-size: 13px; }
 .admin-item-row a { color: var(--brand-700); font-size: 14px; font-weight: 700; }
 .admin-item-row > .admin-item-row__end { justify-items: end; gap: var(--space-2); }
+.admin-item-row__links { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
+.admin-back { margin-bottom: var(--space-4); }
+.admin-back a { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 44px; color: var(--brand-700); font-weight: 700; }
+.admin-back svg { width: 18px; }
 .admin-item-row .admin-warning, .admin-warning { color: var(--warning); font-weight: 700; }
 .device-row__label.device-row__label--due { color: var(--danger); font-weight: 750; }
 .my-data { margin-top: var(--space-8); padding-top: var(--space-6); border-top: 1px solid var(--line-strong); }

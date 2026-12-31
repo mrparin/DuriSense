@@ -22,10 +22,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, apiFetch } from "@/lib/api";
 import { farmLabel, farmToOpen, rememberFarm } from "@/lib/farms";
 import { DEVICE_STATUS_LABELS } from "./device-labels";
+import { OtherFarm } from "./owner-link";
 import { SimulatedNotice } from "./simulated-notice";
 import { acidityLevel, SoilForecast } from "./soil-forecast";
 
-type Farm = { id: string; name: string; timezone: string; simulated: boolean };
+type Farm = { id: string; name: string; simulated: boolean };
 type Plot = { id: string; name: string; water_below_pct: number | null };
 
 type MetricValue = {
@@ -151,9 +152,10 @@ const AIR_CHART = {
 const plotsFor = (chart: string) => (chart === AIR_CHART.metric ? AIR_CHART.plots : [[chart]]);
 const chartFor = (metricKey: string) => (AIR_CHART.plots.flat().includes(metricKey) ? AIR_CHART.metric : metricKey);
 
-export function TelemetryDashboard() {
-  const [farms, setFarms] = useState<Farm[]>([]);
-  const [farmId, setFarmId] = useState("");
+/** With `viewed`, an administrator looks at the farm of somebody else: that one farm, and nothing to change. */
+export function TelemetryDashboard({ viewed, about }: { viewed?: Farm; about?: string }) {
+  const [farms, setFarms] = useState<Farm[]>(viewed ? [viewed] : []);
+  const [farmId, setFarmId] = useState(viewed?.id ?? "");
   const [plots, setPlots] = useState<Plot[]>([]);
   const [selectedPlotId, setSelectedPlotId] = useState<string>("all");
 
@@ -175,6 +177,7 @@ export function TelemetryDashboard() {
 
   // Load farms
   useEffect(() => {
+    if (viewed) return;
     let cancelled = false;
     apiFetch<Farm[]>("/farms")
       .then((items) => {
@@ -186,7 +189,7 @@ export function TelemetryDashboard() {
         if (!cancelled) setError("โหลดข้อมูลสวนไม่สำเร็จ");
       });
     return () => { cancelled = true; };
-  }, []);
+  }, [viewed]);
 
   // Load plots when farmId changes
   useEffect(() => {
@@ -389,13 +392,21 @@ export function TelemetryDashboard() {
   );
 
   return (
-    <>
+    <OtherFarm value={viewed !== undefined}>
       <div className="workspace-heading">
-        <div>
-          <p className="eyebrow">ข้อมูลล่าสุดจากสวน</p>
-          <h1>สภาพอากาศและดินในสวน</h1>
-          <p>ดูอากาศ ความชื้นดิน และธาตุอาหารในดินของแต่ละแปลง พร้อมกราฟย้อนหลัง</p>
-        </div>
+        {viewed ? (
+          <div>
+            <p className="eyebrow">ผู้ดูแลระบบ · ดูอย่างเดียว</p>
+            <h1>{viewed.name}</h1>
+            <p>{about}</p>
+          </div>
+        ) : (
+          <div>
+            <p className="eyebrow">ข้อมูลล่าสุดจากสวน</p>
+            <h1>สภาพอากาศและดินในสวน</h1>
+            <p>ดูอากาศ ความชื้นดิน และธาตุอาหารในดินของแต่ละแปลง พร้อมกราฟย้อนหลัง</p>
+          </div>
+        )}
         <div className="workspace-heading__actions" style={{ display: "flex", gap: "var(--space-2)", alignItems: "center" }}>
           <button
             className={`button ${autoRefresh ? "button--secondary" : "button--ghost-light"}`}
@@ -413,7 +424,7 @@ export function TelemetryDashboard() {
 
       {/* Farm & Plot Selector Bar */}
       <div className="registry-toolbar" style={{ flexWrap: "wrap", gap: "var(--space-3)" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: "var(--space-2)" }}>
+        {!viewed && <div style={{ display: "flex", alignItems: "center", gap: "var(--space-2)" }}>
           <label htmlFor="farm-select"><strong>สวน:</strong></label>
           <select
             id="farm-select"
@@ -423,7 +434,7 @@ export function TelemetryDashboard() {
           >
             {farms.map((f) => <option key={f.id} value={f.id}>{farmLabel(f)}</option>)}
           </select>
-        </div>
+        </div>}
 
         <div style={{ display: "flex", alignItems: "center", gap: "var(--space-2)" }}>
           <label htmlFor="plot-select"><strong>แปลง:</strong></label>
@@ -591,7 +602,7 @@ export function TelemetryDashboard() {
               <div className="registry-empty" style={{ padding: "var(--space-6)" }}>
                 <Cpu />
                 <h3>แปลงนี้ยังไม่มีเซนเซอร์วัดดิน</h3>
-                <p>ไปที่เมนู <Link href="/devices" style={{ color: "var(--brand-700)", textDecoration: "underline" }}>อุปกรณ์</Link> เพื่อเพิ่มเซนเซอร์และบันทึกการติดตั้ง</p>
+                {!viewed && <p>ไปที่เมนู <Link href="/devices" style={{ color: "var(--brand-700)", textDecoration: "underline" }}>อุปกรณ์</Link> เพื่อเพิ่มเซนเซอร์และบันทึกการติดตั้ง</p>}
               </div>
             ) : (
               <div style={{ display: "grid", gap: "var(--space-5)" }}>
@@ -814,7 +825,7 @@ export function TelemetryDashboard() {
 
         </div>
       )}
-    </>
+    </OtherFarm>
   );
 }
 

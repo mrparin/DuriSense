@@ -8,7 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.domains.identity.models import RoleCode, User
 from app.domains.registry.models import Farm, FarmMembership, FarmRole
 
-# MEMBER and TECHNICIAN can see relay state but cannot switch pumps or valves.
+# MEMBER and TECHNICIAN can see relay state but cannot switch pumps or valves. The same goes for administrators, who
+# can see every farm: only the people who look after a farm know whether its pump may run.
 RELAY_CONTROL_ROLES = frozenset({FarmRole.OWNER, FarmRole.MANAGER})
 
 
@@ -34,4 +35,4 @@ async def check_farm_access(db: AsyncSession, farm_id: UUID, user: User) -> Farm
 
 
 async def can_control_relays(db: AsyncSession, farm_id: UUID, user: User) -> bool:
-    return is_admin(user) or await active_farm_role(db, farm_id, user) in RELAY_CONTROL_ROLES
+    return await active_farm_role(db, farm_id, user) in RELAY_CONTROL_ROLES

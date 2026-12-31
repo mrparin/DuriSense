@@ -49,10 +49,10 @@ async def list_logins(
 
 @router.get("/farms", response_model=AdminFarmPage)
 async def list_farms(
-    status: FarmStatus | None = None, search: str | None = Search, limit: int = Limit, offset: int = Offset,
+    status: FarmStatus | None = None, farm_id: UUID | None = None, search: str | None = Search, limit: int = Limit, offset: int = Offset,
     _: AuthContext = Depends(require_admin), db: AsyncSession = Depends(get_db),
 ):
-    return await service.list_farms(db, status=status, search=search, limit=limit, offset=offset)
+    return await service.list_farms(db, status=status, farm_id=farm_id, search=search, limit=limit, offset=offset)
 
 
 @router.post("/farms/{farm_id}/archive", response_model=GenericResponse)

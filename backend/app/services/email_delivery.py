@@ -41,6 +41,11 @@ def render_email(item: EmailOutbox, settings: Settings) -> tuple[str, str]:
             return "สถานะการสมัคร DuriSense", f"สถานะบัญชีปัจจุบัน: {payload.get('status', 'ไม่ทราบสถานะ')}"
         case "password_changed":
             return "รหัสผ่าน DuriSense ถูกเปลี่ยน", "รหัสผ่านบัญชีของคุณถูกเปลี่ยนแล้ว หากไม่ได้ดำเนินการ กรุณาติดต่อผู้ดูแลระบบ"
+        case "email_changed":
+            return "เปลี่ยนอีเมลของบัญชี DuriSense แล้ว", (
+                "บัญชีผู้ดูแลระบบ DuriSense ใช้อีเมลนี้เข้าสู่ระบบแล้ว รหัสผ่านและรหัส 6 หลักยังเป็นของเดิม\n"
+                f"เข้าสู่ระบบ: {app_url}/login"
+            )
         case "deletion_requested":
             return "ได้รับคำขอลบบัญชี DuriSense แล้ว", (
                 "เราได้รับคำขอลบบัญชีของคุณแล้ว ผู้ดูแลระบบจะตรวจและลบให้ ระหว่างนี้คุณยังใช้งานได้ตามปกติ\n"

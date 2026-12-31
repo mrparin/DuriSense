@@ -157,8 +157,12 @@ async def stations_in_use(db: AsyncSession, device_ids: list[UUID]) -> dict[UUID
     return {item.device_id: item for item in credentials}
 
 
-async def list_farms(db: AsyncSession, *, status: FarmStatus | None, search: str | None, limit: int, offset: int) -> AdminFarmPage:
+async def list_farms(
+    db: AsyncSession, *, status: FarmStatus | None, farm_id: UUID | None, search: str | None, limit: int, offset: int,
+) -> AdminFarmPage:
     query = select(Farm)
+    if farm_id:
+        query = query.where(Farm.id == farm_id)
     if status:
         query = query.where(Farm.status == status)
     if search:

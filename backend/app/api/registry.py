@@ -27,6 +27,7 @@ from app.domains.registry.models import (
     SoilSensor,
     WeatherStation,
 )
+from app.domains.registry.access import check_farm_access
 from app.domains.registry.decommission import refuse_while_running, retire_device
 from app.domains.registry.schemas import (
     AssignmentCreate,
@@ -423,7 +424,8 @@ async def archive_farm(farm_id: UUID, request: Request, auth: AuthContext = Depe
 
 @router.get("/farms/{farm_id}/plots", response_model=list[PlotResponse])
 async def list_plots(farm_id: UUID, include_inactive: bool = False, auth: AuthContext = Depends(current_auth), db: AsyncSession = Depends(get_db)):
-    await farm_access(farm_id, auth.user.id, db)
+    if await check_farm_access(db, farm_id, auth.user) is None:
+        raise APIError(404, "RESOURCE_NOT_FOUND", "Resource was not found")
     query = select(Plot).where(Plot.farm_id == farm_id).order_by(Plot.name)
     if not include_inactive:
         query = query.where(Plot.active.is_(True))

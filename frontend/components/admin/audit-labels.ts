@@ -36,6 +36,7 @@ const ACTIONS: Record<string, string> = {
   "identity.data_copied": "ดาวน์โหลดข้อมูลส่วนตัวของตัวเอง",
   "identity.deletion_cancelled": "ยกเลิกคำขอลบบัญชี",
   "identity.deletion_requested": "ขอลบบัญชี",
+  "identity.email_changed": "เปลี่ยนอีเมลที่ใช้เข้าสู่ระบบ",
   "identity.email_verified": "ยืนยันอีเมล",
   "identity.login": "เข้าสู่ระบบ",
   "identity.logout": "ออกจากระบบ",

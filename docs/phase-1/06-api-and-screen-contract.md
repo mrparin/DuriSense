@@ -95,6 +95,7 @@ API ไม่ตอบ `ACKNOWLEDGED` จนได้รับ ACK/reported stat
 | `/admin/users/pending` | อนุมัติ/ปฏิเสธผู้สมัครพร้อมเหตุผล |
 | `/admin/users` | จัดการ role, status และ reset workflow |
 | `/admin/farms` | ตรวจโครงสร้าง tenant/farm membership |
+| `/admin/farms/{farm_id}` | ดูอากาศ ดิน กราฟ และพยากรณ์ของสวนใดก็ได้ แบบดูอย่างเดียว |
 | `/admin/devices` | ตรวจ credential lifecycle, status และ firmware |
 | `/admin/data-quality` | quarantine, gap และ validation failure |
 | `/admin/audit-logs` | ค้นเหตุการณ์ตาม actor/resource/time |

@@ -147,6 +147,42 @@ async def running_pump(farm_id, device_id, *, heard: timedelta):
         return channel.id
 
 
+async def test_an_administrator_sees_every_farm_but_orders_no_pump(client):
+    farm_id = await set_up(client)
+    owner = await as_user(client, OWNER)
+    plot = (await client.post(f"/api/v1/farms/{farm_id}/plots", json={"name": "ZoneA"}, headers=owner)).json()
+    await station(client, owner, farm_id, plot_id=plot["id"])
+    farm = f"/api/v1/farms/{farm_id}"
+    channel_id = (await client.get(f"{farm}/relays")).json()[0]["id"]
+    channel = f"{farm}/relays/{channel_id}"
+    times = {"start_time": "06:00", "end_time": "06:30", "days": [0], "enabled": True}
+    schedule = await client.post(f"{channel}/schedules", json=times, headers=owner)
+    assert schedule.status_code == 201, schedule.text
+    planned = f"{channel}/schedules/{schedule.json()['id']}"
+
+    admin = await as_user(client, ADMIN)
+    for method, path, body in (
+        ("POST", f"{channel}/command", {"target_state": "ON", "duration_seconds": 60}),
+        ("POST", f"{channel}/command", {"target_state": "OFF"}),
+        ("PATCH", channel, {"display_name": "ชื่อใหม่"}),
+        ("POST", f"{channel}/schedules", {**times, "start_time": "07:00", "end_time": "07:30"}),
+        ("PUT", planned, times),
+        ("DELETE", planned, None),
+        ("PUT", f"{farm}/plots/{plot['id']}/watering-mode", {"mode": "AUTO", "channel_id": channel_id, "max_minutes": 30}),
+    ):
+        refused = await client.request(method, path, json=body, headers=admin)
+        assert refused.status_code == 403, (method, path, refused.text)
+    assert not any(item["can_control"] for item in (await client.get(f"{farm}/relays")).json())
+    for path in ("plots", "soil-moisture/forecast", "watering-modes", "telemetry/latest", "health/summary", "alerts/events", "activities", "reports/summary"):
+        assert (await client.get(f"{farm}/{path}")).status_code == 200, path
+    [only] = (await client.get("/api/v1/admin/farms", params={"farm_id": farm_id})).json()["items"]
+    assert only["id"] == farm_id
+    assert (await client.get("/api/v1/admin/farms", params={"farm_id": str(uuid4())})).json()["items"] == []
+    # Somebody who neither runs the system nor belongs to the farm still sees nothing.
+    await as_user(client, SCIENTIST)
+    assert (await client.get(f"{farm}/plots")).status_code == 404
+
+
 async def test_a_farm_or_station_with_a_running_pump_stays_in_use(client):
     farm_id = await set_up(client)
     owner = await as_user(client, OWNER)

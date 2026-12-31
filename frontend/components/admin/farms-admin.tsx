@@ -8,7 +8,7 @@ import { formatMoment } from "@/lib/thai-date";
 import { AdminListFrame, AdminSearch, askReason, errorOf, useAdminList } from "./admin-list";
 import type { Person } from "./audit-labels";
 
-type AdminFarm = {
+export type AdminFarm = {
   id: string; name: string; province: string | null; district: string | null; status: "ACTIVE" | "ARCHIVED"; simulated: boolean;
   owners: Person[]; member_count: number; plot_count: number; station_count: number; sensor_count: number; last_seen_at: string | null;
 };
@@ -37,7 +37,7 @@ export function FarmsAdmin() {
   return (
     <>
       <div className="admin-title-row">
-        <div><p className="eyebrow">ผู้ดูแลระบบ</p><h1>สวนทั้งหมด</h1><p>ดูสวนของสมาชิกทุกคน และปิดสวนที่เลิกใช้แล้ว ส่วนการแก้ข้อมูลในสวนเป็นหน้าที่ของเจ้าของสวน</p></div>
+        <div><p className="eyebrow">ผู้ดูแลระบบ</p><h1>สวนทั้งหมด</h1><p>ดูข้อมูลของสวนทุกแห่ง และปิดสวนที่เลิกใช้แล้ว ส่วนการแก้ข้อมูลในสวนและการสั่งปั๊มเป็นหน้าที่ของเจ้าของสวน</p></div>
         <button className="admin-icon-button admin-icon-button--light" type="button" onClick={list.reload} title="โหลดข้อมูลใหม่" aria-label="โหลดข้อมูลใหม่"><RefreshCw aria-hidden="true" /></button>
       </div>
       {notice && <div className="form-status form-status--success" role="status"><CheckCircle2 aria-hidden="true" /><strong>{notice}</strong></div>}
@@ -67,7 +67,7 @@ export function FarmsAdmin() {
             <div>
               <span>{farm.plot_count} แปลง · {farm.station_count} สถานี · {farm.sensor_count} เซนเซอร์</span>
               <span>{farm.last_seen_at ? `ได้รับข้อมูลล่าสุด ${formatMoment(farm.last_seen_at)}` : "ยังไม่เคยได้รับข้อมูล"}</span>
-              <Link href={`/admin/devices?farm=${farm.id}`}>ดูอุปกรณ์</Link>
+              <span className="admin-item-row__links"><Link href={`/admin/farms/${farm.id}`}>ดูข้อมูลสวน</Link><Link href={`/admin/devices?farm=${farm.id}`}>ดูอุปกรณ์</Link></span>
             </div>
             <div className="admin-item-row__end">
               <span className={`registry-status ${farm.status === "ACTIVE" ? "registry-status--active" : "registry-status--off"}`}>{farm.status === "ACTIVE" ? "ใช้งานอยู่" : "ปิดแล้ว"}</span>

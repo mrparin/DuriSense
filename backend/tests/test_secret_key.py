@@ -1,16 +1,17 @@
-"""What is different on a server: its own secret key, and a name that it may share with other web sites."""
+"""What the owner of a server does with commands or settings: the secret key, the address of the administrator, the path."""
 from pydantic import ValidationError
 import pyotp
 import pytest
+from sqlalchemy import select
 
-from app.cli import change_secret_key
+from app.cli import change_admin_email, change_secret_key
 from app.core.config import Settings, get_settings
 from app.core.security import encrypt_secret, hash_password
 from app.db.session import SessionLocal
-from app.domains.identity.models import AccountStatus, ActivationMethod, RoleCode, User
-from app.domains.identity.service import ensure_roles
+from app.domains.identity.models import AccountStatus, ActivationMethod, AuditLog, EmailOutbox, RoleCode, User
+from app.domains.identity.service import ensure_roles, issue_token
 from app.main import app
-from tests.test_auth import login
+from tests.test_auth import REGISTRATION, login, register_and_activate
 
 OLD_KEY = "the-key-of-the-computer-at-home-0123456789"
 
@@ -45,6 +46,46 @@ async def test_a_wrong_old_key_changes_nothing(client):
         await change_secret_key("some-other-key-that-was-never-in-use-at-all")
     await change_secret_key(OLD_KEY)
     assert (await login(client, "admin@example.com", "AdminStrong123", pyotp.TOTP(secret).now())).status_code == 200
+
+
+async def test_the_administrator_gets_another_address(client):
+    secret = pyotp.random_base32()
+    await add_admin(secret)
+    await change_secret_key(OLD_KEY)
+    assert (await login(client, "admin@example.com", "AdminStrong123", pyotp.TOTP(secret).now())).status_code == 200
+    async with SessionLocal() as db:
+        user = await db.scalar(select(User).where(User.email == "admin@example.com"))
+        link = await issue_token(db, user, "RESET_PASSWORD", 30, get_settings())
+        await db.commit()
+
+    await change_admin_email(" Admin@Example.com", "Boss@Example.org ")
+    assert (await client.get("/api/v1/auth/session")).status_code == 401
+    reset = await client.post("/api/v1/auth/password/reset", json={"token": link, "password": "SomethingElse123", "password_confirmation": "SomethingElse123"})
+    assert reset.status_code == 400, reset.text
+    assert (await login(client, "admin@example.com", "AdminStrong123", pyotp.TOTP(secret).now())).status_code == 401
+    async with SessionLocal() as db:
+        assert (await db.scalars(select(EmailOutbox.recipient).where(EmailOutbox.template == "email_changed"))).all() == ["boss@example.org"]
+        assert await db.scalar(select(AuditLog.id).where(AuditLog.action == "identity.email_changed"))
+    assert (await login(client, "boss@example.org", "AdminStrong123", pyotp.TOTP(secret).now())).status_code == 200
+
+
+async def test_an_address_that_cannot_be_used_changes_nothing(client, monkeypatch):
+    await add_admin(pyotp.random_base32())
+    await register_and_activate(client)
+    member = REGISTRATION["email"]
+    for old, new, reason in (
+        ("admin@example.com", "not-an-address", "not an e-mail address"),
+        ("admin@example.com", member, "already exists"),
+        (member, "new@example.org", "no administrator"),
+        ("nobody@example.com", "new@example.org", "no administrator"),
+    ):
+        with pytest.raises(SystemExit, match=reason):
+            await change_admin_email(old, new)
+    monkeypatch.setattr(get_settings(), "admin_email", "admin@example.com")
+    with pytest.raises(SystemExit, match="DURISENSE_ADMIN_EMAIL"):
+        await change_admin_email("admin@example.com", "new@example.org")
+    async with SessionLocal() as db:
+        assert set(await db.scalars(select(User.email))) == {"admin@example.com", member}
 
 
 @pytest.mark.parametrize("key", [

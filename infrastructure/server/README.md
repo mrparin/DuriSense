@@ -93,6 +93,14 @@ docker compose ps
 docker compose exec api python -m app.cli create-admin --email admin@example.com
 ```
 
+ใช้อีเมลที่รับเมลได้จริง ไม่เช่นนั้นจะตั้งรหัสผ่านใหม่เองไม่ได้และไม่ได้รับเมลแจ้งเหตุ ถ้าจะเปลี่ยนภายหลัง:
+
+```bash
+docker compose exec api python -m app.cli change-admin-email --from admin@example.com --to admin@example.ac.th
+```
+
+รหัสผ่านและรหัส 6 หลักยังเป็นของเดิม แต่ต้องเข้าสู่ระบบใหม่ ระบบจะส่งเมลไปที่อยู่ใหม่หนึ่งฉบับ ให้ดูว่าได้รับ
+
 เปิดหน้าเว็บ เข้าสู่ระบบด้วยบัญชีนี้ แล้วตรวจว่าระบบเดิมยังทำงานครบ:
 
 ```bash

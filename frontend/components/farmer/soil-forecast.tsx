@@ -1,9 +1,9 @@
 "use client";
 
 import { CheckCircle2, Clock3, Droplets, DropletOff, Flower2, Leaf, LoaderCircle, TriangleAlert, WifiOff } from "lucide-react";
-import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import { OwnerLink } from "./owner-link";
 import { GROWTH_STAGES, type GrowthStage } from "@/lib/growth-stages";
 
 type Expected = { at: string; value: number; low: number; high: number };
@@ -249,8 +249,8 @@ function WaterNumbers({ watering, stage }: { watering: NonNullable<SensorForecas
         <dd>{give !== null ? litresText(give) : "ยังไม่รู้"}</dd>
         <dd>
           {needs !== null && give !== null
-            ? <>ต้นหนึ่งใช้ราว {litresText(needs)} เผื่อน้ำสูญเสียอีก {Math.round((give / needs - 1) * 100)}%{!stage && <> · <Link href="/farms">ระบุระยะของต้น</Link></>}</>
-            : <Link href="/farms">กรอกความกว้างของพุ่มใบ</Link>}
+            ? <>ต้นหนึ่งใช้ราว {litresText(needs)} เผื่อน้ำสูญเสียอีก {Math.round((give / needs - 1) * 100)}%{!stage && <> · <OwnerLink href="/farms" otherwise="ยังไม่ได้ระบุระยะของต้น">ระบุระยะของต้น</OwnerLink></>}</>
+            : <OwnerLink href="/farms" otherwise="ยังไม่ได้กรอกความกว้างของพุ่มใบ">กรอกความกว้างของพุ่มใบ</OwnerLink>}
         </dd>
       </div>
       <div>
@@ -258,16 +258,16 @@ function WaterNumbers({ watering, stage }: { watering: NonNullable<SensorForecas
         <dd>{should !== null ? durationText(should) : "ยังไม่รู้"}</dd>
         <dd>
           {should === null || every === null
-            ? <Link href="/farms">{missing}</Link>
+            ? <OwnerLink href="/farms" otherwise={`ยังไม่ได้${missing}`}>{missing}</OwnerLink>
             : should > 24 * 60
-              ? <Link href="/farms">ตรวจตัวเลขของหัวจ่ายน้ำอีกครั้ง</Link>
+              ? <OwnerLink href="/farms" otherwise="ตัวเลขของหัวจ่ายน้ำอาจไม่ถูกต้อง">ตรวจตัวเลขของหัวจ่ายน้ำอีกครั้ง</OwnerLink>
               : `ถ้าให้น้ำ${everyText(every)}${minutes !== null ? ` · ตอนนี้ตั้งไว้ ${minutes} นาที` : ""}`}
         </dd>
       </div>
       <div>
         <dt>น้ำที่หัวจ่ายให้ต่อครั้ง</dt>
         <dd>{litres !== null ? litresText(litres) : "ยังไม่รู้"}</dd>
-        <dd>{litres !== null ? `ต่อต้น เมื่อเปิด ${minutes} นาที${days !== null ? ` · ${daysText(days)}` : ""}` : <Link href="/farms">กรอกสเปกหัวจ่ายน้ำและเวลาที่เปิด</Link>}</dd>
+        <dd>{litres !== null ? `ต่อต้น เมื่อเปิด ${minutes} นาที${days !== null ? ` · ${daysText(days)}` : ""}` : <OwnerLink href="/farms" otherwise="ยังไม่ได้กรอกสเปกหัวจ่ายน้ำและเวลาที่เปิด">กรอกสเปกหัวจ่ายน้ำและเวลาที่เปิด</OwnerLink>}</dd>
       </div>
     </dl>
   );
@@ -344,7 +344,7 @@ function reasonFor(sensor: SensorForecast): string {
 
 function StageAdvice({ sensor }: { sensor: SensorForecast }) {
   const { advice, stage_days_from: from } = sensor;
-  const change = <Link href="/farms">เปลี่ยนระยะของต้น</Link>;
+  const change = <OwnerLink href="/farms" otherwise="เจ้าของสวนเปลี่ยนระยะของต้น">เปลี่ยนระยะของต้น</OwnerLink>;
   const days = from ? daysSince(from) : null;
   switch (advice) {
     case "WITHHELD": return <span>{days !== null && (days > 0 ? `กักโศกมา ${days} วันแล้ว ` : "เริ่มนับวันนี้ ")}ปกติงดน้ำ 10-14 วัน ถ้าดินเปียก ระบบจะเริ่มนับใหม่ เมื่อครบ 10 วันจะเตือนให้ดูใบ</span>;
@@ -408,12 +408,12 @@ function SensorCard({ sensor, acidity, airNow, airHours }: { sensor: SensorForec
           </span>
           <StageAdvice sensor={sensor} />
           {byStage && sensor.pump_schedules_on > 0 && (
-            <span><strong>แปลงนี้ยังเปิดใช้เวลาปั๊มอยู่ {sensor.pump_schedules_on} รายการ</strong> ปั๊มจะเปิดเองตามเวลา ถ้าเป็นปั๊มให้น้ำ <Link href="/relays">ปิดเวลานั้นก่อน</Link></span>
+            <span><strong>แปลงนี้ยังเปิดใช้เวลาปั๊มอยู่ {sensor.pump_schedules_on} รายการ</strong> ปั๊มจะเปิดเองตามเวลา ถ้าเป็นปั๊มให้น้ำ <OwnerLink href="/relays" otherwise="เจ้าของสวนควรปิดเวลานั้นก่อน">ปิดเวลานั้นก่อน</OwnerLink></span>
           )}
           {airReason && <span>{airReason}</span>}
           {howLong && <span>{howLong}</span>}
           {sensor.auto_watering && sensor.advice === "WATER_NOW"
-            ? <span>แปลงนี้ให้ระบบสั่งปั๊มเอง <Link href="/relays">ดูว่าให้น้ำแล้วหรือยัง</Link></span>
+            ? <span>แปลงนี้ให้ระบบสั่งปั๊มเอง <OwnerLink href="/relays">ดูว่าให้น้ำแล้วหรือยัง</OwnerLink></span>
             : (sensor.advice === "WATER_NOW" || sensor.advice === "FIRST_WATERING") && <span>ตรวจดินจริงก่อนเปิดน้ำ ระบบไม่ได้สั่งปั๊มให้</span>}
           {sensor.confidence === "LOW" && <span>ที่ผ่านมาพยากรณ์ของเซนเซอร์ตัวนี้ยังไม่แม่น ควรตรวจดินจริงประกอบ</span>}
         </div>
@@ -460,7 +460,7 @@ function SensorCard({ sensor, acidity, airNow, airHours }: { sensor: SensorForec
             {raised && `ปรับจาก ${limitText(sensor.water_below)} เพราะ${AIR_LABELS[sensor.air?.level ?? "HIGH"].name} · `}
             {byStage && "ยังไม่ใช้ในระยะนี้ · "}
             {sensor.water_below_is_default ? "ค่าเริ่มต้นของระบบ " : "ตั้งไว้สำหรับแปลงนี้ "}
-            <Link href="/farms">{sensor.water_below_is_default ? "ตั้งให้ตรงกับแปลง" : "เปลี่ยน"}</Link>
+            <OwnerLink href="/farms">{sensor.water_below_is_default ? "ตั้งให้ตรงกับแปลง" : "เปลี่ยน"}</OwnerLink>
           </dd>
         </div>
         {sensor.confidence && (
