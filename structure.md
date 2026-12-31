@@ -640,6 +640,10 @@ Production inbound port policy:
 - Safe device command/control หากผ่าน risk assessment แล้ว
 - Optional automation/scheduling ต้องเพิ่ม interlock, maximum runtime, local manual override และ feedback sensor ก่อนเปิดใช้กับปั๊มจริง
 
+### Phase 4: Onboarding และ Access (ร่างแผน)
+
+- **Phase 4A Social Sign-in:** สมัครและเข้าสู่ระบบด้วย LINE, Google และ Facebook การผูกบัญชี และการจัดการข้อมูลส่วนตัวตาม PDPA ([แผน](./docs/phase-4/01-phase-4a-social-sign-in.md))
+
 ## 18. ประเด็นที่เจ้าของโครงการควรตัดสินใจก่อนเริ่มสร้างจริง
 
 1. จำนวนสวน จำนวน node ต่อสวน sampling interval และระยะเวลาเก็บข้อมูลดิบ
