@@ -5,6 +5,7 @@
 # ./setup.sh new NAME coolify   the same, on a server where Coolify has the ports 80 and 443
 # ./setup.sh accounts        gives services without a database account of their own one in .env; the rest stays
 # ./setup.sh google          asks for the client ID and secret of "sign in with Google", and puts them in .env
+# ./setup.sh tmd             asks for the token of the Thai Meteorological Department, and puts it in .env
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -140,6 +141,29 @@ google() {
   echo "Saved in .env. Run docker compose up -d to show the button."
 }
 
+tmd() {
+  [[ -f .env ]] || { echo "there is no .env yet: use ./setup.sh new NAME"; exit 1; }
+  local token answer expires body
+  # Not shown while typing, and never on a command line, where other users of this server could read it.
+  read -rsp "Token (stays invisible): " token; echo
+  token=${token//[[:space:]]/}; token=${token#[Bb]earer}
+  [[ $token =~ ^[A-Za-z0-9._-]{40,}$ ]] || { echo "Nothing was changed: this is not a whole token"; exit 1; }
+  # The weather of tomorrow in Bangkok.
+  answer=$(printf 'header = "authorization: Bearer %s"\n' "$token" | curl -s -o /dev/null -w '%{http_code}' --max-time 20 -H 'accept: application/json' -K - \
+    "https://data.tmd.go.th/nwpapi/v1/forecast/location/daily/at?lat=13.75&lon=100.5&fields=tc_max&duration=1" || true)
+  case $answer in
+    200) echo "TMD accepts this token." ;;
+    401 | 403) echo "Nothing was changed: TMD refuses this token"; exit 1 ;;
+    *) echo "Could not ask TMD whether this is right (answer $answer)." ;;
+  esac
+  # The middle part of the token tells until when it can be used.
+  body=$(cut -d . -f 2 <<< "$token" | tr '_-' '/+'); while (( ${#body} % 4 )); do body+='='; done
+  expires=$(base64 -d <<< "$body" 2> /dev/null | tr -d '\0' | sed -nE 's/.*"exp": *([0-9]{9,11})[^0-9].*/\1/p' || true)
+  [[ -z $expires ]] || echo "It can be used until $(date -d "@$expires" +%F)."
+  put DURISENSE_TMD_TOKEN "$token"
+  echo "Saved in .env. Run docker compose up -d to use it."
+}
+
 new() {
   local domain=${1%%/*} path= port url
   [[ $1 != */* ]] || path=/${1#*/}
@@ -163,5 +187,6 @@ case ${1:-} in
   new) new "${2:-}" "${3:-}" ;;
   accounts) accounts ;;
   google) google ;;
-  *) sed -n '2,7p' "$0"; exit 2 ;;
+  tmd) tmd ;;
+  *) sed -n '2,8p' "$0"; exit 2 ;;
 esac

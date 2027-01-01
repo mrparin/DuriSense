@@ -25,6 +25,7 @@ import { DEVICE_STATUS_LABELS } from "./device-labels";
 import { OtherFarm } from "./owner-link";
 import { SimulatedNotice } from "./simulated-notice";
 import { acidityLevel, SoilForecast } from "./soil-forecast";
+import { WeatherForecast } from "./weather-forecast";
 
 type Farm = { id: string; name: string; simulated: boolean };
 type Plot = { id: string; name: string; water_below_pct: number | null };
@@ -583,6 +584,8 @@ export function TelemetryDashboard({ viewed, about }: { viewed?: Farm; about?: s
               </div>
             )}
           </section>
+
+          <WeatherForecast farmId={farmId} reloads={forecastReloads} />
 
           {/* Section 2: Soil Sensors Health & Multi-Depth Grid */}
           <section className="registry-surface" style={{ padding: "var(--space-5)" }}>

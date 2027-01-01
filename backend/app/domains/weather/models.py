@@ -1,0 +1,44 @@
+import enum
+from datetime import date, datetime
+from uuid import UUID
+
+from sqlalchemy import Date, DateTime, Double, ForeignKey, String, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db.base import Base, IdMixin
+
+
+class Source(str, enum.Enum):
+    TMD = "tmd"
+    OPEN_METEO = "open_meteo"
+
+
+class ForecastPlace(IdMixin, Base):
+    """A sub-district that has a farm. Which farm is not kept here."""
+
+    __tablename__ = "forecast_places"
+    __table_args__ = (UniqueConstraint("province", "district", "subdistrict"),)
+
+    province: Mapped[str] = mapped_column(String(100))
+    district: Mapped[str] = mapped_column(String(100))
+    subdistrict: Mapped[str] = mapped_column(String(100))
+    latitude: Mapped[float] = mapped_column(Double)
+    longitude: Mapped[float] = mapped_column(Double)
+
+
+class WeatherForecast(Base):
+    """What a source said on one day about another. The last answer of every day is kept, to compare with the stations."""
+
+    __tablename__ = "weather_forecasts"
+
+    place_id: Mapped[UUID] = mapped_column(ForeignKey("forecast_places.id", ondelete="CASCADE"), primary_key=True)
+    source: Mapped[str] = mapped_column(String(16), primary_key=True)
+    issued_on: Mapped[date] = mapped_column(Date, primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    condition: Mapped[str | None] = mapped_column(String(16))
+    temp_max_c: Mapped[float | None] = mapped_column(Double)
+    temp_min_c: Mapped[float | None] = mapped_column(Double)
+    rain_mm: Mapped[float | None] = mapped_column(Double)
+    rain_chance_pct: Mapped[float | None] = mapped_column(Double)
+    wind_max_kmh: Mapped[float | None] = mapped_column(Double)

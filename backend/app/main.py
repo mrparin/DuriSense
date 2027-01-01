@@ -8,13 +8,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api import admin, administration, alerts, auth, operations, privacy, registry, reports, research, social, telemetry, tenants
+from app.api import admin, administration, alerts, auth, operations, privacy, registry, reports, research, social, telemetry, tenants, weather
 from app.api.errors import APIError, api_error_handler
 from app.core.config import get_settings
 from app.core.logs import hide_sign_in_codes
 from app.db.session import SessionLocal
 from app.domains.identity.service import bootstrap_admin, ensure_roles
 from app.services.email_delivery import email_worker
+from app.services.weather_forecast import weather_worker
 
 settings = get_settings()
 hide_sign_in_codes()
@@ -26,11 +27,15 @@ async def lifespan(_: FastAPI):
         await ensure_roles(db)
         await db.commit()
         await bootstrap_admin(db, settings)
-    worker = asyncio.create_task(email_worker(settings)) if settings.smtp_host else None
+    workers = []
+    if settings.smtp_host:
+        workers.append(asyncio.create_task(email_worker(settings)))
+    if settings.weather_forecast:
+        workers.append(asyncio.create_task(weather_worker(settings)))
     try:
         yield
     finally:
-        if worker:
+        for worker in workers:
             worker.cancel()
             with suppress(asyncio.CancelledError):
                 await worker
@@ -98,6 +103,7 @@ app.include_router(administration.router, prefix="/api/v1")
 app.include_router(tenants.router, prefix="/api/v1")
 app.include_router(registry.router, prefix="/api/v1")
 app.include_router(telemetry.router, prefix="/api/v1")
+app.include_router(weather.router, prefix="/api/v1")
 app.include_router(operations.router, prefix="/api/v1")
 app.include_router(alerts.router, prefix="/api/v1")
 app.include_router(reports.router, prefix="/api/v1")

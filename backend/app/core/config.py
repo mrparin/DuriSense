@@ -48,6 +48,10 @@ class Settings(BaseSettings):
     # Sign-in with Google. The button is only there when both are filled in.
     google_client_id: str | None = None
     google_client_secret: str | None = None
+    # Forecasts for the sub-districts of the farms. Only the centre of a sub-district is sent to the weather services.
+    weather_forecast: bool = False
+    # Of the Thai Meteorological Department. Without it, forecasts come from Open-Meteo alone.
+    tmd_token: str | None = None
     # Sign-in with a made-up account, for tests. Whoever opens the page can be anyone.
     social_simulated: bool = False
     login_attempts: int = 5
