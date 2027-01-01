@@ -52,7 +52,8 @@ test("it sends exactly what the flow in Node-RED sends, so both may run at the s
 test("values that wait survive a restart and go out in order, once", () => {
   const file = newFile();
   const before = start(file, false);
-  for (const minutes of [30, 20, 10]) before.receive(measurement(minutes));
+  const measurements = [30, 20, 10].map(measurement);
+  for (const message of measurements) before.receive(message);
   assert.equal(before.sent.length, 0);
   assert.equal(waiting(file).length, 6);
 
@@ -67,7 +68,7 @@ test("values that wait survive a restart and go out in order, once", () => {
   // The broker hands out its stored message at every new connection.
   const again = start(file);
   again.connected();
-  again.receive(measurement(10));
+  again.receive(measurements[2]);
   assert.deepEqual(again.sent, []);
 });
 
