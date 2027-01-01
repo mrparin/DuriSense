@@ -13,6 +13,7 @@ type Day = {
   condition: string | null;
   temp_max_c: number | null;
   temp_min_c: number | null;
+  temp_source: "tmd" | "open_meteo";
   rain_mm: number | null;
   rain_chance_pct: number | null;
   wind_max_kmh: number | null;
@@ -97,6 +98,11 @@ function DayCard({ item }: { item: Day }) {
 
 const OpenMeteo = () => <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Weather data by Open-Meteo.com</a>;
 
+function doubtfulDays({ days, source }: Forecast): string {
+  const names = days.filter((item) => item.temp_source !== source).map((item) => dayName(item.day));
+  return names.length === 0 ? "" : `อุณหภูมิของ${names.join(" ")} ใช้ของ Open-Meteo เพราะสองแหล่งบอกต่างกันเกิน 5 องศา`;
+}
+
 /** The weather of the coming days in the sub-district of the farm. */
 export function WeatherForecast({ farmId, reloads }: { farmId: string; reloads: number }) {
   // With the farm it belongs to: another farm must not show it for a moment.
@@ -151,6 +157,7 @@ export function WeatherForecast({ farmId, reloads }: { farmId: string; reloads: 
               ? <>ข้อมูลจาก <a href="https://www.tmd.go.th/" target="_blank" rel="noopener noreferrer">กรมอุตุนิยมวิทยา</a>{forecast.second_source && <> ส่วนโอกาสฝนและลมจาก <OpenMeteo /></>}</>
               : <>ข้อมูลจาก <OpenMeteo /></>}
             {forecast.fetched_at && ` · ได้รับเมื่อ ${new Date(forecast.fetched_at).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`}
+            {doubtfulDays(forecast) && <><br />{doubtfulDays(forecast)}</>}
             <br />เป็นค่าคาดการณ์ของพื้นที่กว้างหลายกิโลเมตร ฝนในสวนจริงอาจต่างไป
           </p>
         </>

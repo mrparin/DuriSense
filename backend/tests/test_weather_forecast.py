@@ -123,8 +123,8 @@ async def test_tmd_leads_and_open_meteo_adds_the_chance_of_rain_and_the_wind(cli
     assert (forecast["status"], forecast["source"], forecast["subdistrict"]) == ("READY", "tmd", "ตะปอน")
     assert [item["day"] for item in forecast["days"]] == [str(services.today + timedelta(days=i)) for i in range(7)]
     assert forecast["days"][0] == {
-        "day": str(services.today), "condition": "RAIN", "temp_max_c": 33.4, "temp_min_c": 24.1, "rain_mm": 12.3, "rain_chance_pct": 0,
-        "wind_max_kmh": 14.4,
+        "day": str(services.today), "condition": "RAIN", "temp_max_c": 33.4, "temp_min_c": 24.1, "temp_source": "tmd", "rain_mm": 12.3,
+        "rain_chance_pct": 0, "wind_max_kmh": 14.4,
     }
     assert forecast["second_source"] == "open_meteo"
     assert [item["rain_chance_pct"] for item in forecast["days"]] == [0, 10, 20, 30, 40, 50, 60]
@@ -186,6 +186,23 @@ async def test_tmd_alone_is_shown_without_a_chance_of_rain(client, settings, ser
     # Its own wind is better than none: 5 m/s.
     assert {(item["rain_chance_pct"], item["wind_max_kmh"]) for item in forecast["days"]} == {(None, 18)}
     assert forecast["second_source"] is None
+
+
+async def test_a_temperature_far_from_that_of_open_meteo_is_not_shown(client, settings, services, now):
+    """Open-Meteo says 22 to 31 degrees on every day."""
+    farm_id = await farm_at(client, **ADDRESS)
+    services.tmd_days = [
+        {"tc_max": high, "tc_min": low, "rain": 7, "cond": 6}
+        for high, low in ((36, 27), (36.1, 24), (41.9, 20.5), (30, 16.9), (25.9, 21), (None, 27.1), (None, None))
+    ]
+    await refresh(settings, services, now)
+    days = (await shown(client, farm_id))["days"]
+    assert [(item["temp_max_c"], item["temp_min_c"], item["temp_source"]) for item in days] == [
+        (36, 27, "tmd"), *[(31, 22, "open_meteo")] * 5, (None, None, "tmd"),
+    ]
+    # The rest of such a day is still that of TMD, and what it said is kept.
+    assert {(item["condition"], item["rain_mm"]) for item in days} == {("RAIN", 7)}
+    assert 41.9 in [row.temp_max_c for row in await stored()]
 
 
 async def test_the_form_of_the_manual_of_tmd_is_read_too(client, settings, services, now):

@@ -12,6 +12,7 @@ class ForecastDay(BaseModel):
     condition: Condition | None
     temp_max_c: float | None
     temp_min_c: float | None
+    temp_source: Source
     rain_mm: float | None
     rain_chance_pct: float | None
     wind_max_kmh: float | None

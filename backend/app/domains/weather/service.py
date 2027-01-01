@@ -29,6 +29,8 @@ RETRY_AFTER = timedelta(minutes=30)
 # An older forecast is not shown: the other source knows better by then.
 TOO_OLD = timedelta(hours=24)
 DAYS_SHOWN = 7
+# TMD once announced 42 degrees for a day in January, where Open-Meteo said 31.
+DOUBTFUL_DIFFERENCE_C = 5
 
 
 def utc(moment: datetime) -> datetime:
@@ -105,6 +107,13 @@ async def refresh_forecasts(
     return renewed
 
 
+def _temperature_from(item: WeatherForecast, other: WeatherForecast) -> WeatherForecast:
+    """The highest and lowest temperature always come from the same source."""
+    pairs = ((item.temp_max_c, other.temp_max_c), (item.temp_min_c, other.temp_min_c))
+    doubtful = any(a is not None and b is not None and abs(a - b) > DOUBTFUL_DIFFERENCE_C for a, b in pairs)
+    return other if doubtful else item
+
+
 async def get_weather_forecast(
     db: AsyncSession, farm_id: UUID, user: User, settings: Settings, now: datetime,
 ) -> WeatherForecastResponse | None:
@@ -141,9 +150,10 @@ async def get_weather_forecast(
         status="READY", **where, source=source, second_source=Source.OPEN_METEO if second else None, fetched_at=utc(days[today].fetched_at),
         days=[
             ForecastDay(
-                day=day, condition=item.condition, temp_max_c=item.temp_max_c, temp_min_c=item.temp_min_c, rain_mm=item.rain_mm,
+                day=day, condition=item.condition, temp_max_c=warmth.temp_max_c, temp_min_c=warmth.temp_min_c, temp_source=warmth.source,
+                rain_mm=item.rain_mm,
                 rain_chance_pct=other.rain_chance_pct, wind_max_kmh=item.wind_max_kmh if other.wind_max_kmh is None else other.wind_max_kmh,
             )
-            for day, item in sorted(days.items()) for other in [second.get(day, item)]
+            for day, item in sorted(days.items()) for other in [second.get(day, item)] for warmth in [_temperature_from(item, other)]
         ],
     )
