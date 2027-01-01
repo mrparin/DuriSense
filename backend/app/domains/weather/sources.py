@@ -99,10 +99,9 @@ async def ask_tmd(client: httpx.AsyncClient, latitude: float, longitude: float, 
         headers={"authorization": f"Bearer {token}", "accept": "application/json"},
     )
     try:
-        items = [
-            (datetime.fromisoformat(item["time"]).date(), item["data"])
-            for item in answer["weather_forecast"]["locations"][0]["forecasts"]
-        ]
+        # The first form is what TMD sends, the second what its manual promises.
+        locations = answer["WeatherForecasts"] if "WeatherForecasts" in answer else answer["weather_forecast"]["locations"]
+        items = [(datetime.fromisoformat(item["time"]).date(), item["data"]) for item in locations[0]["forecasts"]]
         # Metres per second there.
         winds = [_number(data.get("ws10m"), 0, 100) for _, data in items]
         return _usable([

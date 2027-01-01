@@ -133,16 +133,17 @@ async def get_weather_forecast(
     source = next((source for source in Source if today in found.get(source.value, {})), None)
     if source is None:
         return WeatherForecastResponse(status="PREPARING", **where)
-    chances = found.get(Source.OPEN_METEO.value, {})
     days = found[source.value]
+    # TMD gives no chance of rain for a whole day, and its wind is too strong: on 1 January 2027, 1.7 times what seven
+    # airports measured, where Open-Meteo was right. See docs/phase-3/05-phase-3b-weather-forecast.md.
+    second = found.get(Source.OPEN_METEO.value, {}) if source is Source.TMD else {}
     return WeatherForecastResponse(
-        status="READY", **where, source=source, fetched_at=utc(days[today].fetched_at),
+        status="READY", **where, source=source, second_source=Source.OPEN_METEO if second else None, fetched_at=utc(days[today].fetched_at),
         days=[
             ForecastDay(
                 day=day, condition=item.condition, temp_max_c=item.temp_max_c, temp_min_c=item.temp_min_c, rain_mm=item.rain_mm,
-                # TMD gives no chance for a whole day.
-                rain_chance_pct=chances[day].rain_chance_pct if day in chances else None, wind_max_kmh=item.wind_max_kmh,
+                rain_chance_pct=other.rain_chance_pct, wind_max_kmh=item.wind_max_kmh if other.wind_max_kmh is None else other.wind_max_kmh,
             )
-            for day, item in sorted(days.items())
+            for day, item in sorted(days.items()) for other in [second.get(day, item)]
         ],
     )

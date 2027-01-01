@@ -24,6 +24,7 @@ type Forecast = {
   district: string | null;
   subdistrict: string | null;
   source: "tmd" | "open_meteo" | null;
+  second_source: "open_meteo" | null;
   fetched_at: string | null;
   days: Day[];
 };
@@ -147,7 +148,7 @@ export function WeatherForecast({ farmId, reloads }: { farmId: string; reloads: 
           <ol className="weather-forecast__days">{forecast.days.map((item) => <DayCard key={item.day} item={item} />)}</ol>
           <p className="weather-forecast__source">
             {forecast.source === "tmd"
-              ? <>ข้อมูลจาก <a href="https://www.tmd.go.th/" target="_blank" rel="noopener noreferrer">กรมอุตุนิยมวิทยา</a> ส่วนโอกาสฝนจาก <OpenMeteo /></>
+              ? <>ข้อมูลจาก <a href="https://www.tmd.go.th/" target="_blank" rel="noopener noreferrer">กรมอุตุนิยมวิทยา</a>{forecast.second_source && <> ส่วนโอกาสฝนและลมจาก <OpenMeteo /></>}</>
               : <>ข้อมูลจาก <OpenMeteo /></>}
             {forecast.fetched_at && ` · ได้รับเมื่อ ${new Date(forecast.fetched_at).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`}
             <br />เป็นค่าคาดการณ์ของพื้นที่กว้างหลายกิโลเมตร ฝนในสวนจริงอาจต่างไป

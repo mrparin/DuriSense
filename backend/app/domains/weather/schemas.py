@@ -25,5 +25,7 @@ class WeatherForecastResponse(BaseModel):
     # Empty while the forecast is for the centre of the district.
     subdistrict: str | None = None
     source: Source | None = None
+    # Where the chance of rain and the wind come from, when that is another source.
+    second_source: Source | None = None
     fetched_at: datetime | None = None
     days: list[ForecastDay] = []

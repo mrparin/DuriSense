@@ -279,7 +279,7 @@ Continuous aggregate ใช้ตาราง `reading_summaries` แทน เ�
 
 รายละเอียด: [Phase 3B ปริมาณน้ำฝน](./phase-3/04-phase-3b-rainfall.md)
 
-### Phase 3B: Weather Forecast — Complete (local)
+### Phase 3B: Weather Forecast — Complete
 
 - การ์ดพยากรณ์ 7 วันในหน้าอากาศและดิน ใช้กรมอุตุนิยมวิทยาเป็นหลักและ Open-Meteo เสริม
 - เก็บพยากรณ์ทุกวันไว้เทียบกับค่าที่สถานีวัดได้

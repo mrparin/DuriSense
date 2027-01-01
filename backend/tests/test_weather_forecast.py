@@ -48,9 +48,9 @@ class Services:
         return Response(200, json=said if said is not None else self.tmd_answer() if is_tmd else self.open_meteo_answer())
 
     def tmd_answer(self) -> dict:
-        return {"weather_forecast": {"locations": [{"location": {"lat": 1, "lon": 2}, "forecasts": [
+        return {"WeatherForecasts": [{"location": {"lat": 1, "lon": 2}, "forecasts": [
             {"time": f"{self.today + timedelta(days=i)}T00:00:00+07:00", "data": data} for i, data in enumerate(self.tmd_days)
-        ]}]}}
+        ]}]}
 
     def open_meteo_answer(self) -> dict:
         return {"daily": {
@@ -114,7 +114,7 @@ async def stored() -> list[WeatherForecast]:
         return list(await db.scalars(select(WeatherForecast).order_by(WeatherForecast.source, WeatherForecast.issued_on, WeatherForecast.day)))
 
 
-async def test_tmd_leads_and_open_meteo_adds_the_chance_of_rain(client, settings, services, now):
+async def test_tmd_leads_and_open_meteo_adds_the_chance_of_rain_and_the_wind(client, settings, services, now):
     farm_id = await farm_at(client, **ADDRESS)
     assert (await shown(client, farm_id))["status"] == "PREPARING"
     assert await refresh(settings, services, now) == 2
@@ -122,11 +122,11 @@ async def test_tmd_leads_and_open_meteo_adds_the_chance_of_rain(client, settings
     forecast = await shown(client, farm_id)
     assert (forecast["status"], forecast["source"], forecast["subdistrict"]) == ("READY", "tmd", "ตะปอน")
     assert [item["day"] for item in forecast["days"]] == [str(services.today + timedelta(days=i)) for i in range(7)]
-    # Wind of 5 m/s.
     assert forecast["days"][0] == {
         "day": str(services.today), "condition": "RAIN", "temp_max_c": 33.4, "temp_min_c": 24.1, "rain_mm": 12.3, "rain_chance_pct": 0,
-        "wind_max_kmh": 18,
+        "wind_max_kmh": 14.4,
     }
+    assert forecast["second_source"] == "open_meteo"
     assert [item["rain_chance_pct"] for item in forecast["days"]] == [0, 10, 20, 30, 40, 50, 60]
     # The eighth day is kept as well.
     assert len(await stored()) == 16
@@ -151,7 +151,7 @@ async def test_only_the_centre_of_the_sub_district_is_sent(client, settings, ser
 
 @pytest.mark.parametrize(("failure", "reason"), [
     (401, "the token is refused (401)"), (500, "answer 500"), (ConnectTimeout("late"), "no connection (ConnectTimeout)"),
-    ({"weather_forecast": {"locations": []}}, "the answer has another form than expected"), ({}, "the answer has another form than expected"),
+    ({"WeatherForecasts": []}, "the answer has another form than expected"), ({}, "the answer has another form than expected"),
 ])
 async def test_open_meteo_takes_over(client, settings, services, now, caplog, monkeypatch, failure, reason):
     # Alembic switches off the loggers that exist before the migrations.
@@ -162,7 +162,7 @@ async def test_open_meteo_takes_over(client, settings, services, now, caplog, mo
         assert await refresh(settings, services, now) == 1
     assert [record.getMessage() for record in caplog.records] == [f"No forecast from tmd: {reason}"]
     forecast = await shown(client, farm_id)
-    assert (forecast["status"], forecast["source"]) == ("READY", "open_meteo")
+    assert (forecast["status"], forecast["source"], forecast["second_source"]) == ("READY", "open_meteo", None)
     assert [item["condition"] for item in forecast["days"]] == [
         "CLEAR", "PARTLY_CLOUDY", "OVERCAST", "FOG", "LIGHT_RAIN", "HEAVY_RAIN", "THUNDERSTORM",
     ]
@@ -183,11 +183,21 @@ async def test_tmd_alone_is_shown_without_a_chance_of_rain(client, settings, ser
     await refresh(settings, services, now)
     forecast = await shown(client, farm_id)
     assert forecast["source"] == "tmd"
-    assert {item["rain_chance_pct"] for item in forecast["days"]} == {None}
+    # Its own wind is better than none: 5 m/s.
+    assert {(item["rain_chance_pct"], item["wind_max_kmh"]) for item in forecast["days"]} == {(None, 18)}
+    assert forecast["second_source"] is None
+
+
+async def test_the_form_of_the_manual_of_tmd_is_read_too(client, settings, services, now):
+    farm_id = await farm_at(client, **ADDRESS)
+    services.tmd = {"weather_forecast": {"locations": services.tmd_answer()["WeatherForecasts"]}}
+    await refresh(settings, services, now)
+    assert (await shown(client, farm_id))["source"] == "tmd"
 
 
 async def test_values_that_cannot_be_true_are_left_out(client, settings, services, now):
     farm_id = await farm_at(client, **ADDRESS)
+    services.open_meteo = 503
     services.tmd_days = [
         {"tc_max": 999, "tc_min": None, "rain": 0, "ws10m": -1, "cond": 77}, {"tc_max": None, "rain": None}, {"tc_max": 30, "cond": 1},
     ]
