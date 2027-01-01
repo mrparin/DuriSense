@@ -4,10 +4,9 @@ import logging
 from collections.abc import Callable
 from datetime import date, datetime, timedelta, timezone
 from uuid import UUID
-from zoneinfo import ZoneInfo
 
 import httpx
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
@@ -15,20 +14,22 @@ from app.domains.identity.models import User
 from app.domains.registry.access import check_farm_access
 from app.domains.registry.models import Farm, FarmStatus
 
-from .models import ForecastPlace, Source, WeatherForecast
+from .models import ForecastPlace, HourlyForecast, Source, WeatherForecast
 from .places import Place, find_place
-from .schemas import ForecastDay, WeatherForecastResponse
-from .sources import SourceError, ask
+from .schemas import ForecastDay, ForecastHour, NextHours, RainPeriod, WeatherForecastResponse
+from .sources import BANGKOK, SourceError, ask, ask_days, ask_hours
 
 logger = logging.getLogger("durisense-weather")
 
-# The days of both sources are those of Thailand.
-BANGKOK = ZoneInfo("Asia/Bangkok")
 RENEW_AFTER = timedelta(hours=6)
 RETRY_AFTER = timedelta(minutes=30)
 # An older forecast is not shown: the other source knows better by then.
 TOO_OLD = timedelta(hours=24)
 DAYS_SHOWN = 7
+HOURS_SHOWN = 24
+# An hour counts as rainy from either of these on. Less rain than this hardly wets the leaves.
+RAINY_MM = 0.2
+RAINY_CHANCE_PCT = 50
 # TMD once announced 42 degrees for a day in January, where Open-Meteo said 31.
 DOUBTFUL_DIFFERENCE_C = 5
 
@@ -64,54 +65,113 @@ async def _places_of_farms(db: AsyncSession) -> list[ForecastPlace]:
 
 
 async def refresh_forecasts(
-    db: AsyncSession, settings: Settings, now: datetime, retry_at: dict[tuple[UUID, Source], datetime],
+    db: AsyncSession, settings: Settings, now: datetime, retry_at: dict[tuple, datetime],
     client: Callable[[], httpx.AsyncClient],
 ) -> int:
     """Asks for every forecast that is due. `retry_at` remembers between the rounds what failed."""
     sources = [Source.TMD, Source.OPEN_METEO] if settings.tmd_token else [Source.OPEN_METEO]
     places = await _places_of_farms(db)
     newest = {
-        (place_id, source): utc(fetched_at) for place_id, source, fetched_at in await db.execute(
-            select(WeatherForecast.place_id, WeatherForecast.source, func.max(WeatherForecast.fetched_at))
-            .where(WeatherForecast.issued_on >= day_in_thailand(now) - timedelta(days=1))
-            .group_by(WeatherForecast.place_id, WeatherForecast.source)
+        (kind, place_id, source): utc(fetched_at)
+        for kind, table, recent in (
+            (ask_days, WeatherForecast, WeatherForecast.issued_on >= day_in_thailand(now) - timedelta(days=1)), (ask_hours, HourlyForecast, true()),
+        )
+        for place_id, source, fetched_at in await db.execute(
+            select(table.place_id, table.source, func.max(table.fetched_at)).where(recent).group_by(table.place_id, table.source)
         )
     }
     due = [
-        (place, source) for place in places for source in sources
-        if newest.get((place.id, source.value), datetime.min.replace(tzinfo=timezone.utc)) <= now - RENEW_AFTER
-        and retry_at.get((place.id, source), now) <= now
+        (kind, place, source) for place in places for source in sources for kind in (ask_days, ask_hours)
+        if newest.get((kind, place.id, source.value), datetime.min.replace(tzinfo=timezone.utc)) <= now - RENEW_AFTER
+        and retry_at.get((kind, place.id, source), now) <= now
     ]
     if not due:
         return 0
     today = day_in_thailand(now)
     renewed = 0
     async with client() as web:
-        for place, source in due:
+        for kind, place, source in due:
             try:
-                days = await ask(source, web, place.latitude, place.longitude, today, settings.tmd_token)
+                items = await ask(kind, source, web, place.latitude, place.longitude, now, settings.tmd_token)
             except SourceError as exc:
-                retry_at[place.id, source] = now + RETRY_AFTER
-                logger.warning("No forecast from %s: %s", source.value, exc)
+                retry_at[kind, place.id, source] = now + RETRY_AFTER
+                logger.warning("No forecast by the %s from %s: %s", "day" if kind is ask_days else "hour", source.value, exc)
                 continue
-            retry_at.pop((place.id, source), None)
-            await db.execute(delete(WeatherForecast).where(
-                WeatherForecast.place_id == place.id, WeatherForecast.source == source.value, WeatherForecast.issued_on == today,
-            ))
-            db.add_all(
-                WeatherForecast(place_id=place.id, source=source.value, issued_on=today, fetched_at=now, **item._asdict())
-                for item in {item.day: item for item in days}.values()
-            )
+            retry_at.pop((kind, place.id, source), None)
+            of = {"place_id": place.id, "source": source.value}
+            if kind is ask_days:
+                await db.execute(delete(WeatherForecast).filter_by(**of, issued_on=today))
+                db.add_all(
+                    WeatherForecast(**of, issued_on=today, fetched_at=now, **item._asdict())
+                    for item in {item.day: item for item in items}.values()
+                )
+            else:
+                await db.execute(delete(HourlyForecast).filter_by(**of))
+                db.add_all(
+                    HourlyForecast(**of, fetched_at=now, **item._asdict()) for item in {item.starts_at: item for item in items}.values()
+                )
             await db.commit()
             renewed += 1
     return renewed
 
 
+def _far_apart(a: float | None, b: float | None) -> bool:
+    return a is not None and b is not None and abs(a - b) > DOUBTFUL_DIFFERENCE_C
+
+
 def _temperature_from(item: WeatherForecast, other: WeatherForecast) -> WeatherForecast:
     """The highest and lowest temperature always come from the same source."""
-    pairs = ((item.temp_max_c, other.temp_max_c), (item.temp_min_c, other.temp_min_c))
-    doubtful = any(a is not None and b is not None and abs(a - b) > DOUBTFUL_DIFFERENCE_C for a, b in pairs)
-    return other if doubtful else item
+    return other if _far_apart(item.temp_max_c, other.temp_max_c) or _far_apart(item.temp_min_c, other.temp_min_c) else item
+
+
+def rain_periods(hours: list[ForecastHour]) -> list[RainPeriod]:
+    """When rain is to be expected. One dry hour does not end a period."""
+    rainy = [
+        hour for hour in hours if (hour.rain_mm or 0) >= RAINY_MM or (hour.rain_chance_pct or 0) >= RAINY_CHANCE_PCT
+    ]
+    groups: list[list[ForecastHour]] = []
+    for hour in rainy:
+        if groups and hour.starts_at - groups[-1][-1].starts_at <= timedelta(hours=2):
+            groups[-1].append(hour)
+        else:
+            groups.append([hour])
+    periods = []
+    for group in groups:
+        start, end = group[0].starts_at, group[-1].starts_at + timedelta(hours=1)
+        amount = sum(hour.rain_mm or 0 for hour in hours if start <= hour.starts_at < end)
+        chance = max((hour.rain_chance_pct for hour in group if hour.rain_chance_pct is not None), default=None)
+        periods.append(RainPeriod(
+            starts_at=start, ends_at=end, rain_mm=amount, rain_chance_pct=chance,
+            likely=amount >= RAINY_MM and (chance or 0) >= RAINY_CHANCE_PCT,
+        ))
+    return periods
+
+
+async def _next_hours(db: AsyncSession, place_id: UUID, now: datetime) -> NextHours | None:
+    start = now.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    found: dict[str, dict[datetime, HourlyForecast]] = {}
+    for item in await db.scalars(select(HourlyForecast).where(
+        HourlyForecast.place_id == place_id, HourlyForecast.fetched_at > now - TOO_OLD,
+        HourlyForecast.starts_at >= start, HourlyForecast.starts_at < start + timedelta(hours=HOURS_SHOWN),
+    )):
+        found.setdefault(item.source, {})[utc(item.starts_at)] = item
+    source = next((source for source in Source if start in found.get(source.value, {})), None)
+    if source is None:
+        return None
+    # As for the days: the chance of rain and the wind are those of Open-Meteo.
+    second = found.get(Source.OPEN_METEO.value, {}) if source is Source.TMD else {}
+    hours = []
+    for at, item in sorted(found[source.value].items()):
+        other = second.get(at, item)
+        warmth = other if _far_apart(item.temp_c, other.temp_c) else item
+        hours.append(ForecastHour(
+            starts_at=at, condition=item.condition, temp_c=warmth.temp_c, temp_source=warmth.source, rain_mm=item.rain_mm,
+            rain_chance_pct=other.rain_chance_pct, wind_kmh=item.wind_kmh if other.wind_kmh is None else other.wind_kmh,
+        ))
+    return NextHours(
+        source=source, second_source=Source.OPEN_METEO if second else None, fetched_at=utc(found[source.value][start].fetched_at),
+        rain=rain_periods(hours), hours=hours,
+    )
 
 
 async def get_weather_forecast(
@@ -156,4 +216,5 @@ async def get_weather_forecast(
             )
             for day, item in sorted(days.items()) for other in [second.get(day, item)] for warmth in [_temperature_from(item, other)]
         ],
+        next_hours=await _next_hours(db, row.id, now),
     )

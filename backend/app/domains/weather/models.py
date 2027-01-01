@@ -42,3 +42,19 @@ class WeatherForecast(Base):
     rain_mm: Mapped[float | None] = mapped_column(Double)
     rain_chance_pct: Mapped[float | None] = mapped_column(Double)
     wind_max_kmh: Mapped[float | None] = mapped_column(Double)
+
+
+class HourlyForecast(Base):
+    """What a source says about the coming hours. Only its last answer is kept."""
+
+    __tablename__ = "hourly_forecasts"
+
+    place_id: Mapped[UUID] = mapped_column(ForeignKey("forecast_places.id", ondelete="CASCADE"), primary_key=True)
+    source: Mapped[str] = mapped_column(String(16), primary_key=True)
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    condition: Mapped[str | None] = mapped_column(String(16))
+    temp_c: Mapped[float | None] = mapped_column(Double)
+    rain_mm: Mapped[float | None] = mapped_column(Double)
+    rain_chance_pct: Mapped[float | None] = mapped_column(Double)
+    wind_kmh: Mapped[float | None] = mapped_column(Double)

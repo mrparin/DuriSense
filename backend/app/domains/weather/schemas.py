@@ -18,6 +18,33 @@ class ForecastDay(BaseModel):
     wind_max_kmh: float | None
 
 
+class ForecastHour(BaseModel):
+    starts_at: datetime
+    condition: Condition | None
+    temp_c: float | None
+    temp_source: Source
+    rain_mm: float | None
+    rain_chance_pct: float | None
+    wind_kmh: float | None
+
+
+class RainPeriod(BaseModel):
+    starts_at: datetime
+    ends_at: datetime
+    rain_mm: float
+    rain_chance_pct: float | None
+    # Both the amount and the chance speak for rain.
+    likely: bool
+
+
+class NextHours(BaseModel):
+    source: Source
+    second_source: Source | None
+    fetched_at: datetime
+    rain: list[RainPeriod]
+    hours: list[ForecastHour]
+
+
 class WeatherForecastResponse(BaseModel):
     # PREPARING: no forecast has come in yet, or none for a day. NO_ADDRESS: the district of the farm is not known.
     status: Literal["OFF", "NO_ADDRESS", "PREPARING", "READY"]
@@ -30,3 +57,5 @@ class WeatherForecastResponse(BaseModel):
     second_source: Source | None = None
     fetched_at: datetime | None = None
     days: list[ForecastDay] = []
+    # The next 24 hours.
+    next_hours: NextHours | None = None

@@ -1,12 +1,11 @@
 "use client";
 
-import {
-  CalendarDays, Cloud, CloudDrizzle, CloudFog, CloudLightning, CloudRain, CloudRainWind, CloudSun, Cloudy, LoaderCircle, type LucideIcon,
-  Snowflake, Sun, ThermometerSnowflake, ThermometerSun, Umbrella, Wind,
-} from "lucide-react";
+import { CalendarDays, Cloud, CloudRain, LoaderCircle, Umbrella, Wind } from "lucide-react";
 import { useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import { NextHours, type NextHoursForecast } from "./next-hours";
 import { OwnerLink } from "./owner-link";
+import { rainText, SKIES } from "./weather-skies";
 
 type Day = {
   day: string;
@@ -28,27 +27,10 @@ type Forecast = {
   second_source: "open_meteo" | null;
   fetched_at: string | null;
   days: Day[];
-};
-
-const SKIES: Record<string, { label: string; icon: LucideIcon; tone: "sun" | "cloud" | "rain" | "storm" }> = {
-  CLEAR: { label: "แจ่มใส", icon: Sun, tone: "sun" },
-  PARTLY_CLOUDY: { label: "มีเมฆบางส่วน", icon: CloudSun, tone: "sun" },
-  MOSTLY_CLOUDY: { label: "เมฆเป็นส่วนมาก", icon: Cloud, tone: "cloud" },
-  OVERCAST: { label: "มีเมฆมาก", icon: Cloudy, tone: "cloud" },
-  FOG: { label: "มีหมอก", icon: CloudFog, tone: "cloud" },
-  LIGHT_RAIN: { label: "ฝนเล็กน้อย", icon: CloudDrizzle, tone: "rain" },
-  RAIN: { label: "ฝนปานกลาง", icon: CloudRain, tone: "rain" },
-  HEAVY_RAIN: { label: "ฝนหนัก", icon: CloudRainWind, tone: "storm" },
-  THUNDERSTORM: { label: "ฝนฟ้าคะนอง", icon: CloudLightning, tone: "storm" },
-  VERY_COLD: { label: "หนาวจัด", icon: Snowflake, tone: "cloud" },
-  COLD: { label: "หนาว", icon: ThermometerSnowflake, tone: "cloud" },
-  COOL: { label: "อากาศเย็น", icon: ThermometerSnowflake, tone: "cloud" },
-  VERY_HOT: { label: "ร้อนจัด", icon: ThermometerSun, tone: "sun" },
+  next_hours: NextHoursForecast | null;
 };
 
 const RELOAD_MS = 30 * 60_000;
-
-const rainText = (mm: number) => `${mm >= 10 || Number.isInteger(mm) ? Math.round(mm) : mm.toFixed(1)}\u00a0มม.`;
 
 // A day has no time zone: read and written as UTC it stays the same day everywhere.
 const dayText = (day: string, options: Intl.DateTimeFormatOptions) =>
@@ -130,7 +112,7 @@ export function WeatherForecast({ farmId, reloads }: { farmId: string; reloads: 
       <div className="weather-forecast__heading">
         <CalendarDays aria-hidden="true" />
         <div>
-          <h2 id="weather-forecast-title">พยากรณ์อากาศ 7 วันข้างหน้า</h2>
+          <h2 id="weather-forecast-title">พยากรณ์อากาศ</h2>
           <p>{where ? `บริเวณ ${where}` : "ตามตำบลที่ตั้งของสวน"}</p>
         </div>
       </div>
@@ -150,6 +132,8 @@ export function WeatherForecast({ farmId, reloads }: { farmId: string; reloads: 
 
       {forecast?.status === "READY" && (
         <>
+          {forecast.next_hours && <NextHours forecast={forecast.next_hours} />}
+          <h3 className="weather-forecast__part">7 วันข้างหน้า</h3>
           <p className="weather-forecast__summary">{rainAhead(forecast.days)}</p>
           <ol className="weather-forecast__days">{forecast.days.map((item) => <DayCard key={item.day} item={item} />)}</ol>
           <p className="weather-forecast__source">
@@ -157,6 +141,9 @@ export function WeatherForecast({ farmId, reloads }: { farmId: string; reloads: 
               ? <>ข้อมูลจาก <a href="https://www.tmd.go.th/" target="_blank" rel="noopener noreferrer">กรมอุตุนิยมวิทยา</a>{forecast.second_source && <> ส่วนโอกาสฝนและลมจาก <OpenMeteo /></>}</>
               : <>ข้อมูลจาก <OpenMeteo /></>}
             {forecast.fetched_at && ` · ได้รับเมื่อ ${new Date(forecast.fetched_at).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`}
+            {forecast.next_hours && forecast.next_hours.source !== forecast.source && (
+              <><br />รายชั่วโมงใช้ของ{forecast.next_hours.source === "tmd" ? "กรมอุตุนิยมวิทยา" : " Open-Meteo"}</>
+            )}
             {doubtfulDays(forecast) && <><br />{doubtfulDays(forecast)}</>}
             <br />เป็นค่าคาดการณ์ของพื้นที่กว้างหลายกิโลเมตร ฝนในสวนจริงอาจต่างไป
           </p>
