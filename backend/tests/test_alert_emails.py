@@ -239,7 +239,7 @@ async def test_matters_for_information_come_by_mail_only_on_request(client, cloc
     assert subject == f"ดูใบ ({farm['name']})" and "/alerts?tab=settings" in body
 
 
-async def test_rule_decides_whether_its_alerts_are_sent(client, ingestor):  # noqa: F811
+async def test_rule_decides_whether_its_alerts_are_sent(client, ingestor, clock):  # noqa: F811
     farm, headers = await set_up_farm(client)
     await send_round()
     site = await add_station(client, headers, farm, "Dry", "A")
