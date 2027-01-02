@@ -16,6 +16,7 @@ type Day = {
   rain_mm: number | null;
   rain_chance_pct: number | null;
   wind_max_kmh: number | null;
+  gust_max_kmh: number | null;
 };
 
 type Forecast = {
@@ -72,7 +73,10 @@ function DayCard({ item }: { item: Day }) {
       <dl>
         <div><dt><CloudRain aria-hidden="true" />ฝน</dt><dd>{item.rain_mm === null ? "-" : rainText(item.rain_mm)}</dd></div>
         <div><dt><Umbrella aria-hidden="true" />โอกาสฝน</dt><dd>{item.rain_chance_pct === null ? "-" : `${Math.round(item.rain_chance_pct)}%`}</dd></div>
-        <div><dt><Wind aria-hidden="true" />ลมแรงสุด</dt><dd>{item.wind_max_kmh === null ? "-" : `${Math.round(item.wind_max_kmh)} กม./ชม.`}</dd></div>
+        <div><dt><Wind aria-hidden="true" />ลมแรงสุด</dt><dd>
+          {item.wind_max_kmh === null ? "-" : `${Math.round(item.wind_max_kmh)} กม./ชม.`}
+          {item.gust_max_kmh !== null && <small>กระโชก {Math.round(item.gust_max_kmh)}</small>}
+        </dd></div>
       </dl>
     </li>
   );

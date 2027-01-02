@@ -21,6 +21,7 @@ import { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { farmLabel, farmToOpen, rememberFarm } from "@/lib/farms";
 import { ALERT_SEVERITY_LABELS, ALERT_STATE_LABELS } from "./alert-labels";
+import { WeatherWarnings } from "./weather-warnings";
 
 type Farm = { id: string; name: string; simulated: boolean };
 
@@ -431,7 +432,7 @@ export function AlertsManager() {
             </h1>
           </div>
           <p style={{ color: "#6b7280", margin: "0.25rem 0 0 0", fontSize: "0.95rem" }}>
-            แจ้งให้ทราบเมื่อถึงเวลาให้น้ำ อากาศหรือดินในแปลงผิดปกติ สถานีขาดการติดต่อ หรือปั๊มและวาล์วไม่เปิดตามเวลาที่ตั้งไว้
+            แจ้งให้ทราบเมื่อถึงเวลาให้น้ำ คาดว่าจะมีฝนหนักหรือลมแรง อากาศหรือดินในแปลงผิดปกติ สถานีขาดการติดต่อ หรือปั๊มและวาล์วไม่เปิดตามเวลาที่ตั้งไว้
           </p>
         </div>
 
@@ -766,6 +767,7 @@ export function AlertsManager() {
       ) : activeTab === "rules" ? (
         /* ==================== TAB 2: ALERT RULES MANAGER ==================== */
         <div>
+          <WeatherWarnings farmId={farmId} />
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
             <h2 style={{ fontSize: "1.15rem", fontWeight: 700, color: "#111827", margin: 0 }}>
               เงื่อนไขแจ้งเตือนทั้งหมด ({rules.length})
@@ -943,7 +945,7 @@ export function AlertsManager() {
                     onChange={(e) => setPreference({ ...preference, email_enabled: e.target.checked })}
                     style={{ width: "18px", height: "18px" }}
                   />
-                  <span><strong>แจ้งทางอีเมล</strong> ส่งไปยังอีเมลที่ใช้เข้าสู่ระบบ เฉพาะเงื่อนไขที่เลือกให้แจ้งทางอีเมล และเมื่อปั๊มหรือวาล์วไม่เปิดตามเวลา</span>
+                  <span><strong>แจ้งทางอีเมล</strong> ส่งไปยังอีเมลที่ใช้เข้าสู่ระบบ สำหรับเงื่อนไขที่เลือกให้แจ้งทางอีเมล คำเตือนฝนหนักและลมแรง และเรื่องอื่นที่ระบบตรวจให้เอง เช่น ถึงเวลาให้น้ำ หรือปั๊มไม่เปิดตามเวลา</span>
                 </label>
               </div>
 

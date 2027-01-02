@@ -39,6 +39,9 @@ class Services:
         # By the hour from now on. What is not told is a dry hour.
         self.tmd_rain: dict[int, float] = {}
         self.chances: dict[int, int] = {}
+        self.open_meteo_rain = [0.4] * 8
+        self.gusts = [28.8] * 8
+        self.hour_gusts: dict[int, float] = {}
 
     def client(self) -> AsyncClient:
         return AsyncClient(transport=MockTransport(self.answer))
@@ -64,8 +67,9 @@ class Services:
         return {"daily": {
             "time": [str(self.today + timedelta(days=i)) for i in range(8)],
             "weather_code": [0, 2, 3, 45, 61, 65, 95, 71],
-            "temperature_2m_max": [31.0] * 8, "temperature_2m_min": [22.0] * 8, "precipitation_sum": [0.4] * 8,
+            "temperature_2m_max": [31.0] * 8, "temperature_2m_min": [22.0] * 8, "precipitation_sum": self.open_meteo_rain,
             "precipitation_probability_max": [0, 10, 20, 30, 40, 50, 60, None], "wind_speed_10m_max": [14.4] * 8,
+            "wind_gusts_10m_max": self.gusts,
         }}
 
     def tmd_hours(self) -> dict:
@@ -82,6 +86,7 @@ class Services:
             "time": [(self.hour + timedelta(hours=i)).strftime("%Y-%m-%dT%H:%M") for i in range(49)],
             "weather_code": [2] * 49, "temperature_2m": [29.0] * 49, "precipitation": [1.5 if i == 1 else 0 for i in range(49)],
             "precipitation_probability": [self.chances.get(i - 1, 5) for i in range(49)], "wind_speed_10m": [float(i) for i in range(49)],
+            "wind_gusts_10m": [self.hour_gusts.get(i - 1, 20) for i in range(49)],
         }}
 
     def hosts(self) -> list[str]:
@@ -148,7 +153,7 @@ async def test_tmd_leads_and_open_meteo_adds_the_chance_of_rain_and_the_wind(cli
     assert [item["day"] for item in forecast["days"]] == [str(services.today + timedelta(days=i)) for i in range(7)]
     assert forecast["days"][0] == {
         "day": str(services.today), "condition": "RAIN", "temp_max_c": 33.4, "temp_min_c": 24.1, "temp_source": "tmd", "rain_mm": 12.3,
-        "rain_chance_pct": 0, "wind_max_kmh": 14.4,
+        "rain_chance_pct": 0, "wind_max_kmh": 14.4, "gust_max_kmh": 28.8,
     }
     assert forecast["second_source"] == "open_meteo"
     assert [item["rain_chance_pct"] for item in forecast["days"]] == [0, 10, 20, 30, 40, 50, 60]

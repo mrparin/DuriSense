@@ -32,7 +32,7 @@ docker compose logs api --since 24h < /dev/null | grep "No forecast"
 | `no connection` หรือ `answer 5xx` | บริการนั้นหรืออินเทอร์เน็ตมีปัญหา | รอ ถ้านานเกินหนึ่งวันให้ตรวจอินเทอร์เน็ตของ server |
 | `the answer has another form than expected` | บริการเปลี่ยนรูปแบบคำตอบ | ต้องแก้โค้ดใน `backend/app/domains/weather/sources.py` |
 
-ปิดการ์ดและหยุดถามบริการทั้งสองได้ด้วย `DURISENSE_WEATHER_FORECAST=false` ใน `.env`
+ปิดการ์ด การเตือนล่วงหน้า และหยุดถามบริการทั้งสองได้ด้วย `DURISENSE_WEATHER_FORECAST=false` ใน `.env`
 
 ## 4. เงื่อนไขของบริการ
 

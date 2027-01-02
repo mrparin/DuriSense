@@ -42,6 +42,7 @@ class WeatherForecast(Base):
     rain_mm: Mapped[float | None] = mapped_column(Double)
     rain_chance_pct: Mapped[float | None] = mapped_column(Double)
     wind_max_kmh: Mapped[float | None] = mapped_column(Double)
+    gust_max_kmh: Mapped[float | None] = mapped_column(Double)
 
 
 class HourlyForecast(Base):
@@ -58,3 +59,4 @@ class HourlyForecast(Base):
     rain_mm: Mapped[float | None] = mapped_column(Double)
     rain_chance_pct: Mapped[float | None] = mapped_column(Double)
     wind_kmh: Mapped[float | None] = mapped_column(Double)
+    gust_kmh: Mapped[float | None] = mapped_column(Double)

@@ -1,8 +1,8 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import enum
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, DateTime, Enum, Float, ForeignKey, Index, Integer, JSON, String, Text, text
+from sqlalchemy import Boolean, Date, DateTime, Enum, Float, ForeignKey, Index, Integer, JSON, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -85,7 +85,7 @@ class AlertEvent(Base):
     tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
     farm_id: Mapped[UUID] = mapped_column(ForeignKey("farms.id", ondelete="CASCADE"), nullable=False, index=True)
     # What raised the alert: a rule set by the user, a planned relay run that did not switch on, a relay
-    # channel that is not confirmed off, the advice on watering a plot, or a device itself.
+    # channel that is not confirmed off, the advice on watering a plot, a device itself, or the weather forecast.
     rule_id: Mapped[UUID | None] = mapped_column(ForeignKey("alert_rules.id", ondelete="CASCADE"), nullable=True, index=True)
     relay_schedule_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("relay_schedules.id", ondelete="SET NULL"), nullable=True, index=True
@@ -95,6 +95,9 @@ class AlertEvent(Base):
     )
     watering_notice: Mapped[str | None] = mapped_column(String(24))  # see telemetry/watering_alerts.py and auto_watering.py
     device_notice: Mapped[str | None] = mapped_column(String(24))  # see telemetry/battery_alerts.py
+    weather_notice: Mapped[str | None] = mapped_column(String(24))  # see weather/warnings.py
+    # The day that a weather alert is about.
+    notice_day: Mapped[date | None] = mapped_column(Date)
     station_id: Mapped[UUID | None] = mapped_column(ForeignKey("devices.id", ondelete="SET NULL"), nullable=True, index=True)
     # Device that measured the value: a soil sensor, or the station itself.
     source_device_id: Mapped[UUID | None] = mapped_column(ForeignKey("devices.id", ondelete="SET NULL"), nullable=True, index=True)

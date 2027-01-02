@@ -39,11 +39,15 @@ def utc(moment: datetime) -> datetime:
     return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
 
 
+def full_hour(now: datetime) -> datetime:
+    return now.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
+
+
 def day_in_thailand(now: datetime) -> date:
     return now.astimezone(BANGKOK).date()
 
 
-async def _row_of(db: AsyncSession, place: Place) -> ForecastPlace | None:
+async def row_of(db: AsyncSession, place: Place) -> ForecastPlace | None:
     return await db.scalar(select(ForecastPlace).where(
         ForecastPlace.province == place.province, ForecastPlace.district == place.district, ForecastPlace.subdistrict == place.subdistrict,
     ))
@@ -55,7 +59,7 @@ async def _places_of_farms(db: AsyncSession) -> list[ForecastPlace]:
     )
     rows = []
     for place in sorted({place for address in addresses if (place := find_place(*address))}):
-        row = await _row_of(db, place)
+        row = await row_of(db, place)
         if row is None:
             row = ForecastPlace(**place._asdict())
             db.add(row)
@@ -115,6 +119,31 @@ async def refresh_forecasts(
     return renewed
 
 
+async def days_by_source(db: AsyncSession, place_id: UUID, now: datetime, count: int) -> dict[str, dict[date, WeatherForecast]]:
+    """By source, the newest answer about today and the days after it."""
+    today = day_in_thailand(now)
+    found: dict[str, dict[date, WeatherForecast]] = {}
+    for item in await db.scalars(
+        select(WeatherForecast).where(
+            WeatherForecast.place_id == place_id, WeatherForecast.fetched_at > now - TOO_OLD,
+            WeatherForecast.day >= today, WeatherForecast.day < today + timedelta(days=count),
+        ).order_by(WeatherForecast.issued_on)
+    ):
+        found.setdefault(item.source, {})[item.day] = item
+    return found
+
+
+async def hours_by_source(db: AsyncSession, place_id: UUID, now: datetime, until: datetime) -> dict[str, dict[datetime, HourlyForecast]]:
+    """By source, the hours from the one that is running now."""
+    found: dict[str, dict[datetime, HourlyForecast]] = {}
+    for item in await db.scalars(select(HourlyForecast).where(
+        HourlyForecast.place_id == place_id, HourlyForecast.fetched_at > now - TOO_OLD,
+        HourlyForecast.starts_at >= full_hour(now), HourlyForecast.starts_at < until.astimezone(timezone.utc),
+    )):
+        found.setdefault(item.source, {})[utc(item.starts_at)] = item
+    return found
+
+
 def _far_apart(a: float | None, b: float | None) -> bool:
     return a is not None and b is not None and abs(a - b) > DOUBTFUL_DIFFERENCE_C
 
@@ -124,7 +153,7 @@ def _temperature_from(item: WeatherForecast, other: WeatherForecast) -> WeatherF
     return other if _far_apart(item.temp_max_c, other.temp_max_c) or _far_apart(item.temp_min_c, other.temp_min_c) else item
 
 
-def rain_periods(hours: list[ForecastHour]) -> list[RainPeriod]:
+def rain_periods(hours: list[ForecastHour] | list[HourlyForecast]) -> list[RainPeriod]:
     """When rain is to be expected. One dry hour does not end a period."""
     rainy = [
         hour for hour in hours if (hour.rain_mm or 0) >= RAINY_MM or (hour.rain_chance_pct or 0) >= RAINY_CHANCE_PCT
@@ -137,8 +166,8 @@ def rain_periods(hours: list[ForecastHour]) -> list[RainPeriod]:
             groups.append([hour])
     periods = []
     for group in groups:
-        start, end = group[0].starts_at, group[-1].starts_at + timedelta(hours=1)
-        amount = sum(hour.rain_mm or 0 for hour in hours if start <= hour.starts_at < end)
+        start, end = utc(group[0].starts_at), utc(group[-1].starts_at) + timedelta(hours=1)
+        amount = sum(hour.rain_mm or 0 for hour in hours if start <= utc(hour.starts_at) < end)
         chance = max((hour.rain_chance_pct for hour in group if hour.rain_chance_pct is not None), default=None)
         periods.append(RainPeriod(
             starts_at=start, ends_at=end, rain_mm=amount, rain_chance_pct=chance,
@@ -148,13 +177,8 @@ def rain_periods(hours: list[ForecastHour]) -> list[RainPeriod]:
 
 
 async def _next_hours(db: AsyncSession, place_id: UUID, now: datetime) -> NextHours | None:
-    start = now.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
-    found: dict[str, dict[datetime, HourlyForecast]] = {}
-    for item in await db.scalars(select(HourlyForecast).where(
-        HourlyForecast.place_id == place_id, HourlyForecast.fetched_at > now - TOO_OLD,
-        HourlyForecast.starts_at >= start, HourlyForecast.starts_at < start + timedelta(hours=HOURS_SHOWN),
-    )):
-        found.setdefault(item.source, {})[utc(item.starts_at)] = item
+    start = full_hour(now)
+    found = await hours_by_source(db, place_id, now, start + timedelta(hours=HOURS_SHOWN))
     source = next((source for source in Source if start in found.get(source.value, {})), None)
     if source is None:
         return None
@@ -187,18 +211,9 @@ async def get_weather_forecast(
         return WeatherForecastResponse(status="NO_ADDRESS")
     where = {"province": place.province, "district": place.district, "subdistrict": place.subdistrict}
 
-    row = await _row_of(db, place)
+    row = await row_of(db, place)
     today = day_in_thailand(now)
-    # By source, the newest answer about every day.
-    found: dict[str, dict[date, WeatherForecast]] = {}
-    if row is not None:
-        for item in await db.scalars(
-            select(WeatherForecast).where(
-                WeatherForecast.place_id == row.id, WeatherForecast.fetched_at > now - TOO_OLD,
-                WeatherForecast.day >= today, WeatherForecast.day < today + timedelta(days=DAYS_SHOWN),
-            ).order_by(WeatherForecast.issued_on)
-        ):
-            found.setdefault(item.source, {})[item.day] = item
+    found = await days_by_source(db, row.id, now, DAYS_SHOWN) if row else {}
     source = next((source for source in Source if today in found.get(source.value, {})), None)
     if source is None:
         return WeatherForecastResponse(status="PREPARING", **where)
@@ -213,6 +228,7 @@ async def get_weather_forecast(
                 day=day, condition=item.condition, temp_max_c=warmth.temp_max_c, temp_min_c=warmth.temp_min_c, temp_source=warmth.source,
                 rain_mm=item.rain_mm,
                 rain_chance_pct=other.rain_chance_pct, wind_max_kmh=item.wind_max_kmh if other.wind_max_kmh is None else other.wind_max_kmh,
+                gust_max_kmh=other.gust_max_kmh,
             )
             for day, item in sorted(days.items()) for other in [second.get(day, item)] for warmth in [_temperature_from(item, other)]
         ],

@@ -2,7 +2,7 @@ import enum
 from datetime import date, datetime
 from uuid import UUID
 
-from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, Enum, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, Enum, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, IdMixin, TimestampMixin
@@ -57,6 +57,9 @@ class Farm(IdMixin, TimestampMixin, Base):
     district: Mapped[str | None] = mapped_column(String(100))
     subdistrict: Mapped[str | None] = mapped_column(String(100))
     status: Mapped[FarmStatus] = mapped_column(Enum(FarmStatus, native_enum=False), default=FarmStatus.ACTIVE, index=True)
+    # Whether its people are told of heavy rain and strong wind in the forecast, see weather/warnings.py.
+    warn_heavy_rain: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    warn_strong_wind: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
 
     plots: Mapped[list["Plot"]] = relationship(back_populates="farm", lazy="selectin")
 

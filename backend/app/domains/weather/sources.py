@@ -62,6 +62,8 @@ class DayForecast(NamedTuple):
     rain_mm: float | None
     rain_chance_pct: float | None
     wind_max_kmh: float | None
+    # Only Open-Meteo gives gusts.
+    gust_max_kmh: float | None = None
 
 
 class HourForecast(NamedTuple):
@@ -71,6 +73,7 @@ class HourForecast(NamedTuple):
     rain_mm: float | None
     rain_chance_pct: float | None
     wind_kmh: float | None
+    gust_kmh: float | None = None
 
 
 def http_client() -> httpx.AsyncClient:
@@ -141,14 +144,15 @@ async def ask_days(
         ]
     names = (
         "weather_code", "temperature_2m_max", "temperature_2m_min", "precipitation_sum", "precipitation_probability_max",
-        "wind_speed_10m_max",
+        "wind_speed_10m_max", "wind_gusts_10m_max",
     )
     return [
         DayForecast(
             day=date.fromisoformat(day), condition=WMO_CONDITIONS.get(code), temp_max_c=_celsius(high), temp_min_c=_celsius(low),
             rain_mm=_millimetres(rain), rain_chance_pct=_number(chance, 0, 100), wind_max_kmh=_number(wind, 0, 360),
+            gust_max_kmh=_number(gust, 0, 500),
         )
-        for day, code, high, low, rain, chance, wind in await _ask_open_meteo(
+        for day, code, high, low, rain, chance, wind, gust in await _ask_open_meteo(
             client, "daily", names, latitude=latitude, longitude=longitude, forecast_days=DAYS,
         )
     ]
@@ -157,7 +161,7 @@ async def ask_days(
 async def ask_hours(
     source: Source, client: httpx.AsyncClient, latitude: float, longitude: float, now: datetime, token: str | None,
 ) -> list[HourForecast]:
-    """Rain is that of the hour that begins at `starts_at`, whichever way the source counts."""
+    """Rain and gusts are those of the hour that begins at `starts_at`, whichever way the source counts."""
     if source is Source.TMD:
         # Its rain of a day is the sum of what it calls 00:00 to 23:00, so it names an hour after its beginning.
         here = now.astimezone(BANGKOK)
@@ -171,15 +175,16 @@ async def ask_hours(
                 hour=here.hour, duration=HOURS,
             )
         ]
-    names = ("weather_code", "temperature_2m", "precipitation", "precipitation_probability", "wind_speed_10m")
+    names = ("weather_code", "temperature_2m", "precipitation", "precipitation_probability", "wind_speed_10m", "wind_gusts_10m")
     rows = await _ask_open_meteo(client, "hourly", names, latitude=latitude, longitude=longitude, forecast_hours=HOURS + 1)
-    # It gives the rain of the hour before the time it names.
+    # It gives the rain and the gusts of the hour before the time it names.
     return [
         HourForecast(
             starts_at=datetime.fromisoformat(at).replace(tzinfo=BANGKOK).astimezone(timezone.utc), condition=WMO_CONDITIONS.get(code),
             temp_c=_celsius(warmth), rain_mm=_millimetres(rain), rain_chance_pct=_number(chance, 0, 100), wind_kmh=_number(wind, 0, 360),
+            gust_kmh=_number(gust, 0, 500),
         )
-        for (at, code, warmth, _, _, wind), (_, _, _, rain, chance, _) in zip(rows, rows[1:])
+        for (at, code, warmth, _, _, wind, _), (_, _, _, rain, chance, _, gust) in zip(rows, rows[1:])
     ]
 
 

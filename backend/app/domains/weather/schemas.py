@@ -16,6 +16,7 @@ class ForecastDay(BaseModel):
     rain_mm: float | None
     rain_chance_pct: float | None
     wind_max_kmh: float | None
+    gust_max_kmh: float | None
 
 
 class ForecastHour(BaseModel):
@@ -43,6 +44,19 @@ class NextHours(BaseModel):
     fetched_at: datetime
     rain: list[RainPeriod]
     hours: list[ForecastHour]
+
+
+class WeatherWarnings(BaseModel):
+    """Which warnings of the forecast the people of a farm get."""
+
+    heavy_rain: bool
+    strong_wind: bool
+
+
+class WeatherWarningsResponse(WeatherWarnings):
+    # OFF: this system has no forecast. NO_ADDRESS: the district of the farm is not known.
+    status: Literal["OFF", "NO_ADDRESS", "READY"]
+    can_change: bool
 
 
 class WeatherForecastResponse(BaseModel):
