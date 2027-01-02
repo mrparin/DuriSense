@@ -53,6 +53,7 @@ cd durisense/infrastructure/server
 ถ้า server มีอีกชื่อที่ใช้คู่กัน เช่น แบบมีและไม่มี `www` ให้ใส่ชื่อที่สองใน `DURISENSE_OTHER_NAMES`
 
 จากนั้นเปิด `.env` แล้วกรอกบัญชีอีเมลที่ใช้ส่งการแจ้งเตือน (`DURISENSE_SMTP_...`)
+ช่อง `DURISENSE_SMTP_HOST` ต้องเป็นชื่อที่ตรงกับใบรับรองของ server อีเมล เช่น `smtp.example.ac.th` ไม่ใช่หมายเลข IP มิฉะนั้นระบบจะไม่ส่งอีเมล
 ใส่อีเมลสำหรับติดต่อเรื่องข้อมูลส่วนตัวใน `DURISENSE_CONTACT_EMAIL` ด้วย ทุกคนที่เปิดหน้านโยบายจะเห็นอีเมลนี้
 ถ้าจะให้สมาชิกเข้าสู่ระบบด้วย Google หรือ LINE ได้ ทำตาม[คู่มือนี้](../../docs/operations/social-sign-in.md)หลังติดตั้งเสร็จ
 ถ้ามี token ของกรมอุตุนิยมวิทยา ใส่ได้ตาม[คู่มือพยากรณ์อากาศ](../../docs/operations/weather-forecast.md) ถ้าไม่มี การ์ดพยากรณ์จะใช้ Open-Meteo

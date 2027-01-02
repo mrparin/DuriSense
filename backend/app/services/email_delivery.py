@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import smtplib
+import ssl
 from datetime import timedelta
 from email.message import EmailMessage
 from urllib.parse import quote
@@ -97,7 +98,8 @@ def send_smtp(recipient: str, subject: str, body: str, settings: Settings) -> No
     message.set_content(body)
     with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=15) as smtp:
         if settings.smtp_starttls:
-            smtp.starttls()
+            # Checks the certificate and the name of the server, before it gets the password and the mails.
+            smtp.starttls(context=ssl.create_default_context())
         if settings.smtp_username:
             smtp.login(settings.smtp_username, settings.smtp_password or "")
         smtp.send_message(message)
