@@ -119,6 +119,7 @@ class NotificationPreferenceResponse(BaseModel):
     id: UUID | None = None  # None until the user saves something
     user_id: UUID
     email_enabled: bool = True
+    email_info: bool = False
     in_app_enabled: bool = True
     quiet_hours_start: str | None = None
     quiet_hours_end: str | None = None
@@ -127,6 +128,7 @@ class NotificationPreferenceResponse(BaseModel):
 
 class NotificationPreferenceUpdate(BaseModel):
     email_enabled: bool | None = None
+    email_info: bool | None = None
     in_app_enabled: bool | None = None
     quiet_hours_start: str | None = Field(default=None, pattern=TIME_OF_DAY)
     quiet_hours_end: str | None = Field(default=None, pattern=TIME_OF_DAY)

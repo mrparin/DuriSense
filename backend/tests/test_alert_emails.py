@@ -72,7 +72,7 @@ async def test_alert_is_sent_once_to_active_members_only(client, clock):
     await raise_alert(farm, "เรื่องแรก")
     await raise_alert(farm, "เรื่องที่สอง", at=NOON + timedelta(seconds=1))
     [(_, subject, body)] = await send_round()  # one e-mail, oldest first
-    assert subject == "แจ้งเตือน 2 เรื่องจาก DuriSense"
+    assert subject == f"เรื่องแรก และอีก 1 เรื่อง ({farm['name']})"
     assert body.index("เรื่องแรก") < body.index("เรื่องที่สอง")
 
     async with SessionLocal() as db:  # someone who left the orchard, and someone whose account is suspended
@@ -164,8 +164,79 @@ async def test_quiet_hours_hold_everything_back_for_one_morning_email(client, cl
 
     clock["now"] = evening + timedelta(hours=8, minutes=1)  # 06:00
     [(_, subject, body)] = await send_round()
-    assert subject == "แจ้งเตือน 2 เรื่องจาก DuriSense"
-    assert "กลับมาปกติหรือแก้ไขแล้ว" in body and "ยังไม่มีใครรับเรื่อง" in body
+    # What was over by then is not in it.
+    assert subject == f"ก่อนสว่าง ({farm['name']})"
+    assert "ตอนดึก" not in body and "ยังไม่มีใครรับเรื่อง" in body
+
+
+async def test_other_matters_wait_for_one_mail_every_six_hours(client, clock):
+    farm, _ = await set_up_farm(client)
+    await send_round()
+    name = farm["name"]
+
+    async def after(**time):
+        clock["now"] = NOON + timedelta(**time)
+        return [(subject, body) for _, subject, body in await send_round()]
+
+    await raise_alert(farm, "ลมแรง", AlertSeverity.WARNING)
+    assert [subject for subject, _ in await after()] == [f"ลมแรง ({name})"]
+    gone = await raise_alert(farm, "สถานีเงียบ", AlertSeverity.WARNING)
+    await raise_alert(farm, "แบตอ่อน", AlertSeverity.WARNING)
+    await raise_alert(farm, "ถึงเวลาให้น้ำ", AlertSeverity.WARNING, at=NOON + timedelta(minutes=8))
+    assert await after(hours=5, minutes=59) == []
+    async with SessionLocal() as db:
+        await db.execute(update(AlertEvent).where(AlertEvent.id == gone).values(state=AlertState.RESOLVED))
+        await db.commit()
+    [(subject, body)] = await after(hours=6)
+    assert subject == f"แบตอ่อน และอีก 1 เรื่อง ({name})" and "ถึงเวลาให้น้ำ" in body and "สถานีเงียบ" not in body
+
+    # Something urgent does not wait, comes first, and takes along what would have waited.
+    await raise_alert(farm, "รอรวม", AlertSeverity.WARNING, at=NOON + timedelta(hours=6))
+    await raise_alert(farm, "ปั๊มไม่ปิด", at=NOON + timedelta(hours=7))
+    [(subject, body)] = await after(hours=7)
+    assert subject == f"ปั๊มไม่ปิด และอีก 1 เรื่อง ({name})" and body.index("ปั๊มไม่ปิด") < body.index("รอรวม")
+    await raise_alert(farm, "เรื่องหลังจากนั้น", AlertSeverity.WARNING, at=NOON + timedelta(hours=7))
+    # 20:59 is too early after the last mail, and after 21:00 it is night.
+    for hours in (8.9, 13, 16.9):
+        assert await after(hours=hours) == []
+    assert [subject for subject, _ in await after(hours=17)] == [f"เรื่องหลังจากนั้น ({name})"]  # 5:00
+
+
+async def test_the_same_urgent_matter_is_not_repeated_at_once(client, clock):
+    farm, _ = await set_up_farm(client)
+    await send_round()
+
+    async def again(minutes, title="สถานีขาดการติดต่อ"):
+        """It was over, and begins anew."""
+        clock["now"] = NOON + timedelta(minutes=minutes)
+        async with SessionLocal() as db:
+            await db.execute(update(AlertEvent).values(state=AlertState.RESOLVED))
+            await db.commit()
+        await raise_alert(farm, title, at=clock["now"])
+        return [subject for _, subject, _ in await send_round()]
+
+    assert await again(0) == [f"สถานีขาดการติดต่อ ({farm['name']})"]
+    for minutes in (40, 80, 200):
+        assert await again(minutes) == []
+    assert await again(210, "ปั๊มไม่เปิด") == [f"ปั๊มไม่เปิด ({farm['name']})"]
+    # Still going on after six hours.
+    assert await again(355) == []
+    clock["now"] = NOON + timedelta(minutes=360)
+    assert len(await send_round()) == 1
+
+
+async def test_matters_for_information_come_by_mail_only_on_request(client, clock):
+    farm, headers = await set_up_farm(client)
+    await send_round()
+    await raise_alert(farm, "ไม่มีฝน", AlertSeverity.INFO)
+    assert await send_round() == []
+    assert [item["title"] for item in (await client.get("/api/v1/notifications/inbox")).json()] == ["ไม่มีฝน"]
+    assert (await client.get("/api/v1/notifications/preferences")).json()["email_info"] is False
+    await save_settings(client, headers, email_info=True)
+    assert (await client.get("/api/v1/notifications/preferences")).json()["email_info"] is True
+    await raise_alert(farm, "ดูใบ", AlertSeverity.INFO)
+    [(_, subject, body)] = await send_round()
+    assert subject == f"ดูใบ ({farm['name']})" and "/alerts?tab=settings" in body
 
 
 async def test_rule_decides_whether_its_alerts_are_sent(client, ingestor):  # noqa: F811

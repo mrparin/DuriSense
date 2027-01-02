@@ -7,10 +7,12 @@ export const metadata: Metadata = {
   description: "แจ้งให้ทราบเมื่ออากาศหรือดินในแปลงผิดปกติ สถานีขาดการติดต่อ หรือปั๊มและวาล์วไม่เปิดตามเวลาที่ตั้งไว้",
 };
 
-export default function AlertsPage() {
+export default async function AlertsPage({ searchParams }: { searchParams: Promise<{ tab?: string | string[] }> }) {
+  // The link at the end of every alert e-mail.
+  const { tab } = await searchParams;
   return (
     <FarmerShell>
-      <AlertsManager />
+      <AlertsManager firstTab={tab === "settings" ? "settings" : "events"} />
     </FarmerShell>
   );
 }

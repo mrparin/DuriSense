@@ -2,7 +2,7 @@ from datetime import date, datetime, timezone
 import enum
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, Date, DateTime, Enum, Float, ForeignKey, Index, Integer, JSON, String, Text, text
+from sqlalchemy import Boolean, Date, DateTime, Enum, Float, ForeignKey, Index, Integer, JSON, String, Text, false, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -156,6 +156,8 @@ class NotificationPreference(Base):
     tenant_id: Mapped[UUID | None] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
 
     email_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # Matters that are only for information stay at the bell, unless a person wants them by mail as well.
+    email_info: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
     in_app_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     quiet_hours_start: Mapped[str | None] = mapped_column(String(5), nullable=True)  # e.g. "22:00"
     quiet_hours_end: Mapped[str | None] = mapped_column(String(5), nullable=True)    # e.g. "06:00"

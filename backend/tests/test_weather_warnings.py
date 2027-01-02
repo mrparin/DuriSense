@@ -313,6 +313,7 @@ async def test_closed_farms_and_farms_without_an_address(client, settings, calm,
 async def test_the_owner_gets_it_by_mail_and_at_the_bell(client, settings, calm, now, monkeypatch):  # noqa: F811
     await farm_at(client, **ADDRESS)
     rain_by_day(calm, [0, 50, 0, 0, 0, 0, 0, 0])
+    calm.open_meteo_rain = [0, 50, 0, 0, 0, 0, 0, 0]
     calm.gusts = [0, 70, 0, 0, 0, 0, 0, 0]
     await a_round(settings, calm, now)
     monkeypatch.setattr(emails, "now_utc", lambda: now)
@@ -323,7 +324,7 @@ async def test_the_owner_gets_it_by_mail_and_at_the_bell(client, settings, calm,
     warnings = [body for to, body in sent if "ฝนหนัก" in body]
     assert len(warnings) == 1 and "ลมกระโชกแรง" in warnings[0]
     inbox = (await client.get("/api/v1/notifications/inbox")).json()
-    assert {item["title"].split(" ")[0] for item in inbox} == {"อาจมีฝนหนัก", "คาดว่าจะมีลมกระโชกแรง"}
+    assert {item["title"].split(" ")[0] for item in inbox} == {"คาดว่าจะมีฝนหนัก", "คาดว่าจะมีลมกระโชกแรง"}
 
 
 async def test_the_worker_warns_after_every_round(client, settings, calm, now, monkeypatch):  # noqa: F811

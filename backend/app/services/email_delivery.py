@@ -5,6 +5,7 @@ import smtplib
 import ssl
 from datetime import timedelta
 from email.message import EmailMessage
+from email.utils import formataddr, formatdate, make_msgid, parseaddr
 from urllib.parse import quote
 
 from sqlalchemy import or_, select, update
@@ -81,7 +82,7 @@ def render_email(item: EmailOutbox, settings: Settings) -> tuple[str, str]:
             return payload["subject"], (
                 f"{payload['body']}\n\n"
                 f"ดูรายละเอียดและรับเรื่อง: {app_url}/alerts\n"
-                "ถ้าไม่ต้องการรับอีเมลนี้ เปิดหน้าการแจ้งเตือน แล้วเลือกตั้งค่าการแจ้งเตือน"
+                f"เลือกเรื่องและเวลาที่จะรับอีเมล หรือปิดอีเมลแจ้งเตือน: {app_url}/alerts?tab=settings"
             )
         case "operations":
             return payload["subject"], f"{payload['body']}\n\nดูสถานะ: {app_url}/admin/telemetry"
@@ -92,7 +93,11 @@ def send_smtp(recipient: str, subject: str, body: str, settings: Settings) -> No
     if not settings.smtp_host or not settings.smtp_from_email:
         raise RuntimeError("SMTP is not configured")
     message = EmailMessage()
-    message["From"] = settings.smtp_from_email
+    # Without a name people see a bare address, and take it for spam.
+    name, address = parseaddr(settings.smtp_from_email)
+    message["From"] = formataddr((name or "DuriSense", address))
+    message["Date"] = formatdate()
+    message["Message-ID"] = make_msgid(domain=address.rpartition("@")[2])
     message["To"] = recipient
     message["Subject"] = subject
     message.set_content(body)

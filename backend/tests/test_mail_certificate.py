@@ -99,6 +99,8 @@ def test_a_known_certificate(tmp_path, monkeypatch):
     server = MailServer(shown, secret)
     send(server)
     assert any(line.startswith("AUTH PLAIN") for line in server.heard) and "secret text" in server.heard
+    assert "From: DuriSense <noreply@example.com>" in server.heard
+    assert any(line.startswith("Message-ID: <") and line.endswith("@example.com>") for line in server.heard)
 
 
 @pytest.mark.parametrize(("name", "is_known", "reason"), [

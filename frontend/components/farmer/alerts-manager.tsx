@@ -82,6 +82,7 @@ type NotificationPreference = {
   id: string | null;
   user_id: string;
   email_enabled: boolean;
+  email_info: boolean;
   in_app_enabled: boolean;
   quiet_hours_start: string | null;
   quiet_hours_end: string | null;
@@ -130,10 +131,12 @@ const OPERATOR_LABELS: Record<string, string> = {
 
 const durationText = (seconds: number) => (seconds % 60 === 0 ? `${seconds / 60} นาที` : `${seconds} วินาที`);
 
-export function AlertsManager() {
+type Tab = "events" | "rules" | "settings";
+
+export function AlertsManager({ firstTab = "events" }: { firstTab?: Tab }) {
   const [farms, setFarms] = useState<Farm[]>([]);
   const [farmId, setFarmId] = useState("");
-  const [activeTab, setActiveTab] = useState<"events" | "rules" | "settings">("events");
+  const [activeTab, setActiveTab] = useState<Tab>(firstTab);
   const [eventFilter, setEventFilter] = useState<"ALL" | AlertState>("ALL");
 
   const [loading, setLoading] = useState(true);
@@ -400,6 +403,7 @@ export function AlertsManager() {
         method: "PUT",
         body: JSON.stringify({
           email_enabled: preference.email_enabled,
+          email_info: preference.email_info,
           in_app_enabled: preference.in_app_enabled,
           quiet_hours_start: preference.quiet_hours_start,
           quiet_hours_end: preference.quiet_hours_end,
@@ -949,6 +953,27 @@ export function AlertsManager() {
                   />
                   <span><strong>แจ้งทางอีเมล</strong> ส่งไปยังอีเมลที่ใช้เข้าสู่ระบบ สำหรับเงื่อนไขที่เลือกให้แจ้งทางอีเมล คำเตือนฝนหนักและลมแรง และเรื่องอื่นที่ระบบตรวจให้เอง เช่น ถึงเวลาให้น้ำ หรือปั๊มไม่เปิดตามเวลา</span>
                 </label>
+
+                {preference.email_enabled && (
+                  <div style={{ paddingLeft: "calc(18px + 0.75rem)", fontSize: "0.9rem", color: "#4b5563" }}>
+                    <ul style={{ margin: "0 0 0.75rem", paddingLeft: "1.1rem", lineHeight: 1.7 }}>
+                      <li><strong>เร่งด่วน</strong> ส่งทันที เรื่องเดิมไม่ส่งซ้ำภายใน 6 ชั่วโมง</li>
+                      <li><strong>ควรระวัง</strong> ส่งรวมกันเป็นฉบับเดียว ห่างกันอย่างน้อย 6 ชั่วโมง ไม่ส่งช่วง 21:00-05:00 น.</li>
+                      <li><strong>แจ้งให้ทราบ</strong> แสดงที่กระดิ่งบนเว็บอย่างเดียว เว้นแต่เลือกด้านล่าง</li>
+                    </ul>
+                    {preference.min_severity === "INFO" && (
+                      <label style={{ display: "flex", alignItems: "center", gap: "0.75rem", cursor: "pointer" }}>
+                        <input
+                          type="checkbox"
+                          checked={preference.email_info}
+                          onChange={(e) => setPreference({ ...preference, email_info: e.target.checked })}
+                          style={{ width: "18px", height: "18px", flexShrink: 0 }}
+                        />
+                        <span>ส่งเรื่องระดับแจ้งให้ทราบทางอีเมลด้วย</span>
+                      </label>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div style={{ borderTop: "1px solid #e5e7eb", paddingTop: "1rem" }}>
@@ -1202,7 +1227,7 @@ export function AlertsManager() {
                       onChange={(e) => setEmailNotify(e.target.checked)}
                       style={{ width: "16px", height: "16px" }}
                     />
-                    <span>แจ้งทางอีเมลด้วย</span>
+                    <span>แจ้งทางอีเมลด้วย{ruleSeverity === "INFO" && <small style={{ display: "block", color: "#6b7280" }}>ระดับนี้ส่งเฉพาะคนที่เลือกรับไว้ในตั้งค่าการแจ้งเตือน</small>}</span>
                   </label>
                 </div>
               </div>

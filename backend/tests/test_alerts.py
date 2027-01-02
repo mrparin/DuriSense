@@ -114,14 +114,14 @@ async def test_notification_settings_are_saved(client, in_organisation):
     settings = {key: value for key, value in shown.json().items() if key not in ("id", "user_id")}
     assert settings == {
         "email_enabled": True, "in_app_enabled": True, "quiet_hours_start": None, "quiet_hours_end": None,
-        "min_severity": "INFO",
+        "min_severity": "INFO", "email_info": False,
     }
     async with SessionLocal() as db:  # looking at the settings does not store any
         assert await db.scalar(select(func.count(NotificationPreference.id))) == 0
 
     for change in (
         {"email_enabled": False, "quiet_hours_start": "22:00", "quiet_hours_end": "05:30", "min_severity": "CRITICAL"},
-        {"in_app_enabled": False},
+        {"in_app_enabled": False, "email_info": True},
         {"quiet_hours_start": None, "quiet_hours_end": None, "min_severity": "WARNING"},
     ):
         settings |= change

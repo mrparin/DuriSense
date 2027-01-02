@@ -59,7 +59,7 @@ export function WeatherWarnings({ farmId }: { farmId: string }) {
   return (
     <section className="registry-surface weather-warnings" aria-labelledby="weather-warnings-title">
       <h2 id="weather-warnings-title">เตือนล่วงหน้าจากพยากรณ์อากาศ</h2>
-      <p>ระบบดูพยากรณ์แล้วแจ้งที่กระดิ่งและอีเมลของทุกคนในสวน แต่ไม่สั่งปั๊มหรือวาล์วจากพยากรณ์</p>
+      <p>ระบบดูพยากรณ์แล้วแจ้งที่กระดิ่งของทุกคนในสวน เรื่องที่ควรระวังขึ้นไปส่งอีเมลด้วย แต่ไม่สั่งปั๊มหรือวาล์วจากพยากรณ์</p>
       {warnings === null && <p role="alert">โหลดการตั้งค่าไม่สำเร็จ กรุณาเปิดหน้านี้ใหม่</p>}
       {warnings?.status === "NO_ADDRESS" && (
         <p className="weather-warnings__address">
