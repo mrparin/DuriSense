@@ -520,7 +520,7 @@ export function TelemetryDashboard({ viewed, about }: { viewed?: Farm; about?: s
               </select>
             </div>
             <div className="page-head__fresh">
-              {telemetry && <span>อัปเดต {loadedText(telemetry.retrieved_at)}</span>}
+              {telemetry && <span>โหลดเมื่อ {loadedText(telemetry.retrieved_at)}</span>}
               <button type="button" aria-label="โหลดข้อมูลใหม่" title="โหลดข้อมูลใหม่ (ระบบโหลดให้เองทุก 10 วินาที)" disabled={reloading} onClick={reload}>
                 <RefreshCw className={reloading ? "is-spinning" : undefined} aria-hidden="true" />
               </button>
@@ -570,14 +570,19 @@ export function TelemetryDashboard({ viewed, about }: { viewed?: Farm; about?: s
               </div>
             ) : filteredStations.map((station) => (
               <div key={station.station_id} className="air-station">
-                <p className="farm-block__about">
+                <div className="air-station__about">
                   <strong>{station.display_name}</strong>
-                  {station.plot_name && ` · ${station.plot_name}`}
-                  {" · "}
-                  <span className={station.status === "ONLINE" ? undefined : "air-station__alarm"}>{DEVICE_STATUS_LABELS[station.status] ?? "ไม่มีข้อมูล"}</span>
-                  {station.battery_pct != null && ` · แบตเตอรี่ ${station.battery_pct}%`}
-                  {station.last_seen && ` · วัดเมื่อ ${loadedText(station.last_seen)}`}
-                </p>
+                  <span className={`registry-status ${station.status === "ONLINE" ? "registry-status--active" : station.status === "NEVER_SEEN" ? "" : "registry-status--off"}`}>
+                    {DEVICE_STATUS_LABELS[station.status] ?? "ไม่มีข้อมูล"}
+                  </span>
+                  <span>
+                    {[
+                      station.plot_name,
+                      station.last_seen && `วัดเมื่อ ${loadedText(station.last_seen)}`,
+                      station.battery_pct != null && `แบตเตอรี่ ${station.battery_pct}%`,
+                    ].filter(Boolean).join(" · ")}
+                  </span>
+                </div>
                 <div className="value-cards">{airCards(station)}</div>
               </div>
             ))}
