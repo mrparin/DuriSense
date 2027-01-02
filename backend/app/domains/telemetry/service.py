@@ -8,6 +8,7 @@ from uuid import UUID
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import Settings
 from app.core.timezones import resolve_tz, utc_offset_seconds
 from app.domains.alerts.models import AlertEvent, AlertRule, AlertSeverity, AlertState
 from app.domains.identity.models import RoleCode, User
@@ -66,9 +67,11 @@ from app.domains.telemetry.schemas import (
     StationTelemetrySummary,
     TimeSeriesPoint,
     TimeSeriesResponse,
+    TmdOverview,
     WateringPlanItem,
 )
-from app.domains.weather import rain_ahead
+from app.domains.weather import rain_ahead, tmd_status
+from app.domains.weather.models import TmdStatus
 
 # A device that sends every ten minutes may miss one message before it needs attention.
 LATE_AFTER = timedelta(minutes=25)
@@ -675,7 +678,7 @@ async def get_device_health(db: AsyncSession, device_id: UUID, user: User) -> De
     )
 
 
-async def get_admin_telemetry_overview(db: AsyncSession, user: User) -> AdminTelemetryOverview | None:
+async def get_admin_telemetry_overview(db: AsyncSession, user: User, settings: Settings) -> AdminTelemetryOverview | None:
     is_admin = any(role.code == RoleCode.ADMIN for role in user.roles)
     if not is_admin:
         return None
@@ -728,6 +731,7 @@ async def get_admin_telemetry_overview(db: AsyncSession, user: User) -> AdminTel
 
     ingestion_rate = round(total_readings_24h / 1440.0, 2)
     backup = await db.get(BackupStatus, STATUS_ROW)
+    tmd = await db.get(TmdStatus, tmd_status.STATUS_ROW)
 
     return AdminTelemetryOverview(
         active_stations_count=active_stations_count,
@@ -742,6 +746,12 @@ async def get_admin_telemetry_overview(db: AsyncSession, user: User) -> AdminTel
             last_test_at=backup.last_test_at if backup else None,
             failing_since=backup.failing_since if backup else None,
             last_error=backup.last_error if backup else None,
+        ),
+        tmd=TmdOverview(
+            state=tmd_status.tmd_state(tmd, settings, now_utc()),
+            expires_at=tmd_status.expiry_of(settings.tmd_token or ""),
+            failing_since=tmd.failing_since if tmd else None,
+            last_error=tmd.last_error if tmd else None,
         ),
     )
 

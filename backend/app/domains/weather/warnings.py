@@ -1,4 +1,4 @@
-"""Alerts about heavy rain and strong wind in the coming days, for the people of a farm. Nothing is switched from here."""
+"""Alerts about heavy rain, strong wind and a week without rain, for the people of a farm. Nothing is switched from here."""
 
 import enum
 from collections.abc import Iterable
@@ -13,6 +13,7 @@ from app.domains.alerts.models import AlertEvent, AlertSeverity, AlertState
 from app.domains.operations.relay_reports import THAI_MONTHS
 from app.domains.registry.models import Farm, FarmStatus
 
+from .dry_spell import DAYS, RAIN_IS_BACK_MM, DrySpell, dry_spell_ahead, rain_was_expected
 from .models import HourlyForecast, Source
 from .places import BANGKOK, find_place
 from .schemas import WeatherWarning
@@ -42,6 +43,11 @@ WEEKDAYS = ("จันทร์", "อังคาร", "พุธ", "พฤห�
 class WeatherNotice(str, enum.Enum):
     HEAVY_RAIN = "HEAVY_RAIN"
     STRONG_WIND = "STRONG_WIND"
+    # About a whole week, so it goes its own way: see _warn_of_dry_spell.
+    DRY_SPELL = "DRY_SPELL"
+
+
+OF_ONE_DAY = (WeatherNotice.HEAVY_RAIN, WeatherNotice.STRONG_WIND)
 
 
 class Outlook(NamedTuple):
@@ -84,7 +90,7 @@ async def _outlooks(db: AsyncSession, place_id: UUID, now: datetime) -> dict[tup
             if (items := [item for at, item in sorted(by_time.items()) if at.astimezone(BANGKOK).date() == day])
             and max(by_time).astimezone(BANGKOK) >= midnight_after(day) - timedelta(hours=1) and (day == today or len(items) == 24)
         }
-        for notice in WeatherNotice:
+        for notice in OF_ONE_DAY:
             is_rain = notice is WeatherNotice.HEAVY_RAIN
             # The wind of TMD is too strong, and it gives no gusts: see docs/phase-3/05-phase-3b-weather-forecast.md.
             whole = {
@@ -159,15 +165,50 @@ async def warnings_ahead(db: AsyncSession, farm_id: UUID, now: datetime) -> list
     ]
 
 
+async def _warn_of_dry_spell(db: AsyncSession, farm: Farm, place_id: UUID, spell: DrySpell, now: datetime, daytime: bool) -> int:
+    """People are told at the beginning. They hear of it again only after rain was in sight."""
+    last = await db.scalar(
+        select(AlertEvent).where(AlertEvent.farm_id == farm.id, AlertEvent.weather_notice == WeatherNotice.DRY_SPELL.value)
+        .order_by(AlertEvent.created_at.desc()).limit(1)
+    )
+    if last and last.state != AlertState.RESOLVED:
+        if (spell.least_rain(last.notice_day) or 0) >= RAIN_IS_BACK_MM:
+            _close(last, "พยากรณ์ล่าสุดคาดว่าจะมีฝนแล้ว", now)
+        return 0
+    if not spell.sources or not daytime:
+        return 0
+    if last and last.resolve_reason != SWITCHED_OFF:
+        told_at = utc(last.created_at)
+        if now - told_at < timedelta(days=DAYS) or not await rain_was_expected(db, place_id, day_in_thailand(told_at)):
+            return 0
+    today = day_in_thailand(now)
+    until = today + timedelta(days=DAYS - 1)
+    first = f"{today.day}" if today.month == until.month else f"{today.day} {THAI_MONTHS[today.month - 1]}"
+    # The names keep their spaces only where another Thai word follows.
+    names = "และ".join(SOURCE_NAMES[source] for source in spell.sources).lstrip()
+    db.add(AlertEvent(
+        tenant_id=farm.tenant_id, farm_id=farm.id, weather_notice=WeatherNotice.DRY_SPELL.value, notice_day=until,
+        severity=AlertSeverity.INFO, state=AlertState.OPEN, created_at=now,
+        title=f"คาดว่าแทบไม่มีฝน 7 วัน ({first}-{until.day} {THAI_MONTHS[until.month - 1]})",
+        message=(
+            f"{names}คาดว่าจะมีฝนไม่ถึงวันละ 1 มม. ตลอด 7 วันนี้ ควรตรวจน้ำในบ่อ ปั๊ม และหัวจ่ายน้ำให้พร้อม "
+            "และดูความชื้นในดินประกอบการให้น้ำ แปลงที่ตั้งใจงดน้ำเพื่อชักนำดอกให้ทำตามแผนเดิม ฝนในสวนจริงอาจต่างจากพยากรณ์"
+        ),
+    ))
+    return 1
+
+
 async def warn_farms(db: AsyncSession, now: datetime) -> int:
     """Opens, updates and closes the weather alerts, one for each farm, kind and day. Returns how many were opened.
 
+    A week without rain is told once, see _warn_of_dry_spell.
     Callers must not run this concurrently, or one day could get two alerts.
     """
     today = day_in_thailand(now)
     daytime = FROM_HOUR <= now.astimezone(BANGKOK).hour < UNTIL_HOUR
     rank = list(AlertSeverity).index
     outlooks: dict[UUID, dict] = {}
+    dry_spells: dict[UUID, DrySpell] = {}
     opened = 0
     for farm in list(await db.scalars(select(Farm).where(Farm.status == FarmStatus.ACTIVE))):
         newest: dict[tuple[WeatherNotice, date], AlertEvent] = {}
@@ -186,10 +227,16 @@ async def warn_farms(db: AsyncSession, now: datetime) -> int:
         row = place and await row_of(db, place)
         if row and row.id not in outlooks:
             outlooks[row.id] = await _outlooks(db, row.id, now)
-        wanted = {WeatherNotice.HEAVY_RAIN: farm.warn_heavy_rain, WeatherNotice.STRONG_WIND: farm.warn_strong_wind}
+            dry_spells[row.id] = await dry_spell_ahead(db, row.id, now)
+        wanted = {
+            WeatherNotice.HEAVY_RAIN: farm.warn_heavy_rain, WeatherNotice.STRONG_WIND: farm.warn_strong_wind,
+            WeatherNotice.DRY_SPELL: farm.warn_dry_spell,
+        }
         for (notice, _), event in newest.items():
             if not wanted[notice] and event.state != AlertState.RESOLVED:
                 _close(event, SWITCHED_OFF, now)
+        if row and farm.warn_dry_spell:
+            opened += await _warn_of_dry_spell(db, farm, row.id, dry_spells[row.id], now, daytime)
 
         for (notice, day), outlook in (outlooks[row.id] if row else {}).items():
             if not wanted[notice]:

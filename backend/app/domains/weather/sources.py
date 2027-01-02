@@ -8,6 +8,7 @@ import httpx
 
 from .models import Condition, Source
 from .places import BANGKOK
+from .tmd_status import REFUSED_ERROR
 
 TMD_URL = "https://data.tmd.go.th/nwpapi/v1/forecast/location"
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
@@ -87,7 +88,7 @@ async def _ask(client: httpx.AsyncClient, url: str, **request) -> dict:
     except httpx.HTTPError as exc:
         raise SourceError(f"no connection ({type(exc).__name__})") from None
     if answer.status_code != 200:
-        raise SourceError("the token is refused (401)" if answer.status_code == 401 else f"answer {answer.status_code}")
+        raise SourceError(REFUSED_ERROR if answer.status_code == 401 else f"answer {answer.status_code}")
     try:
         return answer.json()
     except ValueError:

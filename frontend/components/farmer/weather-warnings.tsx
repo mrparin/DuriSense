@@ -1,11 +1,11 @@
 "use client";
 
-import { CloudRainWind, type LucideIcon, Wind } from "lucide-react";
+import { CloudRainWind, type LucideIcon, Sun, Wind } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
 
-type Kind = "heavy_rain" | "strong_wind";
+type Kind = "heavy_rain" | "strong_wind" | "dry_spell";
 
 type Warnings = Record<Kind, boolean> & {
   status: "OFF" | "NO_ADDRESS" | "READY";
@@ -13,8 +13,9 @@ type Warnings = Record<Kind, boolean> & {
 };
 
 const KINDS: { kind: Kind; icon: LucideIcon; name: string; when: string }[] = [
-  { kind: "heavy_rain", icon: CloudRainWind, name: "ฝนหนัก", when: "เมื่อคาดว่าฝนจะตกเกิน 35 มม. ในหนึ่งวัน" },
-  { kind: "strong_wind", icon: Wind, name: "ลมกระโชกแรง", when: "เมื่อคาดว่าลมจะกระโชกตั้งแต่ 50 กม./ชม. ซึ่งแรงพอให้ต้นไม้ไหวทั้งต้น" },
+  { kind: "heavy_rain", icon: CloudRainWind, name: "ฝนหนัก", when: "เมื่อคาดว่าวันนี้หรืออีก 2 วันข้างหน้าฝนจะตกเกิน 35 มม. ในหนึ่งวัน" },
+  { kind: "strong_wind", icon: Wind, name: "ลมกระโชกแรง", when: "เมื่อคาดว่าวันนี้หรืออีก 2 วันข้างหน้าลมจะกระโชกตั้งแต่ 50 กม./ชม. ซึ่งแรงพอให้ต้นไม้ไหวทั้งต้น" },
+  { kind: "dry_spell", icon: Sun, name: "ไม่มีฝนหลายวัน", when: "เมื่อคาดว่าแทบไม่มีฝนตลอด 7 วันข้างหน้า เตือนครั้งเดียวจนกว่าจะคาดว่ามีฝนอีก" },
 ];
 
 /** Which warnings of the weather forecast the people of a farm get. Nothing where the system has no forecast. */
@@ -43,7 +44,7 @@ export function WeatherWarnings({ farmId }: { farmId: string }) {
     try {
       const saved = await apiFetch<Warnings>(`/farms/${farmId}/weather-warnings`, {
         method: "PUT",
-        body: JSON.stringify({ heavy_rain: warnings.heavy_rain, strong_wind: warnings.strong_wind, [kind]: on }),
+        body: JSON.stringify({ heavy_rain: warnings.heavy_rain, strong_wind: warnings.strong_wind, dry_spell: warnings.dry_spell, [kind]: on }),
       });
       setLoaded((now) => (now?.farmId === farmId ? { farmId, warnings: saved } : now));
       const name = KINDS.find((item) => item.kind === kind)?.name;
@@ -58,7 +59,7 @@ export function WeatherWarnings({ farmId }: { farmId: string }) {
   return (
     <section className="registry-surface weather-warnings" aria-labelledby="weather-warnings-title">
       <h2 id="weather-warnings-title">เตือนล่วงหน้าจากพยากรณ์อากาศ</h2>
-      <p>ดูพยากรณ์ของวันนี้และอีก 2 วันข้างหน้า แล้วแจ้งที่กระดิ่งและอีเมลของทุกคนในสวน ระบบไม่สั่งปั๊มหรือวาล์วจากพยากรณ์</p>
+      <p>ระบบดูพยากรณ์แล้วแจ้งที่กระดิ่งและอีเมลของทุกคนในสวน แต่ไม่สั่งปั๊มหรือวาล์วจากพยากรณ์</p>
       {warnings === null && <p role="alert">โหลดการตั้งค่าไม่สำเร็จ กรุณาเปิดหน้านี้ใหม่</p>}
       {warnings?.status === "NO_ADDRESS" && (
         <p className="weather-warnings__address">

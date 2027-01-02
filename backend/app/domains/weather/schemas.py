@@ -53,13 +53,16 @@ class WeatherWarnings(BaseModel):
 
     heavy_rain: bool
     strong_wind: bool
+    # A page that was open before this existed does not send it, and then it stays as it is.
+    dry_spell: bool | None = None
 
 
 class WeatherWarning(BaseModel):
     """An alert that is not closed yet, about today or a day to come."""
 
     id: UUID
-    kind: Literal["HEAVY_RAIN", "STRONG_WIND"]
+    kind: Literal["HEAVY_RAIN", "STRONG_WIND", "DRY_SPELL"]
+    # For DRY_SPELL the last of its days.
     day: date
     severity: AlertSeverity
     state: AlertState
@@ -68,6 +71,7 @@ class WeatherWarning(BaseModel):
 
 
 class WeatherWarningsResponse(WeatherWarnings):
+    dry_spell: bool
     # OFF: this system has no forecast. NO_ADDRESS: the district of the farm is not known.
     status: Literal["OFF", "NO_ADDRESS", "READY"]
     can_change: bool

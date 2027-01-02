@@ -4,6 +4,7 @@ import {
   AlertOctagon,
   Archive,
   CheckCircle2,
+  CloudSun,
   Cpu,
   Database,
   LoaderCircle,
@@ -32,6 +33,13 @@ type BackupOverview = {
   last_error: string | null;
 };
 
+type TmdOverview = {
+  state: "OFF" | "OK" | "EXPIRING" | "EXPIRED" | "REFUSED" | "FAILING";
+  expires_at: string | null;
+  failing_since: string | null;
+  last_error: string | null;
+};
+
 type AdminOverview = {
   active_stations_count: number;
   online_stations_count: number;
@@ -40,6 +48,7 @@ type AdminOverview = {
   ingestion_rate_per_min: number;
   recent_quarantine_logs: QuarantineLogItem[];
   backup: BackupOverview;
+  tmd: TmdOverview;
 };
 
 const BACKUP_STATES: Record<BackupOverview["state"], { label: string; color: string }> = {
@@ -47,6 +56,14 @@ const BACKUP_STATES: Record<BackupOverview["state"], { label: string; color: str
   WAITING: { label: "กำลังรอผลการตรวจ", color: "var(--ink-600)" },
   FAILING: { label: "สำรองข้อมูลไม่สำเร็จ", color: "#b91c1c" },
   SILENT: { label: "บริการสำรองข้อมูลไม่ทำงาน", color: "#b91c1c" },
+};
+
+const TMD_STATES: Record<Exclude<TmdOverview["state"], "OFF">, { label: string; color: string }> = {
+  OK: { label: "ทำงานปกติ", color: "var(--brand-700)" },
+  EXPIRING: { label: "token ใกล้หมดอายุ", color: "#b45309" },
+  EXPIRED: { label: "token หมดอายุแล้ว", color: "#b91c1c" },
+  REFUSED: { label: "กรมอุตุนิยมวิทยาไม่รับ token", color: "#b91c1c" },
+  FAILING: { label: "ขอพยากรณ์ไม่ได้", color: "#b91c1c" },
 };
 
 const moment = (value: string | null, missing: string) =>
@@ -233,6 +250,31 @@ export default function AdminTelemetryPage() {
               </p>
             )}
           </section>
+
+          {overview.tmd.state !== "OFF" && (
+            <section className="registry-surface" style={{ padding: "var(--space-5)" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "var(--space-3)", marginBottom: "var(--space-3)" }}>
+                <CloudSun style={{ color: TMD_STATES[overview.tmd.state].color, width: 24, height: 24 }} />
+                <div>
+                  <h2 style={{ fontSize: 18, margin: 0 }}>พยากรณ์ของกรมอุตุนิยมวิทยา</h2>
+                  <span style={{ fontSize: 13, fontWeight: 600, color: TMD_STATES[overview.tmd.state].color }}>
+                    {TMD_STATES[overview.tmd.state].label}
+                    {(overview.tmd.state === "REFUSED" || overview.tmd.state === "FAILING") && ` ตั้งแต่ ${moment(overview.tmd.failing_since, "-")}`}
+                  </span>
+                </div>
+              </div>
+              <div style={{ fontSize: 13, color: "var(--ink-800)", background: "var(--canvas-soft)", padding: "var(--space-3) var(--space-4)", borderRadius: "var(--radius-sm)" }}>
+                token ใช้ได้ถึง: <strong>{moment(overview.tmd.expires_at, "token ไม่ได้ระบุไว้")}</strong>
+              </div>
+              {overview.tmd.state !== "OK" && (
+                <p style={{ fontSize: 13, color: "var(--ink-800)", margin: "var(--space-3) 0 0", overflowWrap: "anywhere" }}>
+                  {overview.tmd.state === "FAILING"
+                    ? <>ระบบกำลังลองใหม่ทุก 30 นาที ระหว่างนี้ใช้พยากรณ์ของ Open-Meteo แทน ข้อความจากระบบ: <code>{overview.tmd.last_error}</code></>
+                    : <>ขอ token ใหม่ที่ <a href="https://data.tmd.go.th/nwpapi/doc/" target="_blank" rel="noreferrer">data.tmd.go.th</a> แล้วสั่ง <code>./setup.sh tmd</code> บน server {overview.tmd.state === "EXPIRING" ? "เมื่อหมดอายุแล้วระบบจะ" : "ระหว่างนี้ระบบ"}ใช้พยากรณ์ของ Open-Meteo แทน</>}
+                </p>
+              )}
+            </section>
+          )}
 
           {/* Quarantine Logs Table */}
           <section className="registry-surface" style={{ padding: "var(--space-5)" }}>

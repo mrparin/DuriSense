@@ -57,9 +57,10 @@ class Farm(IdMixin, TimestampMixin, Base):
     district: Mapped[str | None] = mapped_column(String(100))
     subdistrict: Mapped[str | None] = mapped_column(String(100))
     status: Mapped[FarmStatus] = mapped_column(Enum(FarmStatus, native_enum=False), default=FarmStatus.ACTIVE, index=True)
-    # Whether its people are told of heavy rain and strong wind in the forecast, see weather/warnings.py.
+    # What its people are told of from the forecast, see weather/warnings.py.
     warn_heavy_rain: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     warn_strong_wind: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    warn_dry_spell: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
 
     plots: Mapped[list["Plot"]] = relationship(back_populates="farm", lazy="selectin")
 

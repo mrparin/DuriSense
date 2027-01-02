@@ -2,7 +2,7 @@ import enum
 from datetime import date, datetime
 from uuid import UUID
 
-from sqlalchemy import Date, DateTime, Double, ForeignKey, String, UniqueConstraint
+from sqlalchemy import Date, DateTime, Double, ForeignKey, SmallInteger, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, IdMixin
@@ -76,3 +76,17 @@ class HourlyForecast(Base):
     rain_chance_pct: Mapped[float | None] = mapped_column(Double)
     wind_kmh: Mapped[float | None] = mapped_column(Double)
     gust_kmh: Mapped[float | None] = mapped_column(Double)
+
+
+class TmdStatus(Base):
+    """One row: whether the Thai Meteorological Department answers. See tmd_status.py."""
+
+    __tablename__ = "tmd_status"
+
+    id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
+    # Both empty while it answers.
+    failing_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(Text)
+    # The last e-mail about it. Both empty while all is well.
+    alerted_state: Mapped[str | None] = mapped_column(String(16))
+    alerted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

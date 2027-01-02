@@ -35,7 +35,10 @@ def calm(services):  # noqa: F811
 
 
 def rain_by_day(services, amounts):  # noqa: F811
-    services.tmd_days = [{"tc_max": 31, "tc_min": 23, "rain": amount, "cond": 6} for amount in amounts]
+    """With a little rain on the seventh day, so that it is not a dry spell: that is in test_dry_spell.py."""
+    services.tmd_days = [
+        {"tc_max": 31, "tc_min": 23, "rain": amount or (2 if i == 6 else 0), "cond": 6} for i, amount in enumerate(amounts)
+    ]
 
 
 async def a_round(settings, services, now) -> int:  # noqa: F811
@@ -97,7 +100,7 @@ async def test_the_wind_of_tmd_warns_nobody(client, settings, calm, now):  # noq
     """What it says is far more than what airports measure."""
     await farm_at(client, **ADDRESS)
     calm.open_meteo = 503
-    calm.tmd_days = [{"tc_max": 31, "rain": 0, "ws10m": 25}] * 8
+    calm.tmd_days = [{"tc_max": 31, "rain": 2, "ws10m": 25}] * 8
     assert await a_round(settings, calm, now) == 0
 
 
@@ -226,9 +229,9 @@ async def test_switches_of_a_farm(client, settings, calm, now):  # noqa: F811
     rain_by_day(calm, [0, 50, 0, 0, 0, 0, 0, 0])
     calm.gusts = [0, 70, 0, 0, 0, 0, 0, 0]
     headers = await as_user(client, OWNER)
-    assert (await client.get(path)).json() == {"status": "READY", "can_change": True, "heavy_rain": True, "strong_wind": True, "ahead": []}
+    assert (await client.get(path)).json() == {"status": "READY", "can_change": True, "heavy_rain": True, "strong_wind": True, "dry_spell": True, "ahead": []}
     changed = await client.put(path, json={"heavy_rain": True, "strong_wind": False}, headers=headers)
-    assert changed.json() == {"status": "READY", "can_change": True, "heavy_rain": True, "strong_wind": False, "ahead": []}
+    assert changed.json() == {"status": "READY", "can_change": True, "heavy_rain": True, "strong_wind": False, "dry_spell": True, "ahead": []}
     assert await a_round(settings, calm, now) == 1
     await client.put(path, json={"heavy_rain": False, "strong_wind": False}, headers=headers)
     await warn(now + timedelta(minutes=2))
@@ -257,7 +260,7 @@ async def test_who_may_switch(client, settings, now):  # noqa: F811
         await db.execute(update(FarmMembership).where(FarmMembership.user_id == owner).values(role=FarmRole.MEMBER))
         await db.commit()
     headers = await as_user(client, OWNER)
-    assert (await client.get(path)).json() == {"status": "NO_ADDRESS", "can_change": False, "heavy_rain": True, "strong_wind": True, "ahead": []}
+    assert (await client.get(path)).json() == {"status": "NO_ADDRESS", "can_change": False, "heavy_rain": True, "strong_wind": True, "dry_spell": True, "ahead": []}
     assert (await client.put(path, json=body)).status_code == 403
     assert (await client.put(path, json=body, headers=headers)).json()["code"] == "FARM_MANAGER_REQUIRED"
     settings.weather_forecast = False

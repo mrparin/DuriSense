@@ -19,6 +19,7 @@ from .places import find_place
 from .schemas import ForecastDay, ForecastHour, NextHours, WeatherForecastResponse
 from .sources import SourceError, ask, ask_days, ask_hours
 from .stored import day_in_thailand, days_by_source, full_hour, hours_by_source, rain_periods, row_of, utc
+from .tmd_status import remember_tmd
 
 logger = logging.getLogger("durisense-weather")
 
@@ -70,6 +71,7 @@ async def refresh_forecasts(
         return 0
     today = day_in_thailand(now)
     renewed = 0
+    tmd_answered, tmd_error = False, None
     async with client() as web:
         for kind, place, source in due:
             try:
@@ -77,8 +79,11 @@ async def refresh_forecasts(
             except SourceError as exc:
                 retry_at[kind, place.id, source] = now + RETRY_AFTER
                 logger.warning("No forecast by the %s from %s: %s", "day" if kind is ask_days else "hour", source.value, exc)
+                if source is Source.TMD:
+                    tmd_error = str(exc)
                 continue
             retry_at.pop((kind, place.id, source), None)
+            tmd_answered |= source is Source.TMD
             of = {"place_id": place.id, "source": source.value}
             if kind is ask_days:
                 await db.execute(delete(WeatherForecast).filter_by(**of, issued_on=today))
@@ -93,6 +98,7 @@ async def refresh_forecasts(
                 )
             await db.commit()
             renewed += 1
+    await remember_tmd(db, now, tmd_answered, tmd_error)
     return renewed
 
 

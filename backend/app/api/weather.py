@@ -38,6 +38,7 @@ async def _warnings_of(db: AsyncSession, farm: Farm, can_change: bool, settings:
         status = "OFF"
     return WeatherWarningsResponse(
         status=status, can_change=can_change, heavy_rain=farm.warn_heavy_rain, strong_wind=farm.warn_strong_wind,
+        dry_spell=farm.warn_dry_spell,
         ahead=await warnings_ahead(db, farm.id, now_utc()) if status == "READY" else [],
     )
 
@@ -67,9 +68,11 @@ async def change_weather_warnings(
     """Takes effect within some minutes, in the next round of the forecast worker."""
     farm, _ = await farm_access(farm_id, auth.user.id, db, manage=True)
     farm.warn_heavy_rain, farm.warn_strong_wind = payload.heavy_rain, payload.strong_wind
+    if payload.dry_spell is not None:
+        farm.warn_dry_spell = payload.dry_spell
     await audit(
         db, request.state.request_id, "weather.warnings_changed", "farm", farm.id, actor_id=auth.user.id, tenant_id=farm.tenant_id,
-        detail=payload.model_dump(),
+        detail=payload.model_dump(exclude_none=True),
     )
     await db.commit()
     return await _warnings_of(db, farm, True, settings)

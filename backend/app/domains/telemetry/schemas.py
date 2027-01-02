@@ -2,6 +2,8 @@ from datetime import datetime
 from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.domains.weather.tmd_status import TmdState
+
 
 class MetricValue(BaseModel):
     metric_key: str
@@ -329,6 +331,13 @@ class BackupOverview(BaseModel):
     last_error: str | None = None
 
 
+class TmdOverview(BaseModel):
+    state: TmdState
+    expires_at: datetime | None = None
+    failing_since: datetime | None = None
+    last_error: str | None = None
+
+
 class AdminTelemetryOverview(BaseModel):
     active_stations_count: int
     online_stations_count: int
@@ -337,3 +346,4 @@ class AdminTelemetryOverview(BaseModel):
     ingestion_rate_per_min: float
     recent_quarantine_logs: list[QuarantineLogItem] = Field(default_factory=list)
     backup: BackupOverview
+    tmd: TmdOverview

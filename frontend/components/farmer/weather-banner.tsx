@@ -1,13 +1,15 @@
 "use client";
 
-import { CloudRainWind, Wind } from "lucide-react";
+import { CloudRainWind, Sun, Wind } from "lucide-react";
 import { useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { OwnerLink } from "./owner-link";
 
+const ICONS = { HEAVY_RAIN: CloudRainWind, STRONG_WIND: Wind, DRY_SPELL: Sun };
+
 type Warning = {
   id: string;
-  kind: "HEAVY_RAIN" | "STRONG_WIND";
+  kind: keyof typeof ICONS;
   severity: "INFO" | "WARNING" | "CRITICAL";
   state: "OPEN" | "ACKNOWLEDGED";
   title: string;
@@ -16,7 +18,7 @@ type Warning = {
 
 const RELOAD_MS = 5 * 60_000;
 
-/** Heavy rain and strong wind in the coming days, above everything else on the page. Nothing while none is expected. */
+/** Heavy rain, strong wind and a week without rain, above everything else on the page. Nothing while none is expected. */
 export function WeatherBanner({ farmId, reloads }: { farmId: string; reloads: number }) {
   // With the farm it belongs to: another farm must not show it for a moment.
   const [loaded, setLoaded] = useState<{ farmId: string; ahead: Warning[] } | null>(null);
@@ -42,7 +44,7 @@ export function WeatherBanner({ farmId, reloads }: { farmId: string; reloads: nu
       <h2 id="weather-banner-title">เตือนจากพยากรณ์อากาศ</h2>
       <ul>
         {ahead.map((item) => {
-          const Icon = item.kind === "HEAVY_RAIN" ? CloudRainWind : Wind;
+          const Icon = ICONS[item.kind];
           return (
             <li key={item.id}>
               <details open={ahead.length === 1}>

@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import AuthContext, csrf_protected, current_auth, require_admin
 from app.api.errors import APIError
+from app.core.config import Settings, get_settings
 from app.db.session import get_db
 from app.domains.telemetry import service
 from app.domains.telemetry.queries import TooManyReadingsError
@@ -151,8 +152,9 @@ async def check_farm_offline(
 async def get_admin_telemetry_overview(
     db: AsyncSession = Depends(get_db),
     auth: AuthContext = Depends(require_admin),
+    settings: Settings = Depends(get_settings),
 ):
-    result = await service.get_admin_telemetry_overview(db, auth.user)
+    result = await service.get_admin_telemetry_overview(db, auth.user, settings)
     if not result:
         raise APIError(403, "ADMIN_REQUIRED", "Administrator permission is required")
     return result
