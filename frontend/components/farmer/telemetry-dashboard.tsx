@@ -103,7 +103,7 @@ type TimeSeriesData = {
   points: TimeSeriesPoint[];
 };
 
-type ChartData = { farmId: string; chart: string; deviceId: string | null; from: number; to: number; series: TimeSeriesData[] };
+type ChartData = { request: string; farmId: string; chart: string; deviceId: string | null; from: number; to: number; series: TimeSeriesData[] };
 
 // Used by both the card badge and the chart text, and by the watering advice of the API (telemetry/forecast.py).
 // Provisional until a durian specialist confirms it. A plot can have its own lower limit.
@@ -178,7 +178,7 @@ export function TelemetryDashboard({ viewed, about }: { viewed?: Farm; about?: s
   const [timeRange, setTimeRange] = useState<"24h" | "7d" | "30d">("24h");
   const [seriesInterval, setSeriesInterval] = useState<"auto" | "raw" | "5m" | "15m" | "1h" | "1d">("auto");
   const [seriesData, setSeriesData] = useState<ChartData | null>(null);
-  const [seriesError, setSeriesError] = useState("");
+  const [seriesFailure, setSeriesFailure] = useState<{ request: string; message: string } | null>(null);
   const chartRef = useRef<HTMLElement>(null);
 
   const plotsHere = loadedPlots?.farmId === farmId ? loadedPlots.items : null;
@@ -306,6 +306,8 @@ export function TelemetryDashboard({ viewed, about }: { viewed?: Farm; about?: s
     chartRef.current?.scrollIntoView({ block: "start", behavior: "instant" });
   };
 
+  const seriesRequest = [farmId, selectedMetric, chartDeviceId, timeRange, effectiveInterval].join("|");
+
   // Load time series
   useEffect(() => {
     let active = true;
@@ -334,22 +336,24 @@ export function TelemetryDashboard({ viewed, about }: { viewed?: Farm; about?: s
     Promise.all(plotsFor(selectedMetric).flat().map(loadSeries))
       .then((series) => {
         if (!active) return;
-        setSeriesData({ farmId, chart: selectedMetric, deviceId: chartDeviceId, from: fromTime.getTime(), to: now.getTime(), series });
-        setSeriesError("");
+        setSeriesData({ request: seriesRequest, farmId, chart: selectedMetric, deviceId: chartDeviceId, from: fromTime.getTime(), to: now.getTime(), series });
+        setSeriesFailure(null);
       })
       .catch((err) => {
         if (!active) return;
-        setSeriesData(null);
-        setSeriesError(err instanceof ApiError ? err.message : "");
+        // Only a refused request has a reason the grower can act on, such as too long a period.
+        const refused = err instanceof ApiError && err.status < 500;
+        setSeriesFailure({ request: seriesRequest, message: refused ? err.message : "" });
       });
 
     return () => { active = false; };
-  }, [farmId, selectedMetric, chartDeviceId, plotHasNoDevice, timeRange, effectiveInterval, refreshTick]);
+  }, [farmId, selectedMetric, chartDeviceId, plotHasNoDevice, timeRange, effectiveInterval, seriesRequest, refreshTick]);
 
   // Never draw one device's line under another device's name while the next one loads
   const seriesLoading =
-    seriesData !== null
-    && (seriesData.farmId !== farmId || seriesData.chart !== selectedMetric || seriesData.deviceId !== chartDeviceId);
+    seriesData === null
+    || (seriesData.farmId !== farmId || seriesData.chart !== selectedMetric || seriesData.deviceId !== chartDeviceId);
+  const seriesFailed = seriesFailure?.request === seriesRequest ? seriesFailure : null;
 
   const placeHere = selectedPlotId === "all" ? "สวนนี้" : "แปลงนี้";
   const isAirChart = selectedMetric === AIR_CHART.metric;
@@ -846,17 +850,27 @@ export function TelemetryDashboard({ viewed, about }: { viewed?: Farm; about?: s
               <div style={{ height: 200, display: "flex", alignItems: "center", justifyContent: "center", color: "var(--ink-500)" }}>
                 <p>แปลงนี้ยังไม่มี{isSoilMetric ? "เซนเซอร์วัดดิน" : "สถานีตรวจอากาศ"} จึงยังไม่มีกราฟให้แสดง</p>
               </div>
+            ) : seriesFailed && seriesData?.request !== seriesRequest ? (
+              <div role="alert" style={{ minHeight: 200, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "var(--space-3)", textAlign: "center", color: "var(--ink-700)" }}>
+                <CircleAlert aria-hidden="true" style={{ width: 32, height: 32, color: "var(--danger)" }} />
+                <p style={{ margin: 0 }}>
+                  <strong>โหลดกราฟไม่สำเร็จ</strong><br />
+                  {seriesFailed.message || `ไม่ได้แปลว่าไม่มีข้อมูล ${autoRefresh ? "ระบบกำลังลองใหม่ให้เอง" : "ตรวจสัญญาณอินเทอร์เน็ต แล้วลองอีกครั้ง"}`}
+                </p>
+                <button type="button" className="button button--secondary" onClick={reload}>ลองอีกครั้ง</button>
+              </div>
             ) : seriesLoading ? (
               <div style={{ width: "100%", minHeight: 240, aspectRatio: "860 / 295", display: "flex", alignItems: "center", justifyContent: "center" }}>
                 <LoaderCircle className="is-spinning" />
               </div>
-            ) : !seriesData || seriesData.series.every((item) => item.points.length === 0) ? (
+            ) : seriesData.series.every((item) => item.points.length === 0) ? (
               <div style={{ height: 200, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", color: "var(--ink-500)" }}>
                 <LineChart style={{ width: 40, height: 40, opacity: 0.3 }} />
-                <p style={{ marginTop: "var(--space-2)", textAlign: "center" }}>{seriesError || "ไม่มีข้อมูลในช่วงเวลาที่เลือก"}</p>
+                <p style={{ marginTop: "var(--space-2)", textAlign: "center" }}>ไม่มีข้อมูลในช่วงเวลาที่เลือก</p>
               </div>
             ) : (
               <div>
+                {seriesFailed && <p className="soil-forecast__old" role="status">โหลดกราฟใหม่ไม่สำเร็จ ที่เห็นเป็นกราฟเดิม</p>}
                 {isAirChart && (
                   <div style={{ display: "flex", flexWrap: "wrap", gap: "4px var(--space-5)", marginBottom: "var(--space-2)", fontSize: 13, color: "var(--ink-700)" }}>
                     {seriesData.series.map(({ metric_key }) => (
