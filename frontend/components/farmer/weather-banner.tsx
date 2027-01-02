@@ -40,25 +40,22 @@ export function WeatherBanner({ farmId, reloads }: { farmId: string; reloads: nu
   const worst = (["CRITICAL", "WARNING"] as const).find((level) => ahead.some((item) => item.severity === level)) ?? "INFO";
 
   return (
-    <section className={`weather-banner weather-banner--${worst.toLowerCase()}`} aria-labelledby="weather-banner-title">
-      <h2 id="weather-banner-title">เตือนจากพยากรณ์อากาศ</h2>
-      <ul>
-        {ahead.map((item) => {
-          const Icon = ICONS[item.kind];
-          return (
-            <li key={item.id}>
-              <details open={ahead.length === 1}>
-                <summary>
-                  <Icon aria-hidden="true" />
-                  <span>{item.title}{item.state === "ACKNOWLEDGED" && <small> รับทราบแล้ว</small>}</span>
-                </summary>
-                <p>{item.message}</p>
-              </details>
-            </li>
-          );
-        })}
-      </ul>
-      <OwnerLink href="/alerts">ไปที่หน้าการแจ้งเตือน</OwnerLink>
-    </section>
+    <ul className={`weather-banner weather-banner--${worst.toLowerCase()}`} aria-label="เตือนจากพยากรณ์อากาศ">
+      {ahead.map((item) => {
+        const Icon = ICONS[item.kind];
+        return (
+          <li key={item.id}>
+            {/* One line each, so that the watering advice stays on the first screen of a phone. */}
+            <details open={item.severity === "CRITICAL"}>
+              <summary>
+                <Icon aria-hidden="true" />
+                <span>{item.title}{item.state === "ACKNOWLEDGED" && <small> รับทราบแล้ว</small>}</span>
+              </summary>
+              <p>{item.message} <OwnerLink href="/alerts">ไปที่หน้าการแจ้งเตือน</OwnerLink></p>
+            </details>
+          </li>
+        );
+      })}
+    </ul>
   );
 }

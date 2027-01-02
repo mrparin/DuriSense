@@ -85,6 +85,29 @@ export function WateringNow({ plot, canChange, onSaved }: { plot: Plot; canChang
     <div className="watering-now">
       <div className="watering-now__parts">
         <div>
+          <span className="watering-now__label">ควรเปิดน้ำครั้งละ</span>
+          <div className="watering-now__answer" aria-live="polite">
+            <strong>{title}</strong>
+            {canChange && !chosen && use !== null && (use === set
+              ? <span className="watering-now__same">✓ ตรงกับที่ตั้งไว้</span>
+              : (
+                <button
+                  type="button"
+                  className="button button--primary"
+                  disabled={busy}
+                  onClick={() => save(
+                    { watering_minutes: use },
+                    `ตั้งเป็นครั้งละ ${use} นาทีแล้ว ค่านี้ใช้คิดคำแนะนำ ไม่ได้เปลี่ยนเวลาเปิดปิดปั๊ม`,
+                    { watering_minutes: set },
+                  )}
+                >
+                  ใช้ {use} นาที
+                </button>
+              ))}
+          </div>
+          <p>{detail}</p>
+        </div>
+        <div>
           {canChange ? (
             <>
               <label htmlFor={id}>ระยะของต้นตอนนี้</label>
@@ -128,29 +151,6 @@ export function WateringNow({ plot, canChange, onSaved }: { plot: Plot; canChang
             </div>
           )}
           <p id={`${id}-note`}>{note()}</p>
-        </div>
-        <div>
-          <span className="watering-now__label">ควรเปิดน้ำครั้งละ</span>
-          <div className="watering-now__answer" aria-live="polite">
-            <strong>{title}</strong>
-            {canChange && !chosen && use !== null && (use === set
-              ? <span className="watering-now__same">✓ ตรงกับที่ตั้งไว้</span>
-              : (
-                <button
-                  type="button"
-                  className="button button--primary"
-                  disabled={busy}
-                  onClick={() => save(
-                    { watering_minutes: use },
-                    `ตั้งเป็นครั้งละ ${use} นาทีแล้ว ค่านี้ใช้คิดคำแนะนำ ไม่ได้เปลี่ยนเวลาเปิดปิดปั๊ม`,
-                    { watering_minutes: set },
-                  )}
-                >
-                  ใช้ {use} นาที
-                </button>
-              ))}
-          </div>
-          <p>{detail}</p>
         </div>
       </div>
       {saved && (

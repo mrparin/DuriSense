@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  Battery,
   CloudRain,
   CircleAlert,
   CloudSun,
@@ -11,7 +10,6 @@ import {
   Leaf,
   LineChart,
   LoaderCircle,
-  Radio,
   RefreshCw,
   Sliders,
   Sun,
@@ -26,7 +24,8 @@ import { farmLabel, farmToOpen, rememberFarm } from "@/lib/farms";
 import { DEVICE_STATUS_LABELS } from "./device-labels";
 import { OtherFarm } from "./owner-link";
 import { SimulatedNotice } from "./simulated-notice";
-import { acidityLevel, SoilForecast, useSoilForecast } from "./soil-forecast";
+import { acidityLevel, PlotsToday, useSoilForecast } from "./soil-forecast";
+import { ValueCard, type CardNote } from "./value-card";
 import { WeatherBanner } from "./weather-banner";
 import { WeatherForecast } from "./weather-forecast";
 
@@ -153,6 +152,8 @@ const AIR_CHART = {
   desc: "โดยทั่วไปเมื่ออุณหภูมิสูงขึ้น ความชื้นอากาศจะลดลง และยิ่งอุณหภูมิเข้าใกล้จุดน้ำค้าง น้ำค้างยิ่งมีโอกาสเกาะใบ",
 };
 
+const ALL_DEVICES = "all";
+
 const plotsFor = (chart: string) => (chart === AIR_CHART.metric ? AIR_CHART.plots : [[chart]]);
 const chartFor = (metricKey: string) => (AIR_CHART.plots.flat().includes(metricKey) ? AIR_CHART.metric : metricKey);
 
@@ -168,7 +169,7 @@ export function TelemetryDashboard({ viewed, about }: { viewed?: Farm; about?: s
 
   const [latest, setLatest] = useState<LatestTelemetry | null>(null);
   const [failures, setFailures] = useState<{ farmId: string; count: number } | null>(null);
-  const [autoRefresh, setAutoRefresh] = useState(true);
+  const [reloading, setReloading] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
   const [forecastReloads, setForecastReloads] = useState(0);
 
@@ -229,18 +230,18 @@ export function TelemetryDashboard({ viewed, about }: { viewed?: Farm; about?: s
       .catch(() => {
         if (!active) return;
         setFailures((known) => ({ farmId, count: (known?.farmId === farmId ? known.count : 0) + (awaited ? 2 : 1) }));
-      });
+      })
+      .finally(() => { if (active && awaited) setReloading(false); });
     load(true);
-    const timer = autoRefresh
-      ? setInterval(() => {
-        load(false);
-        setRefreshTick((t) => t + 1);
-      }, 10_000)
-      : undefined;
+    const timer = setInterval(() => {
+      load(false);
+      setRefreshTick((t) => t + 1);
+    }, 10_000);
     return () => { active = false; clearInterval(timer); };
-  }, [farmId, autoRefresh, forecastReloads]);
+  }, [farmId, forecastReloads]);
 
   const reload = () => {
+    setReloading(true);
     setRefreshTick((t) => t + 1);
     setForecastReloads((n) => n + 1);
   };
@@ -282,16 +283,16 @@ export function TelemetryDashboard({ viewed, about }: { viewed?: Farm; about?: s
   // Devices that measure the selected metric, within the plot filter
   const isSoilMetric = selectedMetric.startsWith("soil_");
   const chartDevices = useMemo(() => {
-    const place = (plotName: string | null) => (plotName ? ` · แปลง ${plotName}` : "");
+    const place = (plotName: string | null) => (plotName ? ` · ${plotName}` : "");
     return isSoilMetric
       ? filteredSensors.map((s) => ({ id: s.sensor_id, name: s.display_name + place(s.plot_name) }))
       : filteredStations.map((s) => ({ id: s.station_id, name: s.display_name + place(s.plot_name) }));
   }, [isSoilMetric, filteredSensors, filteredStations]);
 
-  // null means every device in the farm combined, which only makes sense without a plot filter
+  // null means every device in the farm combined. Only when somebody asks for it: the average of two plots is the soil of neither.
   const chartDevice =
     chartDevices.find((d) => d.id === selectedDeviceId)
-    ?? (selectedPlotId === "all" ? null : chartDevices[0] ?? null);
+    ?? (selectedPlotId === "all" && selectedDeviceId === ALL_DEVICES ? null : chartDevices[0] ?? null);
   const chartDeviceId = chartDevice?.id ?? null;
   const plotHasNoDevice = selectedPlotId !== "all" && chartDevice === null;
 
@@ -370,128 +371,170 @@ export function TelemetryDashboard({ viewed, about }: { viewed?: Farm; about?: s
       heldBack: advised?.growth_stage === "FLOWER_INDUCTION" || advised?.growth_stage === "FIRST_WATERING",
     };
   };
-  const moistureBadge = (sensor: SensorSummary): { badge?: string; badgeTone?: string } => {
+  const moistureNote = (sensor: SensorSummary): CardNote | null => {
     const moisture = sensor.metrics.soil_moisture?.value;
-    // Not before the limit of today is known: a badge that changes its mind is worse than one that comes later.
-    if (moisture == null || (!forecast.shown && !forecast.failed)) return {};
+    // Not before the limit of today is known: a note that changes its mind is worse than one that comes later.
+    if (moisture == null || (!forecast.shown && !forecast.failed)) return null;
     const { own, today, heldBack } = driestAllowed(sensor.sensor_id, sensor.plot_id);
-    if (moisture > SOIL_MOISTURE_RANGE.max) return { badge: "ดินแฉะ", badgeTone: "danger" };
-    if (moisture >= today) return { badge: "เหมาะสม", badgeTone: "success" };
-    return { badge: "ดินแห้ง", badgeTone: heldBack ? "info" : moisture < own ? "danger" : "warning" };
+    const limit = `${today > own ? "เกณฑ์วันนี้" : "เกณฑ์"} ${Number(today.toFixed(1))}%`;
+    if (moisture > SOIL_MOISTURE_RANGE.max) return { text: `ดินแฉะ สูงกว่า ${SOIL_MOISTURE_RANGE.max}%`, tone: "danger" };
+    if (heldBack) return { text: "ระยะนี้ยังไม่ใช้เกณฑ์ให้น้ำ", tone: "info" };
+    if (moisture >= today) return { text: `เหมาะสม ${limit}`, tone: "success" };
+    return { text: `ดินแห้ง ต่ำกว่า${limit}`, tone: moisture < own ? "danger" : "warning" };
+  };
+  const acidityNote = (ph: number | null | undefined): CardNote | null => {
+    if (ph == null) return null;
+    return { text: ph < 5.5 ? "ต่ำกว่าช่วง 5.5-6.5" : ph <= 6.5 ? "เหมาะสม" : "สูงกว่าช่วง 5.5-6.5", tone: acidityLevel(ph).tone };
   };
   const acidity = Object.fromEntries(filteredSensors.flatMap(({ sensor_id: id, metrics: { soil_ph: ph } }) => (
-    ph?.value != null && NORMAL_QUALITIES.includes(ph.quality) ? [[id, { ph: ph.value, at: ph.observed_at }]] : []
+    ph?.value != null && NORMAL_QUALITIES.includes(ph.quality) ? [[id, ph.value]] : []
   )));
-  // As in the watering advice: the air of the same plot, or else of the whole farm.
-  const airNow = Object.fromEntries(filteredSensors.flatMap(({ sensor_id: id, plot_id: plotId }) => {
-    const measured = (telemetry?.stations ?? []).flatMap((station) => {
-      const vpd = station.calculated?.vpd_kpa;
-      return vpd?.value != null ? [{ kpa: vpd.value, at: vpd.observed_at, here: plotId !== null && station.plot_id === plotId }] : [];
-    }).sort((a, b) => Number(b.here) - Number(a.here) || Date.parse(b.at) - Date.parse(a.at));
-    return measured.length > 0 ? [[id, measured[0]]] : [];
-  }));
   const chartedPlotId = filteredSensors.find((sensor) => sensor.sensor_id === chartDeviceId)?.plot_id;
   const metricDesc = selectedMetric === "soil_moisture"
     ? `ช่วงเหมาะสม ${Number(driestAllowed(chartDeviceId, chartedPlotId).today.toFixed(1))}-${SOIL_MOISTURE_RANGE.max}%`
     : METRIC_LABELS[selectedMetric]?.desc || "";
 
-  // Not every station has these sensors, so there is no empty card without them.
-  const measuredCard = (key: string, station: StationSummary) => station.metrics?.[key] && (
-    <MetricCard
-      icon={METRIC_LABELS[key].icon}
-      label={METRIC_LABELS[key].label}
-      value={station.metrics[key].value}
-      unit={METRIC_LABELS[key].unit}
-      color={METRIC_LABELS[key].color}
-      quality={station.metrics[key].quality}
-      deviceName={station.display_name}
-      active={isCharted(key, station.station_id)}
-      onClick={() => showChart(key, station.station_id)}
+  // One value of a device. What is wrong with a reading is said before what it means.
+  const card = (key: string, deviceId: string, metric: MetricValue | undefined, note?: CardNote | null, label = METRIC_LABELS[key].label) => {
+    const { icon, color, unit, digits = 1 } = METRIC_LABELS[key];
+    const doubtful = metric?.value != null && !NORMAL_QUALITIES.includes(metric.quality);
+    return (
+      <ValueCard
+        key={key}
+        icon={icon}
+        color={color}
+        label={label}
+        value={metric?.value?.toFixed(digits) ?? null}
+        unit={unit}
+        note={doubtful ? { text: QUALITY_LABELS[metric.quality] ?? "ควรตรวจสอบ", tone: "warning" } : note}
+        active={isCharted(key, deviceId)}
+        onClick={() => showChart(key, deviceId)}
+      />
+    );
+  };
+  const soilCards = (sensorId: string) => {
+    const sensor = filteredSensors.find((item) => item.sensor_id === sensorId);
+    if (!sensor) return null;
+    const { metrics: m } = sensor;
+    const nutrients = [m.soil_n, m.soil_p, m.soil_k];
+    return (
+      <>
+        {card("soil_moisture", sensorId, m.soil_moisture, moistureNote(sensor))}
+        {card("soil_ph", sensorId, m.soil_ph, acidityNote(m.soil_ph?.value), "กรด-ด่าง (pH)")}
+        {card("soil_ec", sensorId, m.soil_ec, null, "การนำไฟฟ้า (EC)")}
+        {card("soil_temperature", sensorId, m.soil_temperature)}
+        {sensor.sensor_type === "SOIL_7_IN_1" && (
+          <ValueCard
+            icon={METRIC_LABELS.soil_n.icon}
+            color={METRIC_LABELS.soil_n.color}
+            label="ธาตุอาหาร N-P-K"
+            value={nutrients.some((item) => item?.value != null) ? nutrients.map((item) => item?.value ?? "?").join("-") : null}
+            unit="mg/kg"
+            active={["soil_n", "soil_p", "soil_k"].some((key) => isCharted(key, sensorId))}
+            onClick={() => showChart("soil_n", sensorId)}
+          />
+        )}
+      </>
+    );
+  };
+  // Not every station has every sensor, so there is no empty card for the ones it never had.
+  const airCards = ({ station_id: id, metrics: m, calculated, rain }: StationSummary) => {
+    const workedOut = { text: "คำนวณจากค่าที่วัด" };
+    return (
+      <>
+        {card("air_temperature", id, m.air_temperature)}
+        {calculated?.dew_point && card("dew_point", id, calculated.dew_point, workedOut)}
+        {card("air_relative_humidity", id, m.air_relative_humidity)}
+        {m.illuminance && card("illuminance", id, m.illuminance)}
+        {m.illuminance && calculated?.solar_radiation_est && card("solar_radiation_est", id, calculated.solar_radiation_est, { text: "ประมาณจากความเข้มแสง" })}
+        {m.wind_speed_avg_5m && card("wind_speed_avg_5m", id, m.wind_speed_avg_5m, null, "ความเร็วลม")}
+        {m.wind_gust && card("wind_gust", id, m.wind_gust)}
+        {m.uv_index && card("uv_index", id, m.uv_index)}
+        {calculated?.vpd_kpa && card("vpd_kpa", id, calculated.vpd_kpa, workedOut)}
+        {rain && (
+          <ValueCard
+            icon={METRIC_LABELS.rainfall_mm.icon}
+            color={METRIC_LABELS.rainfall_mm.color}
+            label="ฝนวันนี้"
+            value={rain.today_mm?.toFixed(1) ?? null}
+            unit="มม."
+            detail={`1 ชม. ล่าสุด ${millimetres(rain.last_hour_mm)} · เมื่อวาน ${millimetres(rain.yesterday_mm)} · 7 วัน ${millimetres(rain.week_mm)}`}
+            note={rain.today_quality === "valid" ? { text: "นับตั้งแต่เที่ยงคืน" } : { text: QUALITY_LABELS[rain.today_quality] ?? "ควรตรวจสอบ", tone: "warning" }}
+            active={isCharted("rainfall_mm", id)}
+            onClick={() => showChart("rainfall_mm", id)}
+          />
+        )}
+      </>
+    );
+  };
+
+  const plotsToday = filteredSensors.length > 0 ? (
+    <PlotsToday
+      key={`${farmId}|${selectedPlotId}`}
+      forecast={forecast}
+      sensors={filteredSensors}
+      plotCount={selectedPlotId === "all" ? plots.length : 1}
+      canChange={!viewed && ["OWNER", "MANAGER"].includes(farms.find((farm) => farm.id === farmId)?.membership_role ?? "")}
+      acidity={acidity}
+      valuesOf={soilCards}
     />
-  );
-  const calculatedCard = (key: string, station: StationSummary, note = "คำนวณจากค่าที่วัด") => (
-    <MetricCard
-      icon={METRIC_LABELS[key].icon}
-      label={METRIC_LABELS[key].label}
-      value={station.calculated?.[key]?.value}
-      unit={METRIC_LABELS[key].unit}
-      digits={METRIC_LABELS[key].digits}
-      color={METRIC_LABELS[key].color}
-      note={note}
-      deviceName={station.display_name}
-      active={isCharted(key, station.station_id)}
-      onClick={() => showChart(key, station.station_id)}
-    />
+  ) : (
+    <section className="farm-block" aria-labelledby="no-soil-title">
+      <h2 id="no-soil-title">ดินและการให้น้ำ</h2>
+      <div className="registry-empty farm-block__frame">
+        <Cpu aria-hidden="true" />
+        <p>{placeHere}ยังไม่มีเซนเซอร์วัดดิน{!viewed && <> เพิ่มได้ที่เมนู <Link href="/devices">อุปกรณ์</Link></>}</p>
+      </div>
+    </section>
   );
 
   return (
     <OtherFarm value={viewed !== undefined}>
-      <div className="workspace-heading">
-        {viewed ? (
+      {viewed && (
+        <div className="workspace-heading">
           <div>
             <p className="eyebrow">ผู้ดูแลระบบ · ดูอย่างเดียว</p>
             <h1>{viewed.name}</h1>
             <p>{about}</p>
           </div>
-        ) : (
-          <div>
-            <p className="eyebrow">ข้อมูลล่าสุดจากสวน</p>
-            <h1>สภาพอากาศและดินในสวน</h1>
-            <p>ดูอากาศ ความชื้นดิน และธาตุอาหารในดินของแต่ละแปลง พร้อมกราฟย้อนหลัง</p>
-          </div>
-        )}
-        {farmId && <div className="workspace-heading__actions" style={{ display: "flex", gap: "var(--space-2)", alignItems: "center" }}>
-          <button
-            className={`button ${autoRefresh ? "button--secondary" : "button--ghost-light"}`}
-            onClick={() => setAutoRefresh((v) => !v)}
-            title="กดเพื่อเปิดหรือหยุดการอัปเดตเองทุก 10 วินาที"
-          >
-            <Radio style={{ width: 16, color: autoRefresh ? "var(--brand-700)" : "inherit" }} />
-            {autoRefresh ? "อัปเดตเองทุก 10 วินาที" : "หยุดอัปเดตอยู่"}
-          </button>
-          <button className="button button--secondary" onClick={reload}>
-            <RefreshCw style={{ width: 16 }} />โหลดข้อมูลใหม่
-          </button>
-        </div>}
-      </div>
-
-      {/* Farm & Plot Selector Bar */}
-      {farmId && <div className="registry-toolbar" style={{ flexWrap: "wrap", gap: "var(--space-3)" }}>
-        {!viewed && <div style={{ display: "flex", alignItems: "center", gap: "var(--space-2)" }}>
-          <label htmlFor="farm-select"><strong>สวน:</strong></label>
-          <select
-            id="farm-select"
-            value={farmId}
-            onChange={(e) => { setFarmId(e.target.value); rememberFarm(e.target.value); setSelectedPlotId("all"); }}
-            style={{ fontWeight: 600 }}
-          >
-            {farms.map((f) => <option key={f.id} value={f.id}>{farmLabel(f)}</option>)}
-          </select>
-        </div>}
-
-        <div style={{ display: "flex", alignItems: "center", gap: "var(--space-2)" }}>
-          <label htmlFor="plot-select"><strong>แปลง:</strong></label>
-          <select
-            id="plot-select"
-            value={selectedPlotId}
-            onChange={(e) => setSelectedPlotId(e.target.value)}
-          >
-            <option value="all">ทุกแปลงในสวน{plotsHere && ` (${plotsHere.length} แปลง)`}</option>
-            {plots.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </select>
         </div>
-
-        <span style={{ marginLeft: "auto", fontSize: 13, color: "var(--ink-600)" }}>
-          {telemetry?.retrieved_at ? `โหลดข้อมูลเมื่อ: ${new Date(telemetry.retrieved_at).toLocaleTimeString("th-TH")}` : ""}
-        </span>
-      </div>}
+      )}
+      <div className="page-head">
+        {!viewed && <h1>อากาศและดิน</h1>}
+        {farmId && (
+          <>
+            <div className="page-head__pick">
+              {!viewed && (
+                <select
+                  aria-label="สวน"
+                  id="farm-select"
+                  value={farmId}
+                  onChange={(e) => { setFarmId(e.target.value); rememberFarm(e.target.value); setSelectedPlotId("all"); }}
+                >
+                  {farms.map((f) => <option key={f.id} value={f.id}>{farmLabel(f)}</option>)}
+                </select>
+              )}
+              <select aria-label="แปลง" id="plot-select" value={selectedPlotId} onChange={(e) => setSelectedPlotId(e.target.value)}>
+                <option value="all">ทุกแปลง{plotsHere && ` (${plotsHere.length})`}</option>
+                {plots.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+            </div>
+            <div className="page-head__fresh">
+              {telemetry && <span>อัปเดต {loadedText(telemetry.retrieved_at)}</span>}
+              <button type="button" aria-label="โหลดข้อมูลใหม่" title="โหลดข้อมูลใหม่ (ระบบโหลดให้เองทุก 10 วินาที)" disabled={reloading} onClick={reload}>
+                <RefreshCw className={reloading ? "is-spinning" : undefined} aria-hidden="true" />
+              </button>
+            </div>
+          </>
+        )}
+      </div>
 
       {telemetry && notLoaded && (
         <div className="form-status form-status--warning form-status--action" role="status">
           <CircleAlert aria-hidden="true" />
           <div>
             <strong>โหลดค่าใหม่ไม่สำเร็จ</strong>
-            <span>ค่าที่เห็นโหลดไว้เมื่อ {loadedText(telemetry.retrieved_at)} {autoRefresh ? "ระบบกำลังลองใหม่ให้เอง" : "ตรวจสัญญาณอินเทอร์เน็ตแล้วลองใหม่"}</span>
+            <span>ค่าที่เห็นโหลดไว้เมื่อ {loadedText(telemetry.retrieved_at)} ระบบกำลังลองใหม่ให้เอง</span>
           </div>
           <button type="button" className="button button--secondary" onClick={reload}>ลองอีกครั้ง</button>
         </div>
@@ -508,272 +551,52 @@ export function TelemetryDashboard({ viewed, about }: { viewed?: Farm; about?: s
           <Link className="button button--primary" href="/farms">ไปเพิ่มสวน</Link>
         </NothingToShow>
       ) : !telemetry && notLoaded ? (
-        <NothingToShow icon={CircleAlert} danger title="โหลดค่าล่าสุดของสวนไม่สำเร็จ" detail={`ไม่ได้แปลว่าอุปกรณ์เสีย ${autoRefresh ? "ระบบกำลังลองใหม่ให้เอง" : "ตรวจสัญญาณอินเทอร์เน็ต แล้วลองอีกครั้ง"}`}>
+        <NothingToShow icon={CircleAlert} danger title="โหลดค่าล่าสุดของสวนไม่สำเร็จ" detail="ไม่ได้แปลว่าอุปกรณ์เสีย ระบบกำลังลองใหม่ให้เอง">
           <button type="button" className="button button--primary" onClick={reload}>ลองอีกครั้ง</button>
         </NothingToShow>
       ) : !telemetry ? (
         <NothingToShow icon={LoaderCircle} spinning title="กำลังโหลดข้อมูล..." />
       ) : (
-        <div style={{ display: "grid", gap: "var(--space-6)", marginTop: "var(--space-4)" }}>
+        <div className="farm-blocks">
+          {/* What to do comes first, and where there is no soil sensor the air does. */}
+          {filteredSensors.length > 0 && plotsToday}
 
-          {/* Section 1: Weather Station Overview (All Weather Stations in Farm/Plot) */}
-          <section className="registry-surface" style={{ padding: "var(--space-5)" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "var(--space-4)", flexWrap: "wrap", gap: "var(--space-2)" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "var(--space-2)" }}>
-                <CloudSun style={{ color: "var(--brand-700)", width: 24, height: 24 }} />
-                <div>
-                  <h2 style={{ fontSize: 18, margin: 0 }}>
-                    สภาพอากาศ ({filteredStations.length} สถานี)
-                  </h2>
-                  <span style={{ fontSize: 13, color: "var(--ink-600)" }}>
-                    ค่าล่าสุดจากสถานีตรวจอากาศในแต่ละแปลง
-                  </span>
-                </div>
-              </div>
-            </div>
-
+          <section className="farm-block" aria-labelledby="air-now-title">
+            <h2 id="air-now-title">อากาศตอนนี้</h2>
             {filteredStations.length === 0 ? (
-              <div className="registry-empty" style={{ padding: "var(--space-5)" }}>
-                <CloudSun style={{ opacity: 0.4 }} />
+              <div className="registry-empty farm-block__frame">
+                <CloudSun aria-hidden="true" />
                 <p>{placeHere}ยังไม่มีสถานีตรวจอากาศ</p>
               </div>
-            ) : (
-              <div style={{ display: "grid", gap: "var(--space-4)" }}>
-                {filteredStations.map((station) => (
-                  <div
-                    key={station.station_id}
-                    style={{
-                      background: "var(--canvas-soft)",
-                      border: "1px solid var(--line-strong)",
-                      borderRadius: "var(--radius-sm)",
-                      padding: "var(--space-4)",
-                    }}
-                  >
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "var(--space-3)", flexWrap: "wrap" }}>
-                      <div>
-                        <strong style={{ fontSize: 16, color: "var(--ink-900)" }}>{station.display_name}</strong>
-                        <DeviceCaption plotName={station.plot_name} code={station.station_code} />
-                      </div>
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--space-3)", alignItems: "center" }}>
-                        <LastMeasured at={station.last_seen} loadedAt={telemetry?.retrieved_at} />
-                        {station.battery_pct != null && (
-                          <span style={{ display: "flex", alignItems: "center", gap: "4px", fontSize: 13, color: "var(--ink-700)" }}>
-                            <Battery style={{ width: 16 }} /> {station.battery_pct}%
-                          </span>
-                        )}
-                        <span className={`registry-status ${station.status === "ONLINE" ? "registry-status--active" : station.status === "NEVER_SEEN" ? "" : "registry-status--off"}`}>
-                          {DEVICE_STATUS_LABELS[station.status] ?? "ไม่มีข้อมูล"}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(240px, 100%), 1fr))", gap: "var(--space-3)" }}>
-                      <MetricCard
-                        icon={Thermometer}
-                        label="อุณหภูมิอากาศ"
-                        value={station.metrics?.air_temperature?.value}
-                        unit="°C"
-                        color="#e0633b"
-                        quality={station.metrics?.air_temperature?.quality}
-                        deviceName={station.display_name}
-                        active={isCharted("air_temperature", station.station_id)}
-                        onClick={() => showChart("air_temperature", station.station_id)}
-                      />
-                      {calculatedCard("dew_point", station)}
-                      <MetricCard
-                        icon={Droplets}
-                        label="ความชื้นอากาศ"
-                        value={station.metrics?.air_relative_humidity?.value}
-                        unit="%RH"
-                        color="#1982c4"
-                        quality={station.metrics?.air_relative_humidity?.quality}
-                        deviceName={station.display_name}
-                        active={isCharted("air_relative_humidity", station.station_id)}
-                        onClick={() => showChart("air_relative_humidity", station.station_id)}
-                      />
-                      <MetricCard
-                        icon={Sun}
-                        label="ความเข้มแสง"
-                        value={station.metrics?.illuminance?.value}
-                        unit="lux"
-                        color="#e89923"
-                        quality={station.metrics?.illuminance?.quality}
-                        deviceName={station.display_name}
-                        active={isCharted("illuminance", station.station_id)}
-                        onClick={() => showChart("illuminance", station.station_id)}
-                      />
-                      {station.metrics?.illuminance && calculatedCard("solar_radiation_est", station, "ประมาณจากความเข้มแสง")}
-                      <MetricCard
-                        icon={Wind}
-                        label="ความเร็วลม"
-                        value={station.metrics?.wind_speed_avg_5m?.value}
-                        unit="m/s"
-                        color="#6a7b82"
-                        quality={station.metrics?.wind_speed_avg_5m?.quality}
-                        deviceName={station.display_name}
-                        active={isCharted("wind_speed_avg_5m", station.station_id)}
-                        onClick={() => showChart("wind_speed_avg_5m", station.station_id)}
-                      />
-                      {measuredCard("wind_gust", station)}
-                      {measuredCard("uv_index", station)}
-                      {calculatedCard("vpd_kpa", station)}
-                      {station.rain && (
-                        <MetricCard
-                          icon={CloudRain}
-                          label="ฝนวันนี้"
-                          value={station.rain.today_mm}
-                          unit="มม."
-                          color={METRIC_LABELS.rainfall_mm.color}
-                          quality={station.rain.today_quality}
-                          note="นับตั้งแต่เที่ยงคืน"
-                          detail={`1 ชม. ล่าสุด ${millimetres(station.rain.last_hour_mm)} · เมื่อวาน ${millimetres(station.rain.yesterday_mm)} · 7 วัน ${millimetres(station.rain.week_mm)}`}
-                          deviceName={station.display_name}
-                          active={isCharted("rainfall_mm", station.station_id)}
-                          onClick={() => showChart("rainfall_mm", station.station_id)}
-                        />
-                      )}
-                    </div>
-                  </div>
-                ))}
+            ) : filteredStations.map((station) => (
+              <div key={station.station_id} className="air-station">
+                <p className="farm-block__about">
+                  <strong>{station.display_name}</strong>
+                  {station.plot_name && ` · ${station.plot_name}`}
+                  {" · "}
+                  <span className={station.status === "ONLINE" ? undefined : "air-station__alarm"}>{DEVICE_STATUS_LABELS[station.status] ?? "ไม่มีข้อมูล"}</span>
+                  {station.battery_pct != null && ` · แบตเตอรี่ ${station.battery_pct}%`}
+                  {station.last_seen && ` · วัดเมื่อ ${loadedText(station.last_seen)}`}
+                </p>
+                <div className="value-cards">{airCards(station)}</div>
               </div>
-            )}
+            ))}
           </section>
+
+          {filteredSensors.length === 0 && plotsToday}
 
           <WeatherForecast farmId={farmId} reloads={forecastReloads} />
 
-          {/* Section 2: Soil Sensors Health & Multi-Depth Grid */}
-          <section className="registry-surface" style={{ padding: "var(--space-5)" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "var(--space-4)", flexWrap: "wrap", gap: "var(--space-2)" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "var(--space-2)" }}>
-                <Leaf style={{ color: "var(--brand-700)", width: 24, height: 24 }} />
-                <div>
-                  <h2 style={{ fontSize: 18, margin: 0 }}>สภาพดินและธาตุอาหาร ({filteredSensors.length} เซนเซอร์)</h2>
-                  <span style={{ fontSize: 13, color: "var(--ink-600)" }}>
-                    ค่าล่าสุดจากเซนเซอร์วัดดินในแต่ละแปลง
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {filteredSensors.length === 0 ? (
-              <div className="registry-empty" style={{ padding: "var(--space-6)" }}>
-                <Cpu />
-                <h3>{placeHere}ยังไม่มีเซนเซอร์วัดดิน</h3>
-                {!viewed && <p>ไปที่เมนู <Link href="/devices" style={{ color: "var(--brand-700)", textDecoration: "underline" }}>อุปกรณ์</Link> เพื่อเพิ่มเซนเซอร์และบันทึกการติดตั้ง</p>}
-              </div>
-            ) : (
-              <div style={{ display: "grid", gap: "var(--space-5)" }}>
-                {filteredSensors.map((sensor) => {
-                  const m = sensor.metrics;
-                  const moisture = m.soil_moisture?.value;
-                  const ph = m.soil_ph?.value;
-                  const ec = m.soil_ec?.value;
-
-                  return (
-                    <div
-                      key={sensor.sensor_id}
-                      style={{
-                        background: "var(--canvas-soft)",
-                        border: "1px solid var(--line-strong)",
-                        borderRadius: "var(--radius-sm)",
-                        padding: "var(--space-4)",
-                      }}
-                    >
-                      {/* Sensor Sub-header */}
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "var(--space-3)", flexWrap: "wrap" }}>
-                        <div>
-                          <strong style={{ fontSize: 16, color: "var(--ink-900)" }}>{sensor.display_name}</strong>
-                          <DeviceCaption plotName={sensor.plot_name} code={sensor.sensor_code} />
-                        </div>
-                        <LastMeasured at={sensor.last_seen} loadedAt={telemetry?.retrieved_at} />
-                      </div>
-
-                      {/* Sensor Metrics Row */}
-                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "var(--space-3)" }}>
-                        <MetricCard
-                          icon={Droplets}
-                          label="ความชื้นดิน"
-                          value={moisture}
-                          unit="%"
-                          color="#2563eb"
-                          quality={m.soil_moisture?.quality}
-                          {...moistureBadge(sensor)}
-                          deviceName={sensor.display_name}
-                          active={isCharted("soil_moisture", sensor.sensor_id)}
-                          onClick={() => showChart("soil_moisture", sensor.sensor_id)}
-                        />
-                        <MetricCard
-                          icon={Sliders}
-                          label="กรด-ด่าง (pH)"
-                          value={ph}
-                          unit="pH"
-                          color="#10b981"
-                          quality={m.soil_ph?.quality}
-                          badgeTone={ph != null ? acidityLevel(ph).tone : undefined}
-                          badge={ph != null ? (ph >= 5.5 && ph <= 6.5 ? "เหมาะสม" : ph < 5.5 ? "กรดจัด" : "สูงกว่าช่วงเหมาะสม") : undefined}
-                          deviceName={sensor.display_name}
-                          active={isCharted("soil_ph", sensor.sensor_id)}
-                          onClick={() => showChart("soil_ph", sensor.sensor_id)}
-                        />
-                        <MetricCard
-                          icon={Zap}
-                          label="การนำไฟฟ้า (EC)"
-                          value={ec}
-                          unit="µS/cm"
-                          color="#8b5cf6"
-                          quality={m.soil_ec?.quality}
-                          deviceName={sensor.display_name}
-                          active={isCharted("soil_ec", sensor.sensor_id)}
-                          onClick={() => showChart("soil_ec", sensor.sensor_id)}
-                        />
-                        <MetricCard
-                          icon={Thermometer}
-                          label="อุณหภูมิดิน"
-                          value={m.soil_temperature?.value}
-                          unit="°C"
-                          color="#b36200"
-                          quality={m.soil_temperature?.quality}
-                          deviceName={sensor.display_name}
-                          active={isCharted("soil_temperature", sensor.sensor_id)}
-                          onClick={() => showChart("soil_temperature", sensor.sensor_id)}
-                        />
-                      </div>
-
-                      {/* NPK Breakdown Row if 7-in-1 */}
-                      {sensor.sensor_type === "SOIL_7_IN_1" && (
-                        <div style={{ marginTop: "var(--space-3)", padding: "var(--space-2) var(--space-3)", background: "#fff", border: "1px solid var(--line)", borderRadius: "var(--radius-sm)", display: "flex", gap: "var(--space-4)", alignItems: "center", flexWrap: "wrap" }}>
-                          <span style={{ fontSize: 13, fontWeight: 700, color: "var(--ink-700)" }}>ธาตุอาหารหลัก:</span>
-                          <span style={{ fontSize: 13 }}>ไนโตรเจน (N): <strong>{m.soil_n?.value ?? "-"}</strong> mg/kg</span>
-                          <span style={{ fontSize: 13 }}>ฟอสฟอรัส (P): <strong>{m.soil_p?.value ?? "-"}</strong> mg/kg</span>
-                          <span style={{ fontSize: 13 }}>โพแทสเซียม (K): <strong>{m.soil_k?.value ?? "-"}</strong> mg/kg</span>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-
-          <SoilForecast
-            forecast={forecast}
-            plotId={selectedPlotId}
-            canChange={!viewed && ["OWNER", "MANAGER"].includes(farms.find((farm) => farm.id === farmId)?.membership_role ?? "")}
-            acidity={acidity}
-            airNow={airNow}
-          />
-
-          {/* Section 3: Interactive Time-Series Charts */}
-          <section ref={chartRef} className="registry-surface" style={{ padding: "var(--space-5)" }}>
+          {/* Interactive time-series charts */}
+          <section ref={chartRef} className="farm-block farm-block--chart">
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "var(--space-4)", flexWrap: "wrap", gap: "var(--space-3)" }}>
               <div>
-                <h2 style={{ fontSize: 18, margin: 0, display: "flex", alignItems: "center", gap: "var(--space-2)" }}>
-                  <LineChart style={{ color: "var(--brand-700)", width: 22 }} />
+                <h2>
                   กราฟย้อนหลัง: {isAirChart ? AIR_CHART.label : METRIC_LABELS[selectedMetric]?.label || selectedMetric}
                 </h2>
                 {!plotHasNoDevice && (
                   <p style={{ fontSize: 14, fontWeight: 600, color: "var(--ink-900)", margin: "4px 0 0" }}>
-                    ข้อมูลจาก: {chartDevice?.name ?? (isSoilMetric ? "เซนเซอร์วัดดินทุกตัวในสวนรวมกัน" : "สถานีตรวจอากาศทุกแห่งในสวนรวมกัน")}
+                    ข้อมูลจาก: {chartDevice?.name ?? (isSoilMetric ? "ค่าเฉลี่ยของเซนเซอร์วัดดินทุกตัวในสวน" : "ค่าเฉลี่ยของสถานีตรวจอากาศทุกแห่งในสวน")}
                   </p>
                 )}
                 <p style={{ fontSize: 13, color: "var(--ink-600)", margin: "2px 0 0" }}>
@@ -786,11 +609,11 @@ export function TelemetryDashboard({ viewed, about }: { viewed?: Farm; about?: s
                 {chartDevices.length > 0 && (
                   <select
                     aria-label="อุปกรณ์ที่แสดงในกราฟ"
-                    value={chartDeviceId ?? ""}
-                    onChange={(e) => setSelectedDeviceId(e.target.value || null)}
+                    value={chartDeviceId ?? ALL_DEVICES}
+                    onChange={(e) => setSelectedDeviceId(e.target.value)}
                     style={{ fontWeight: 600, padding: "6px 12px", maxWidth: "100%" }}
                   >
-                    {selectedPlotId === "all" && <option value="">ทุกตัวในสวนรวมกัน</option>}
+                    {selectedPlotId === "all" && chartDevices.length > 1 && <option value={ALL_DEVICES}>ค่าเฉลี่ยของทุกตัวในสวน</option>}
                     {chartDevices.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
                   </select>
                 )}
@@ -855,7 +678,7 @@ export function TelemetryDashboard({ viewed, about }: { viewed?: Farm; about?: s
                 <CircleAlert aria-hidden="true" style={{ width: 32, height: 32, color: "var(--danger)" }} />
                 <p style={{ margin: 0 }}>
                   <strong>โหลดกราฟไม่สำเร็จ</strong><br />
-                  {seriesFailed.message || `ไม่ได้แปลว่าไม่มีข้อมูล ${autoRefresh ? "ระบบกำลังลองใหม่ให้เอง" : "ตรวจสัญญาณอินเทอร์เน็ต แล้วลองอีกครั้ง"}`}
+                  {seriesFailed.message || "ไม่ได้แปลว่าไม่มีข้อมูล ระบบกำลังลองใหม่ให้เอง"}
                 </p>
                 <button type="button" className="button button--secondary" onClick={reload}>ลองอีกครั้ง</button>
               </div>
@@ -870,7 +693,7 @@ export function TelemetryDashboard({ viewed, about }: { viewed?: Farm; about?: s
               </div>
             ) : (
               <div>
-                {seriesFailed && <p className="soil-forecast__old" role="status">โหลดกราฟใหม่ไม่สำเร็จ ที่เห็นเป็นกราฟเดิม</p>}
+                {seriesFailed && <p className="not-renewed" role="status">โหลดกราฟใหม่ไม่สำเร็จ ที่เห็นเป็นกราฟเดิม</p>}
                 {isAirChart && (
                   <div style={{ display: "flex", flexWrap: "wrap", gap: "4px var(--space-5)", marginBottom: "var(--space-2)", fontSize: 13, color: "var(--ink-700)" }}>
                     {seriesData.series.map(({ metric_key }) => (
@@ -923,116 +746,6 @@ function loadedText(at: string): string {
     : `${then.toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} น.`;
 }
 
-function DeviceCaption({ plotName, code }: { plotName: string | null; code: string }) {
-  return (
-    <div style={{ fontSize: 13, color: "var(--ink-600)", marginTop: 2 }}>
-      {plotName ? `ติดตั้งที่แปลง ${plotName}` : "ยังไม่ได้ระบุแปลง"} · รหัสอุปกรณ์ {code}
-    </div>
-  );
-}
-
-function MetricCard({
-  icon: Icon,
-  label,
-  deviceName,
-  value,
-  unit,
-  color,
-  quality,
-  badge,
-  badgeTone = badge === "เหมาะสม" ? "success" : "danger",
-  note,
-  detail,
-  digits = 1,
-  active = false,
-  onClick,
-}: {
-  icon: typeof Thermometer;
-  label: string;
-  deviceName: string;
-  value?: number | null;
-  unit: string;
-  color: string;
-  quality?: string;
-  badge?: string;
-  badgeTone?: string;
-  note?: string;
-  detail?: string;
-  digits?: number;
-  active?: boolean;
-  onClick?: () => void;
-}) {
-  return (
-    <div
-      onClick={onClick}
-      style={{
-        background: "#fff",
-        border: active ? `2px solid ${color}` : "1px solid var(--line)",
-        borderRadius: "var(--radius-sm)",
-        padding: "var(--space-3) var(--space-4)",
-        display: "flex",
-        flexDirection: "column",
-        justifyContent: "space-between",
-        cursor: onClick ? "pointer" : "default",
-        transition: "box-shadow 0.15s, border-color 0.15s",
-        boxShadow: active ? "0 4px 12px rgba(0,0,0,0.06)" : "none",
-      }}
-    >
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
-        <span style={{ fontSize: 13, color: "var(--ink-600)", fontWeight: 600 }}>{label}</span>
-        <Icon style={{ width: 18, height: 18, color }} />
-      </div>
-
-      <div style={{ display: "flex", alignItems: "baseline", gap: "6px", margin: "var(--space-2) 0 4px" }}>
-        <strong style={{ fontSize: 24, color: "var(--ink-950)", fontFamily: "monospace" }}>
-          {value != null ? value.toFixed(digits) : "--"}
-        </strong>
-        <span style={{ fontSize: 13, color: "var(--ink-600)" }}>{unit}</span>
-      </div>
-      {detail && <p style={{ margin: "0 0 var(--space-2)", fontSize: 13, color: "var(--ink-600)" }}>{detail}</p>}
-
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11 }}>
-        {badge ? (
-          <span style={{
-            background: `var(--${badgeTone}-soft)`,
-            color: `var(--${badgeTone})`,
-            padding: "2px 6px",
-            borderRadius: 4,
-            fontWeight: 700,
-          }}>
-            {badge}
-          </span>
-        ) : quality && quality !== "valid" ? (
-          <span style={{ color: quality === "calculated" ? "#2563eb" : "#d97706", fontWeight: 600 }}>
-            {QUALITY_LABELS[quality] ?? "ควรตรวจสอบ"}
-          </span>
-        ) : (
-          <span style={{ color: "var(--ink-500)" }}>{value == null ? "ไม่มีข้อมูล" : note ?? "วัดได้ปกติ"}</span>
-        )}
-        {/* No handler of its own: the click bubbles up to the card, and a real button adds keyboard access */}
-        {onClick && (
-          <button
-            type="button"
-            aria-label={`ดูกราฟ${label} ${deviceName}`}
-            style={{
-              padding: "4px 10px",
-              border: "1px solid var(--brand-700)",
-              borderRadius: 4,
-              background: active ? "var(--brand-700)" : "#fff",
-              color: active ? "#fff" : "var(--brand-700)",
-              fontSize: 12,
-              fontWeight: 700,
-              cursor: "pointer",
-            }}
-          >
-            ดูกราฟ &darr;
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
-
 const millimetres = (value: number | null) => (value === null ? "--" : value.toFixed(1));
 
 const HOUR = 3_600_000;
@@ -1040,6 +753,15 @@ const DAY = 24 * HOUR;
 const INTERVAL_MS: Record<string, number> = { "5m": HOUR / 12, "15m": HOUR / 4, "1h": HOUR, "1d": DAY };
 // Same limit as the data gap count in the reports. A device that sends every ten minutes stays below it.
 const SILENCE_MS = HOUR / 2;
+
+// A device that measures once an hour is not silent in between, so its own rhythm counts as well. Not beyond three hours:
+// a device that hardly sends at all has no rhythm.
+function longestStepOf(points: TimeSeriesPoint[]): number {
+  const times = points.filter((p) => p.value != null).map((p) => Date.parse(p.timestamp));
+  const steps = times.slice(1).map((time, idx) => time - times[idx]).sort((a, b) => a - b);
+  const usual = steps[Math.floor(steps.length / 2)] ?? 0;
+  return Math.max(SILENCE_MS, Math.min(3 * HOUR, usual * 2.5));
+}
 
 const formatDay = (time: number) => new Date(time).toLocaleDateString("th-TH", { day: "numeric", month: "short" });
 
@@ -1167,7 +889,7 @@ function measuredPoints(points: TimeSeriesPoint[], longestStep: number, isAverag
 
 type ChartCoord = { x: number; y: number; point: ReturnType<typeof measuredPoints>[number] };
 
-// The line stops where data is missing, so it never suggests values that nobody measured.
+// The solid line stops where data is missing, so it never suggests values that nobody measured.
 function unbrokenStretches(coords: ChartCoord[], longestStep: number): ChartCoord[][] {
   const stretches: ChartCoord[][] = [];
   coords.forEach((c, idx) => {
@@ -1209,9 +931,9 @@ function layoutChart({ chart, from, to, series }: ChartData) {
     const item = series.find(({ metric_key }) => metric_key === key);
     if (!item) return [];
     const slotMs = INTERVAL_MS[item.interval] ?? 0; // 0: single readings
-    const longestStep = Math.max(slotMs, SILENCE_MS);
+    const longestStep = Math.max(slotMs, longestStepOf(item.points));
     const { label = key, color = "#2563eb", unit = item.unit, digits = 1, per } = METRIC_LABELS[key] ?? {};
-    return [{ key, label, color, unit, digits, slotMs, longestStep, points: measuredPoints(item.points, longestStep, !per) }];
+    return [{ key, label, color, unit, digits, slotMs, longestStep, points: measuredPoints(item.points, Math.max(slotMs, SILENCE_MS), !per) }];
   }));
 
   const { slotMs } = measured[0][0];
@@ -1258,6 +980,11 @@ function layoutChart({ chart, from, to, series }: ChartData) {
         area: curves
           .map((s) => `${smoothPath(s)} L ${s[s.length - 1].x.toFixed(1)} ${bottom} L ${s[0].x.toFixed(1)} ${bottom} Z`)
           .join(" "),
+        // Dashed from the last value before a silence to the first one after it: the eye can follow, and nobody takes it for measured.
+        bridges: stretches.slice(1).map((next, idx) => {
+          const last = stretches[idx][stretches[idx].length - 1];
+          return `M ${last.x.toFixed(1)} ${last.y.toFixed(1)} L ${next[0].x.toFixed(1)} ${next[0].y.toFixed(1)}`;
+        }).join(" "),
         lone: new Set(stretches.filter((s) => s.length === 1).map((s) => s[0])),
       };
     });
@@ -1387,7 +1114,7 @@ function SeriesChart({ data }: { data: ChartData }) {
                 {/* Periods without data */}
                 {plot.gaps.map((gap) => (
                   <g key={gap.x}>
-                    <rect x={gap.x} y={plot.top} width={gap.width} height={plot.height} fill="#e9eeeb">
+                    <rect x={gap.x} y={plot.top} width={gap.width} height={plot.height} fill="#f0f4f2">
                       <title>{`ไม่มีข้อมูล: ${gap.label}`}</title>
                     </rect>
                     {gap.width >= 72 && (
@@ -1413,6 +1140,9 @@ function SeriesChart({ data }: { data: ChartData }) {
                   <RainBar key={coord.point.time} coord={coord} bottom={plot.bottom} width={barWidth} color={first.color} hovered={coord === active?.[plotIdx][0]} />
                 ))}
                 {barWidth === 0 && plot.lines.length === 1 && <path d={first.area} fill={`url(#${gradientId})`} />}
+                {barWidth === 0 && plot.lines.map((line) => line.bridges && (
+                  <path key={line.key} d={line.bridges} fill="none" stroke={line.color} strokeWidth="1.8" strokeDasharray="5 5" strokeOpacity="0.75" />
+                ))}
                 {barWidth === 0 && plot.lines.map((line) => (
                   <path
                     key={line.key}
@@ -1521,7 +1251,9 @@ function SeriesChart({ data }: { data: ChartData }) {
         )}
       </div>
       {plots.some((plot) => plot.gaps.length > 0) && (
-        <p style={{ margin: "var(--space-2) 0 0", fontSize: 13, color: "var(--ink-600)" }}>แถบสีเทาคือช่วงที่ไม่มีข้อมูล</p>
+        <p style={{ margin: "var(--space-2) 0 0", fontSize: 13, color: "var(--ink-600)" }}>
+          แถบสีเทาคือช่วงที่ไม่มีข้อมูล{allLines.some((line) => barWidth === 0 && line.bridges) && " เส้นประลากเชื่อมให้ดูต่อเนื่อง ไม่ใช่ค่าที่วัดได้"}
+        </p>
       )}
       {allLines.some((line) => line.points.some((point) => point.quality === "rain_late")) && (
         <p style={{ margin: "var(--space-2) 0 0", fontSize: 13, color: "var(--ink-600)" }}>
@@ -1582,7 +1314,6 @@ function LineDots({ line, hovered }: { line: ChartLine; hovered: ChartCoord | un
 // As in the API (telemetry/models.py): "calculated" is a value corrected with the calibration of its sensor.
 const NORMAL_QUALITIES = ["valid", "calculated"];
 
-// Short enough to share a card row with the chart button.
 const QUALITY_LABELS: Record<string, string> = {
   calculated: "ปรับค่าแล้ว",
   calibrated: "ปรับค่าแล้ว",
@@ -1598,19 +1329,4 @@ const QUALITY_LABELS: Record<string, string> = {
 function roundTo(val: number, decimals: number): number {
   const factor = Math.pow(10, decimals);
   return Math.round(val * factor) / factor;
-}
-
-// Yesterday's 14:00 must not look like today's, so an older reading also shows its date.
-function LastMeasured({ at, loadedAt }: { at: string | null; loadedAt?: string }) {
-  if (!at) return null;
-  const measured = new Date(at);
-  const isToday = loadedAt != null && measured.toDateString() === new Date(loadedAt).toDateString();
-  return (
-    <span style={{ fontSize: 12, color: "var(--ink-500)" }}>
-      วัดล่าสุด:{" "}
-      {isToday
-        ? measured.toLocaleTimeString("th-TH")
-        : measured.toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
-    </span>
-  );
 }

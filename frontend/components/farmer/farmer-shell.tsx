@@ -9,6 +9,7 @@ import {
   FlaskConical,
   LandPlot,
   LineChart,
+  Menu,
   UserRound,
   X,
   Zap,
@@ -33,16 +34,18 @@ type InboxAlert = {
   created_at: string;
 };
 
+// With `short` in the bar at the bottom of a phone, the others behind its last button.
 const links = [
-  { href: "/telemetry", label: "อากาศและดิน", icon: LineChart },
-  { href: "/relays", label: "ปั๊มน้ำและวาล์ว", icon: Zap },
-  { href: "/alerts", label: "การแจ้งเตือน", icon: Bell },
-  { href: "/activities", label: "บันทึกกิจกรรม", icon: ClipboardList },
+  { href: "/telemetry", label: "อากาศและดิน", short: "อากาศและดิน", icon: LineChart },
+  { href: "/relays", label: "ปั๊มน้ำและวาล์ว", short: "ปั๊มน้ำ", icon: Zap },
+  { href: "/alerts", label: "การแจ้งเตือน", short: "แจ้งเตือน", icon: Bell },
+  { href: "/activities", label: "บันทึกกิจกรรม", short: "กิจกรรม", icon: ClipboardList },
   { href: "/reports", label: "รายงาน", icon: FileSpreadsheet },
   { href: "/farms", label: "สวนและแปลง", icon: LandPlot },
   { href: "/devices", label: "อุปกรณ์", icon: Cpu },
   { href: "/profile", label: "โปรไฟล์", icon: UserRound },
 ];
+const RESEARCH = { href: "/research", label: "งานวิจัย", icon: FlaskConical };
 
 export function FarmerShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -96,6 +99,7 @@ export function FarmerShell({ children }: { children: React.ReactNode }) {
   }, [showDropdown]);
 
   const openCount = inbox.filter((i) => i.state === "OPEN").length;
+  const menu = isResearcher ? [...links, RESEARCH] : links;
 
   return (
     <div className="farmer-layout">
@@ -246,7 +250,7 @@ export function FarmerShell({ children }: { children: React.ReactNode }) {
 
       <div className="farmer-frame">
         <nav className="farmer-nav" aria-label="เมนูจัดการสวน">
-          {links.map(({ href, label, icon: Icon }) => (
+          {menu.map(({ href, label, icon: Icon }) => (
             <Link
               key={href}
               href={href}
@@ -257,12 +261,63 @@ export function FarmerShell({ children }: { children: React.ReactNode }) {
               <span>{label}</span>
             </Link>
           ))}
-          {isResearcher && (
-            <Link href="/research" aria-label="งานวิจัย"><FlaskConical aria-hidden="true" /><span>งานวิจัย</span></Link>
-          )}
         </nav>
         <main className="farmer-main">{children}</main>
       </div>
+      <PhoneMenu key={pathname} menu={menu} pathname={pathname} openCount={openCount} />
     </div>
+  );
+}
+
+/** Only on a phone, in the place of the menu at the side. */
+function PhoneMenu({ menu, pathname, openCount }: { menu: Array<{ href: string; label: string; short?: string; icon: typeof Bell }>; pathname: string; openCount: number }) {
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const others = menu.filter((link) => !link.short);
+  const here = (href: string) => (pathname.startsWith(href) ? "page" as const : undefined);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setOpen(false);
+      button.current?.focus();
+    };
+    document.addEventListener("keydown", close);
+    return () => document.removeEventListener("keydown", close);
+  }, [open]);
+
+  return (
+    <nav className="phone-menu" aria-label="เมนูจัดการสวน">
+      {open && (
+        <div className="phone-menu__others" onClick={() => setOpen(false)}>
+          <div id="phone-menu-others">
+            {others.map(({ href, label, icon: Icon }) => (
+              <Link key={href} href={href} aria-current={here(href)}><Icon aria-hidden="true" />{label}</Link>
+            ))}
+          </div>
+        </div>
+      )}
+      <div className="phone-menu__bar">
+        {menu.map(({ href, label, short, icon: Icon }) => short && (
+          <Link key={href} href={href} aria-label={href === "/alerts" && openCount > 0 ? `${label} รอตรวจสอบ ${openCount} รายการ` : label} aria-current={here(href)}>
+            <Icon aria-hidden="true" />
+            <span>{short}</span>
+            {href === "/alerts" && openCount > 0 && <b aria-hidden="true">{openCount}</b>}
+          </Link>
+        ))}
+        <button
+          ref={button}
+          type="button"
+          aria-expanded={open}
+          aria-controls={open ? "phone-menu-others" : undefined}
+          data-here={others.some(({ href }) => here(href)) || undefined}
+          onClick={() => setOpen((value) => !value)}
+        >
+          <Menu aria-hidden="true" />
+          <span>เพิ่มเติม</span>
+        </button>
+      </div>
+    </nav>
   );
 }
