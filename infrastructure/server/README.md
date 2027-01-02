@@ -54,7 +54,7 @@ cd durisense/infrastructure/server
 
 จากนั้นเปิด `.env` แล้วกรอกบัญชีอีเมลที่ใช้ส่งการแจ้งเตือน (`DURISENSE_SMTP_...`)
 ใส่อีเมลสำหรับติดต่อเรื่องข้อมูลส่วนตัวใน `DURISENSE_CONTACT_EMAIL` ด้วย ทุกคนที่เปิดหน้านโยบายจะเห็นอีเมลนี้
-ถ้าจะให้สมาชิกเข้าสู่ระบบด้วย Google ได้ ทำตาม[คู่มือนี้](../../docs/operations/google-sign-in.md)หลังติดตั้งเสร็จ
+ถ้าจะให้สมาชิกเข้าสู่ระบบด้วย Google ได้ ทำตาม[คู่มือนี้](../../docs/operations/google-sign-in.md)หลังติดตั้งเสร็จ ส่วน LINE อยู่ใน[คู่มือ LINE](../../docs/operations/line-sign-in.md)
 ถ้ามี token ของกรมอุตุนิยมวิทยา ใส่ได้ตาม[คู่มือพยากรณ์อากาศ](../../docs/operations/weather-forecast.md) ถ้าไม่มี การ์ดพยากรณ์จะใช้ Open-Meteo
 เก็บสำเนา `.env` ไว้ที่ปลอดภัยนอก server เพราะไฟล์นี้ไม่อยู่ในข้อมูลสำรอง
 

@@ -114,7 +114,7 @@ async def callback(
         return response
 
     if error or not code:
-        return await stop("cancelled" if error == "access_denied" else "failed")
+        return await stop("cancelled" if error.lower() == "access_denied" else "failed")
     try:
         person = await fetch_person(known, code, **accounts.unpack(attempt, settings), settings=settings)
     except SocialError:

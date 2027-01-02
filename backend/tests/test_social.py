@@ -1,12 +1,14 @@
 """Signing up and in with the account of a provider. The simulated provider speaks the real protocol."""
 
+import json
 import logging
 from datetime import timedelta
 from urllib.parse import parse_qs, urlsplit
 
 import jwt
 import pytest
-from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from httpx import ASGITransport, AsyncClient, MockTransport, Request, Response
 from pydantic import ValidationError
 from sqlalchemy import delete, func, select, update
@@ -391,6 +393,97 @@ async def test_google_is_off_until_both_settings_are_filled_in(client, monkeypat
         monkeypatch.setattr(get_settings(), name, "" if name == missing else value)
     assert "google" not in [item["code"] for item in (await client.get(f"{AUTH}/options")).json()["providers"]]
     assert local((await client.get(f"{SOCIAL}/google/start")).headers["location"]) == "/login?state=social-failed"
+
+
+LINE = {"line_channel_id": "1234567890", "line_channel_secret": "0123456789abcdef0123456789abcdef"}
+LINE_KEY = ec.generate_private_key(ec.SECP256R1())
+
+
+@pytest.fixture
+def line(monkeypatch):
+    """Switches LINE on, as its documents describe it. `way` says how the token is signed; the secret is that of the channel."""
+    for name, value in LINE.items():
+        monkeypatch.setattr(get_settings(), name, value)
+    asked, claims, way = [], {}, {"algorithm": "HS256", "key": LINE["line_channel_secret"]}
+
+    def answer(request: Request) -> Response:
+        asked.append(request)
+        if str(request.url) == "https://api.line.me/oauth2/v2.1/certs":
+            return Response(200, json={"keys": [json.loads(jwt.algorithms.ECAlgorithm.to_jwk(LINE_KEY.public_key())) | {"kid": "line-1", "alg": "ES256"}]})
+        assert (request.method, str(request.url)) == ("POST", "https://api.line.me/oauth2/v2.1/token")
+        now = now_utc()
+        told = {
+            "iss": "https://access.line.me", "aud": LINE["line_channel_id"], "sub": "U1234567890abcdef1234567890abcdef", "iat": now,
+            "exp": now + timedelta(hours=1), "amr": ["linesso"], "name": "สมชาย", "picture": "https://profile.example/p",
+        }
+        headers = {} if way["algorithm"] == "HS256" else {"kid": "line-1"}
+        return Response(200, json={"id_token": jwt.encode(told | claims, **way, headers=headers), "access_token": "not-used"})
+
+    monkeypatch.setattr(social, "http_client", lambda: AsyncClient(transport=MockTransport(answer)))
+    return asked, claims, way
+
+
+async def visit_line(client, claims, **back) -> str:
+    started = await client.get(f"{SOCIAL}/line/start")
+    query = {name: value for name, [value] in parse_qs(urlsplit(started.headers["location"]).query).items()}
+    claims["nonce"] = query["nonce"]
+    answer = await client.get(f"{SOCIAL}/line/callback", params={"state": query["state"], **(back or {"code": "abcd"})})
+    return local(answer.headers["location"])
+
+
+@pytest.mark.parametrize("way", [{}, {"algorithm": "ES256", "key": LINE_KEY}], ids=["HS256", "ES256"])
+async def test_line(client, line, way):
+    asked, claims, signing = line
+    signing.update(way)
+    assert {"code": "line", "name": "LINE"} in (await client.get(f"{AUTH}/options")).json()["providers"]
+    address = urlsplit((await client.get(f"{SOCIAL}/line/start")).headers["location"])
+    assert f"{address.scheme}://{address.netloc}{address.path}" == "https://access.line.me/oauth2/v2.1/authorize"
+    query = parse_qs(address.query)
+    callback = f"{get_settings().public_app_url}/api/v1/auth/social/line/callback"
+    # Asking for the address would fail as long as LINE has not allowed it.
+    assert (query["client_id"], query["redirect_uri"], query["scope"]) == ([LINE["line_channel_id"]], [callback], ["openid profile"])
+    assert LINE["line_channel_secret"] not in address.query
+
+    assert await visit_line(client, claims) == "/register/complete"
+    sent = parse_qs(asked[0].content.decode())
+    assert (sent["client_secret"], sent["code"], sent["redirect_uri"]) == ([LINE["line_channel_secret"]], ["abcd"], [callback])
+    pending = (await client.get(f"{SOCIAL}/pending")).json()
+    assert (pending["full_name"], pending["email"], pending["email_verified"]) == ("สมชาย", None, False)
+    # The address is typed, so it has to be confirmed before anybody gets in.
+    done = (await client.post(f"{SOCIAL}/complete", json=SIGN_UP)).json()
+    assert done["status"] == "PENDING_VERIFICATION"
+    assert await visit_line(client, claims) == "/login?state=social-pending"
+    assert (await client.post(f"{AUTH}/verify-email", json={"token": done["verification_token"]})).status_code == 200
+    assert await visit_line(client, claims) == "/login"
+    assert (await client.get(f"{AUTH}/session")).json()["email"] == "somchai@example.com"
+
+
+async def test_line_says_cancelled_in_capitals(client, line):
+    assert await visit_line(client, {}, error="ACCESS_DENIED", error_description="denied") == "/login?state=social-cancelled"
+    assert await visit_line(client, {}, error="SERVER_ERROR") == "/login?state=social-failed"
+
+
+PUBLIC_KEY = LINE_KEY.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo).hex()
+
+
+@pytest.mark.parametrize(("way", "claims"), [
+    ({"key": "another-secret-another-secret-123"}, {}), ({"algorithm": "none", "key": None}, {}),
+    ({"key": PUBLIC_KEY}, {}), ({"algorithm": "ES256", "key": ec.generate_private_key(ec.SECP256R1())}, {}),
+    ({"algorithm": "RS256", "key": STRANGER}, {}), ({}, {"aud": "9999999999"}), ({}, {"iss": "https://line.example"}),
+    ({}, {"exp": now_utc() - timedelta(minutes=5)}),
+], ids=["secret", "unsigned", "public key as secret", "key", "other algorithm", "channel", "issuer", "old"])
+async def test_line_tokens_that_prove_nothing(client, line, way, claims):
+    line[2].update(way)
+    line[1].update(claims)
+    assert await visit_line(client, line[1]) == "/login?state=social-failed"
+    assert await count(UserIdentity) == 0 and "durisense_session" not in client.cookies
+
+
+@pytest.mark.parametrize("missing", LINE)
+async def test_line_is_off_until_both_settings_are_filled_in(client, monkeypatch, missing):
+    for name, value in LINE.items():
+        monkeypatch.setattr(get_settings(), name, "" if name == missing else value)
+    assert "line" not in [item["code"] for item in (await client.get(f"{AUTH}/options")).json()["providers"]]
 
 
 async def test_suspended_members_and_administrators(client):

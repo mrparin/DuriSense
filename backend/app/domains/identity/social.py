@@ -41,6 +41,8 @@ class Provider:
     client_id: str
     client_secret: str
     scope: str = "openid profile email"
+    # How it may sign its tokens. HS256 is done with our secret, the others with the keys at keys_url.
+    algorithms: tuple[str, ...] = ("RS256",)
     # What this provider alone wants to be asked with.
     extra: dict[str, str] = field(default_factory=dict)
 
@@ -64,6 +66,17 @@ def active_providers(settings: Settings) -> dict[str, Provider]:
         providers.append(Provider(
             "simulated", (SIMULATED_ISSUER,), f"{settings.public_app_url.rstrip('/')}{SIMULATED_PATH}/authorize",
             f"{inside}/token", f"{inside}/keys", SIMULATED_CLIENT, SIMULATED_SECRET,
+        ))
+    if settings.line_channel_id and settings.line_channel_secret:
+        providers.append(Provider(
+            "line", ("https://access.line.me",), "https://access.line.me/oauth2/v2.1/authorize",
+            "https://api.line.me/oauth2/v2.1/token", "https://api.line.me/oauth2/v2.1/certs",
+            settings.line_channel_id, settings.line_channel_secret,
+            # No "email": LINE does not say whether it was confirmed, so people have to confirm one with DuriSense anyway,
+            # and it would need a permission that LINE gives on request only.
+            scope="openid profile",
+            # Its guide says HS256 for web pages, its discovery document says ES256.
+            algorithms=("HS256", "ES256"),
         ))
     if settings.google_client_id and settings.google_client_secret:
         providers.append(Provider(
@@ -106,11 +119,17 @@ async def fetch_person(provider: Provider, code: str, nonce: str, verifier: str,
             })
             answer.raise_for_status()
             token = answer.json()["id_token"]
-            keys = await http.get(provider.keys_url)
-            keys.raise_for_status()
-        key = jwt.PyJWKSet.from_dict(keys.json())[jwt.get_unverified_header(token)["kid"]]
+            header = jwt.get_unverified_header(token)
+            if header["alg"] not in provider.algorithms:
+                raise SocialError("algorithm")
+            if header["alg"] == "HS256":
+                key = provider.client_secret
+            else:
+                keys = await http.get(provider.keys_url)
+                keys.raise_for_status()
+                key = jwt.PyJWKSet.from_dict(keys.json())[header["kid"]]
         claims = jwt.decode(
-            token, key, algorithms=["RS256"], audience=provider.client_id, issuer=provider.issuers, leeway=60,
+            token, key, algorithms=[header["alg"]], audience=provider.client_id, issuer=provider.issuers, leeway=60,
             options={"require": ["exp", "iat", "iss", "aud", "sub"], "strict_aud": True},
         )
         if not hmac.compare_digest(str(claims.get("nonce", "")).encode(), nonce.encode()):

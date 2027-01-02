@@ -3364,6 +3364,12 @@ h3 {
 /* Google's rules for its button: this white, this edge, this text, its logo unchanged and 10px before the text. */
 .button--google { gap: 10px; border-color: #747775; background: #ffffff; color: #1f1f1f; }
 .button--google:hover { background: #f8faf8; }
+/* LINE's rules: this green, darker by 10% and 30%, white text, its logo unchanged and a thin line after it. */
+.button--line { gap: 0; padding: 3px 0; background: #06c755; color: #ffffff; }
+.button--line:hover { background: linear-gradient(rgb(0 0 0 / 10%) 0 0), #06c755; }
+.button--line:active { background: linear-gradient(rgb(0 0 0 / 30%) 0 0), #06c755; }
+.button--line img { align-self: stretch; box-sizing: content-box; flex: none; margin: -3px 0; padding: 3px 4px; border-right: 1px solid rgb(0 0 0 / 8%); }
+.button--line span { flex: 1; padding: 0 var(--space-4); }
 .ordinary-browser { display: grid; gap: var(--space-3); justify-items: start; padding: var(--space-4); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); }
 .ordinary-browser p { margin: 0; color: var(--ink-700); font-size: 15px; line-height: 1.6; }
 .sign-in-methods .ordinary-browser { flex: 1 1 100%; }

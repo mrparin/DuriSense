@@ -5,6 +5,7 @@
 # ./setup.sh new NAME coolify   the same, on a server where Coolify has the ports 80 and 443
 # ./setup.sh accounts        gives services without a database account of their own one in .env; the rest stays
 # ./setup.sh google          asks for the client ID and secret of "sign in with Google", and puts them in .env
+# ./setup.sh line            the same for "sign in with LINE"
 # ./setup.sh tmd             asks for the token of the Thai Meteorological Department, and puts it in .env
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -141,6 +142,22 @@ google() {
   echo "Saved in .env. Run docker compose up -d to show the button."
 }
 
+line() {
+  [[ -f .env ]] || { echo "there is no .env yet: use ./setup.sh new NAME"; exit 1; }
+  local id password
+  echo "Callback URL to give to LINE:"
+  echo "  $(setting DURISENSE_PUBLIC_URL)$(setting DURISENSE_BASE_PATH)/api/v1/auth/social/line/callback"
+  read -rp "Channel ID: " id
+  read -rsp "Channel secret (stays invisible): " password; echo
+  id=${id//[[:space:]]/}; password=${password//[[:space:]]/}
+  [[ $id =~ ^[0-9]{10}$ ]] || { echo "Nothing was changed: a channel ID has 10 digits"; exit 1; }
+  [[ $password =~ ^[0-9a-f]{32}$ ]] || { echo "Nothing was changed: a channel secret has 32 digits and letters from a to f"; exit 1; }
+  # LINE looks at the code of a sign-in before it looks at the secret, so there is no way to ask whether it is right.
+  put DURISENSE_LINE_CHANNEL_ID "$id"
+  put DURISENSE_LINE_CHANNEL_SECRET "$password"
+  echo "Saved in .env. Run docker compose up -d to show the button, and try it: a wrong secret only shows there."
+}
+
 tmd() {
   [[ -f .env ]] || { echo "there is no .env yet: use ./setup.sh new NAME"; exit 1; }
   local token answer expires body
@@ -187,6 +204,7 @@ case ${1:-} in
   new) new "${2:-}" "${3:-}" ;;
   accounts) accounts ;;
   google) google ;;
+  line) line ;;
   tmd) tmd ;;
-  *) sed -n '2,8p' "$0"; exit 2 ;;
+  *) sed -n '2,9p' "$0"; exit 2 ;;
 esac

@@ -48,6 +48,9 @@ class Settings(BaseSettings):
     # Sign-in with Google. The button is only there when both are filled in.
     google_client_id: str | None = None
     google_client_secret: str | None = None
+    # The same for LINE.
+    line_channel_id: str | None = None
+    line_channel_secret: str | None = None
     # Forecasts for the sub-districts of the farms. Only the centre of a sub-district is sent to the weather services.
     weather_forecast: bool = False
     # Of the Thai Meteorological Department. Without it, forecasts come from Open-Meteo alone.
