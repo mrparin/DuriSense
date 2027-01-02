@@ -2247,12 +2247,17 @@ h3 {
 .registry-form__grid { align-items: start; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4); margin-bottom: var(--space-5); }
 .registry-form__wide { grid-column: span 2; }
 .registry-form__actions { display: flex; gap: var(--space-3); }
-.plot-watering { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); align-items: start; gap: var(--space-4); min-width: 0; margin: 0; padding: var(--space-4) 0 0; border: 0; border-top: 1px solid var(--line-strong); }
-.plot-watering legend { float: left; grid-column: 1 / -1; padding: 0; font-weight: 700; }
-.plot-watering > p { grid-column: 1 / -1; max-width: 80ch; margin: calc(-1 * var(--space-2)) 0 0; color: var(--ink-600); font-size: 14px; }
-.plot-watering .form-field--stage { grid-column: 1 / -1; }
-.plot-watering .form-field--stage select { max-width: 360px; }
-.plot-watering .form-field--stage .form-field__hint { max-width: 80ch; }
+.plot-fields { display: grid; gap: var(--space-6); margin-bottom: var(--space-6); }
+.plot-part { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); align-items: start; gap: var(--space-4); min-width: 0; margin: 0; padding: 0; border: 0; }
+.plot-part legend { float: left; grid-column: 1 / -1; padding: 0; font-size: 18px; font-weight: 700; }
+.plot-part__wide, .plot-advice { grid-column: 1 / -1; }
+.plot-advice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3) var(--space-4); min-height: 76px; padding: var(--space-3) var(--space-4); border-left: 4px solid var(--brand-600); background: var(--brand-50); }
+.plot-advice p { max-width: 75ch; margin: 0; }
+.plot-advice small { display: block; color: var(--ink-600); font-size: 14px; }
+.plot-about { border-block: 1px solid var(--line-strong); }
+.plot-about summary { padding: var(--space-4) 0; font-weight: 700; cursor: pointer; }
+.plot-about summary span { margin-left: var(--space-2); color: var(--ink-600); font-size: 14px; font-weight: 400; }
+.plot-about .plot-part { padding-bottom: var(--space-5); }
 /* Only for people who have the page read to them. */
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .weather-forecast { padding: var(--space-5); container-type: inline-size; }
@@ -2372,6 +2377,21 @@ h3 {
 .soil-forecast__numbers dd { margin: 0; color: var(--ink-600); font-size: 13px; }
 .soil-forecast__numbers dt + dd { color: var(--ink-950); font-size: 22px; font-weight: 700; }
 .soil-forecast__numbers a { color: var(--brand-700); text-decoration: underline; }
+.watering-now { border: 1px solid var(--line-strong); }
+.watering-now__parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 1px; background: var(--line); }
+.watering-now__parts > div { min-width: 0; padding: var(--space-4) var(--space-5); background: #fff; }
+.watering-now :is(label, .watering-now__label) { display: block; margin-bottom: 6px; color: var(--ink-700); font-size: 14px; font-weight: 700; }
+.watering-now select { width: 100%; min-height: 46px; padding: 9px 11px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: #fff; font-size: 16px; }
+.watering-now p { margin: 6px 0 0; color: var(--ink-600); font-size: 14px; }
+.watering-now a { color: var(--brand-700); text-decoration: underline; }
+.watering-now__buttons, .watering-now__answer { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
+.watering-now__buttons { margin-top: 10px; }
+.watering-now__answer { min-height: 46px; }
+.watering-now__answer strong { font-size: 26px; line-height: 1.25; }
+.watering-now__same { color: var(--success); font-weight: 700; }
+.watering-now .watering-now__saved { margin: 0; padding: 10px var(--space-5); background: var(--success-soft); color: var(--success); font-weight: 600; }
+.watering-now .watering-now__saved--failed { background: var(--danger-soft); color: var(--danger); }
+.watering-now__saved button { min-height: 32px; margin-left: var(--space-2); padding: 4px; border: 0; background: none; color: inherit; font-weight: inherit; text-decoration: underline; cursor: pointer; }
 .soil-forecast__chart figcaption { display: flex; flex-wrap: wrap; gap: 4px var(--space-5); margin-bottom: var(--space-2); color: var(--ink-700); font-size: 13px; }
 .soil-forecast__chart i { display: inline-block; width: 18px; height: 3px; margin-right: 6px; vertical-align: middle; }
 .soil-forecast__chart svg { display: block; touch-action: pan-y; }

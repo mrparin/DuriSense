@@ -28,7 +28,7 @@ import { acidityLevel, SoilForecast } from "./soil-forecast";
 import { WeatherBanner } from "./weather-banner";
 import { WeatherForecast } from "./weather-forecast";
 
-type Farm = { id: string; name: string; simulated: boolean };
+type Farm = { id: string; name: string; simulated: boolean; membership_role?: "OWNER" | "MANAGER" | "MEMBER" | "TECHNICIAN" };
 type Plot = { id: string; name: string; water_below_pct: number | null };
 
 type MetricValue = {
@@ -703,7 +703,14 @@ export function TelemetryDashboard({ viewed, about }: { viewed?: Farm; about?: s
             )}
           </section>
 
-          <SoilForecast farmId={farmId} plotId={selectedPlotId} reloads={forecastReloads} acidity={acidity} airNow={airNow} />
+          <SoilForecast
+            farmId={farmId}
+            plotId={selectedPlotId}
+            canChange={!viewed && ["OWNER", "MANAGER"].includes(farms.find((farm) => farm.id === farmId)?.membership_role ?? "")}
+            reloads={forecastReloads}
+            acidity={acidity}
+            airNow={airNow}
+          />
 
           {/* Section 3: Interactive Time-Series Charts */}
           <section ref={chartRef} className="registry-surface" style={{ padding: "var(--space-5)" }}>

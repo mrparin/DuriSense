@@ -1,10 +1,12 @@
 "use client";
 
 import { CheckCircle2, Clock3, Droplets, DropletOff, Flower2, Leaf, LoaderCircle, TriangleAlert, WifiOff } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { OwnerLink } from "./owner-link";
-import { GROWTH_STAGES, type GrowthStage } from "@/lib/growth-stages";
+import { WateringNow } from "./watering-now";
+import type { GrowthStage } from "@/lib/growth-stages";
+import { firstMinutesText, type WateringPlan } from "@/lib/watering";
 
 type Expected = { at: string; value: number; low: number; high: number };
 
@@ -33,19 +35,8 @@ type SensorForecast = {
   water_below: number;
   water_below_is_default: boolean;
   water_below_today: number;
-  watering: {
-    needs_litres_a_day: number | null;
-    give_litres_a_day: number | null;
-    minutes: number | null;
-    litres: number | null;
-    lasts_days: number | null;
-    every_days: number | null;
-    should_take_minutes: number | null;
-    first_litres_low: number | null;
-    first_litres_high: number | null;
-    first_minutes_low: number | null;
-    first_minutes_high: number | null;
-  } | null;
+  watering: WateringPlan | null;
+  watering_by_stage: Record<GrowthStage, WateringPlan>;
   rain: { rain: "ENOUGH" | "UNSURE" | "TOO_LITTLE" | "NONE"; can_wait: boolean; message: string } | null;
   growth_stage: GrowthStage | null;
   growth_stage_since: string | null;
@@ -133,22 +124,24 @@ function formatDay(time: number): string {
 
 const formatMoment = (at: string) => `${formatDay(Date.parse(at))} ${formatTime(Date.parse(at))}`;
 
-export function SoilForecast({ farmId, plotId, reloads, acidity, airNow }: {
-  farmId: string; plotId: string; reloads: number; acidity: Record<string, Acidity>; airNow: Record<string, AirNow>;
+export function SoilForecast({ farmId, plotId, canChange, reloads, acidity, airNow }: {
+  farmId: string; plotId: string; canChange: boolean; reloads: number; acidity: Record<string, Acidity>; airNow: Record<string, AirNow>;
 }) {
   const [data, setData] = useState<ForecastData | null>(null);
   const [failed, setFailed] = useState(false);
 
+  const fetchForecast = useCallback(() => apiFetch<ForecastData>(`/farms/${farmId}/soil-moisture/forecast`), [farmId]);
+
   useEffect(() => {
     if (!farmId) return;
     let active = true;
-    const load = () => apiFetch<ForecastData>(`/farms/${farmId}/soil-moisture/forecast`)
+    const load = () => fetchForecast()
       .then((result) => { if (active) { setData(result); setFailed(false); } })
       .catch(() => { if (active) setFailed(true); });
     load();
     const timer = setInterval(load, RELOAD_MS);
     return () => { active = false; clearInterval(timer); };
-  }, [farmId, reloads]);
+  }, [farmId, fetchForecast, reloads]);
 
   const shown = data?.farm_id === farmId ? data : null;
   const sensors = shown?.sensors.filter((sensor) => plotId === "all" || sensor.plot_id === plotId) ?? [];
@@ -170,7 +163,7 @@ export function SoilForecast({ farmId, plotId, reloads, acidity, airNow }: {
         </div>
       ) : (
         <>
-          {sensors.map((sensor) => <SensorCard key={sensor.sensor_id} sensor={sensor} acidity={acidity[sensor.sensor_id]} airNow={airNow[sensor.sensor_id]} airHours={`${shown.air_from_hour}:00-${shown.air_until_hour}:00 น.`} />)}
+          {sensors.map((sensor) => <SensorCard key={sensor.sensor_id} sensor={sensor} canChange={canChange} onSaved={() => fetchForecast().then(setData)} acidity={acidity[sensor.sensor_id]} airNow={airNow[sensor.sensor_id]} airHours={`${shown.air_from_hour}:00-${shown.air_until_hour}:00 น.`} />)}
           <AirLevels data={shown} newest={new Set(sensors.flatMap((sensor) => sensor.air?.level ?? []))} />
         </>
       )}
@@ -233,16 +226,8 @@ function AirLevels({ data, newest }: { data: ForecastData; newest: Set<AirPull> 
 const litresText = (value: number) => `${Math.round(value).toLocaleString("th-TH")} ลิตร`;
 const daysText = (days: number) => (days < 1 ? "ใช้ได้ไม่ถึง 1 วัน" : `พอใช้ราว ${days < 10 ? Number(days.toFixed(1)) : Math.round(days)} วัน`);
 
-const everyText = (days: number) => (days === 1 ? "ทุกวัน" : `ทุก ${days} วัน`);
-
-function durationText(minutes: number): string {
-  if (minutes > 24 * 60) return "เกิน 24 ชั่วโมง";
-  return minutes < 120 ? `ราว ${Math.max(1, Math.round(minutes))} นาที` : `ราว ${Number((minutes / 60).toFixed(1))} ชั่วโมง`;
-}
-
 function WaterNumbers({ watering, stage }: { watering: NonNullable<SensorForecast["watering"]>; stage: GrowthStage | null }) {
-  const { litres, minutes, lasts_days: days, needs_litres_a_day: needs, give_litres_a_day: give, every_days: every, should_take_minutes: should } = watering;
-  const missing = every === null ? "กรอกว่าให้น้ำทุกกี่วัน" : needs === null ? "กรอกความกว้างของพุ่มใบ" : "กรอกสเปกหัวจ่ายน้ำ";
+  const { litres, minutes, lasts_days: days, needs_litres_a_day: needs, give_litres_a_day: give } = watering;
   return (
     <dl className="soil-forecast__numbers">
       <div>
@@ -252,17 +237,6 @@ function WaterNumbers({ watering, stage }: { watering: NonNullable<SensorForecas
           {needs !== null && give !== null
             ? <>ต้นหนึ่งใช้ราว {litresText(needs)} เผื่อน้ำสูญเสียอีก {Math.round((give / needs - 1) * 100)}%{!stage && <> · <OwnerLink href="/farms" otherwise="ยังไม่ได้ระบุระยะของต้น">ระบุระยะของต้น</OwnerLink></>}</>
             : <OwnerLink href="/farms" otherwise="ยังไม่ได้กรอกความกว้างของพุ่มใบ">กรอกความกว้างของพุ่มใบ</OwnerLink>}
-        </dd>
-      </div>
-      <div>
-        <dt>ควรเปิดน้ำครั้งละ</dt>
-        <dd>{should !== null ? durationText(should) : "ยังไม่รู้"}</dd>
-        <dd>
-          {should === null || every === null
-            ? <OwnerLink href="/farms" otherwise={`ยังไม่ได้${missing}`}>{missing}</OwnerLink>
-            : should > 24 * 60
-              ? <OwnerLink href="/farms" otherwise="ตัวเลขของหัวจ่ายน้ำอาจไม่ถูกต้อง">ตรวจตัวเลขของหัวจ่ายน้ำอีกครั้ง</OwnerLink>
-              : `ถ้าให้น้ำ${everyText(every)}${minutes !== null ? ` · ตอนนี้ตั้งไว้ ${minutes} นาที` : ""}`}
         </dd>
       </div>
       <div>
@@ -284,22 +258,8 @@ const STAGE_TIPS: Partial<Record<GrowthStage, string>> = {
 // Once, after water was held back. An amount for a tree that bears fruit already.
 function firstWateringText(watering: SensorForecast["watering"]): string {
   if (!watering || watering.first_litres_low === null) return "";
-  const { first_litres_low: litres, first_litres_high: most, first_minutes_low: low, first_minutes_high: high } = watering;
-  const minutes = low !== null && high !== null && high <= 24 * 60
-    ? ` เปิดน้ำ${durationText(low)} ถึง ${durationText(high).replace("ราว ", "")}`
-    : "";
-  return `ให้ครั้งเดียวราว ${litres}-${most} ลิตรต่อต้น${minutes} แล้วงดน้ำต่ออีก 4-5 วัน ปริมาณนี้สำหรับต้นที่ให้ผลผลิตแล้ว ต้นเล็กให้น้อยลง`;
-}
-
-// How long to water, for the days on which the advice is to water.
-function howLongFor(watering: SensorForecast["watering"]): string {
-  if (!watering) return "";
-  const { litres, minutes, lasts_days: days, every_days: every, should_take_minutes: should } = watering;
-  if (should !== null && every !== null && should <= 24 * 60) {
-    return `ถ้าให้น้ำ${everyText(every)} ควรเปิดครั้งละ${durationText(should)}${minutes !== null ? ` ตอนนี้ตั้งไว้ ${minutes} นาที` : ""}`;
-  }
-  if (litres === null) return "";
-  return `เปิดน้ำครั้งละ ${minutes} นาทีตามที่ตั้งไว้ ต้นหนึ่งได้น้ำราว ${litresText(litres)}${days !== null ? ` ${daysText(days)}` : ""}`;
+  const time = firstMinutesText(watering);
+  return `ให้ครั้งเดียวราว ${watering.first_litres_low}-${watering.first_litres_high} ลิตรต่อต้น${time ? ` เปิดน้ำ${time}` : ""} แล้วงดน้ำต่ออีก 4-5 วัน ปริมาณนี้สำหรับต้นที่ให้ผลผลิตแล้ว ต้นเล็กให้น้อยลง`;
 }
 
 const BY_MOISTURE = new Set<Advice>(["WATER_NOW", "WATER_BY_TOMORROW", "CHECK_TOMORROW", "NOT_YET", "SOIL_WET"]);
@@ -343,9 +303,9 @@ function reasonFor(sensor: SensorForecast): string {
   }
 }
 
-function StageAdvice({ sensor }: { sensor: SensorForecast }) {
+function StageAdvice({ sensor, canChange }: { sensor: SensorForecast; canChange: boolean }) {
   const { advice, stage_days_from: from } = sensor;
-  const change = <OwnerLink href="/farms" otherwise="เจ้าของสวนเปลี่ยนระยะของต้น">เปลี่ยนระยะของต้น</OwnerLink>;
+  const change = canChange ? "เปลี่ยนระยะของต้นด้านล่าง" : "เจ้าของสวนเปลี่ยนระยะของต้น";
   const days = from ? daysSince(from) : null;
   switch (advice) {
     case "WITHHELD": return <span>{days !== null && (days > 0 ? `กักโศกมา ${days} วันแล้ว ` : "เริ่มนับวันนี้ ")}ปกติงดน้ำ 10-14 วัน ถ้าดินเปียก ระบบจะเริ่มนับใหม่ เมื่อครบ 10 วันจะเตือนให้ดูใบ</span>;
@@ -368,7 +328,7 @@ function LevelCard({ about, title, level, value, tone, children }: { about: stri
   );
 }
 
-function SensorCard({ sensor, acidity, airNow, airHours }: { sensor: SensorForecast; acidity?: Acidity; airNow?: AirNow; airHours: string }) {
+function SensorCard({ sensor, canChange, onSaved, acidity, airNow, airHours }: { sensor: SensorForecast; canChange: boolean; onSaved: () => Promise<unknown>; acidity?: Acidity; airNow?: AirNow; airHours: string }) {
   const { air } = sensor;
   // Without a level: the levels are for the average of the daytime, and at night every value would look harmless.
   const latestAir = airNow && `ล่าสุด ${airNow.kpa.toFixed(2)} kPa · วัด${formatMoment(airNow.at)}`;
@@ -380,7 +340,6 @@ function SensorCard({ sensor, acidity, airNow, airHours }: { sensor: SensorForec
   const { expected, track_record: record } = sensor;
   const AdviceIcon = advice?.icon ?? Clock3;
   const airReason = airReasonFor(sensor);
-  const howLong = sensor.advice === "WATER_NOW" || sensor.advice === "WATER_BY_TOMORROW" ? howLongFor(sensor.watering) : "";
   const raised = sensor.water_below_today > sensor.water_below;
   // Red is for soil that really is below the limit of the plot.
   const tone = sensor.advice === "WATER_NOW" && (sensor.advice_by_soil_alone !== "WATER_NOW" || sensor.rain?.can_wait)
@@ -393,7 +352,7 @@ function SensorCard({ sensor, acidity, airNow, airHours }: { sensor: SensorForec
     <article className="soil-forecast__sensor">
       <header>
         <strong>{sensor.display_name}</strong>
-        <span>{sensor.plot_name ? `แปลง ${sensor.plot_name}` : "ยังไม่ได้ระบุแปลง"}{sensor.growth_stage && ` · ระยะ${GROWTH_STAGES[sensor.growth_stage]}`} · รหัสอุปกรณ์ {sensor.sensor_code}</span>
+        <span>{sensor.plot_name ? `แปลง ${sensor.plot_name}` : "ยังไม่ได้ระบุแปลง"} · รหัสอุปกรณ์ {sensor.sensor_code}</span>
       </header>
 
       <div className={`form-status form-status--${tone}`}>
@@ -407,19 +366,22 @@ function SensorCard({ sensor, acidity, airNow, airHours }: { sensor: SensorForec
                 ? `วัดได้แล้ว ${daysMeasured} วัน ต้องมีอย่างน้อย ${daysNeeded} วัน เพื่อให้ระบบรู้ว่าดินตรงนี้แห้งเร็วแค่ไหน`
                 : "มีข้อมูลนานพอแล้ว แต่ยังมีวันที่ไม่มีฝนน้อยเกินไป ระบบจึงยังไม่รู้ว่าดินตรงนี้แห้งเร็วแค่ไหน"}
           </span>
-          <StageAdvice sensor={sensor} />
+          <StageAdvice sensor={sensor} canChange={canChange} />
           {byStage && sensor.pump_schedules_on > 0 && (
             <span><strong>แปลงนี้ยังเปิดใช้เวลาปั๊มอยู่ {sensor.pump_schedules_on} รายการ</strong> ปั๊มจะเปิดเองตามเวลา ถ้าเป็นปั๊มให้น้ำ <OwnerLink href="/relays" otherwise="เจ้าของสวนควรปิดเวลานั้นก่อน">ปิดเวลานั้นก่อน</OwnerLink></span>
           )}
           {airReason && <span>{airReason}</span>}
           {sensor.rain && <span>{sensor.rain.message}</span>}
-          {howLong && <span>{howLong}</span>}
           {sensor.auto_watering && sensor.advice === "WATER_NOW"
             ? <span>แปลงนี้ให้ระบบสั่งปั๊มเอง <OwnerLink href="/relays">ดูว่าให้น้ำแล้วหรือยัง</OwnerLink></span>
             : (sensor.advice === "WATER_NOW" || sensor.advice === "FIRST_WATERING") && <span>ตรวจดินจริงก่อนเปิดน้ำ ระบบไม่ได้สั่งปั๊มให้</span>}
           {sensor.confidence === "LOW" && <span>ที่ผ่านมาพยากรณ์ของเซนเซอร์ตัวนี้ยังไม่แม่น ควรตรวจดินจริงประกอบ</span>}
         </div>
       </div>
+
+      {sensor.plot_id && sensor.watering && (
+        <WateringNow plot={{ ...sensor, plot_id: sensor.plot_id, watering: sensor.watering }} canChange={canChange} onSaved={onSaved} />
+      )}
 
       <div className="level-cards">
         <LevelCard

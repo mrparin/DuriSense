@@ -1,7 +1,7 @@
 from datetime import date, datetime, timedelta, timezone
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, EmailStr, Field, model_validator
 
 from app.domains.registry.models import CalibratedMetric, DeviceKind, DeviceStatus, FarmRole, FarmStatus, GrowthStage, SoilSensorType
 
@@ -87,6 +87,8 @@ class PlotUpdate(BaseModel):
     watering_minutes: int | None = Field(default=None, ge=1, le=1440)
     watering_every_days: int | None = Field(default=None, ge=1, le=30)
     growth_stage: GrowthStage | None = None
+    # Only to take a change of the stage back: the days of the old stage go on from where they were.
+    growth_stage_since: AwareDatetime | None = None
     notes: str | None = Field(default=None, max_length=2000)
 
 

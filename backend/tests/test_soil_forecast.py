@@ -452,6 +452,30 @@ async def test_each_plot_waters_in_its_own_way(orchard, known, filled):
 
 
 @pytest.mark.asyncio
+async def test_page_and_form_see_what_another_stage_or_number_would_mean(client, orchard):
+    known = {"canopy_width_m": 6, "emitters_per_tree": 2, "emitter_lph": 120, "watering_every_days": 3, "watering_minutes": 30}
+    await orchard.change_plot(**known, growth_stage="BRANCH")
+    sensor = await orchard.forecast()
+    by_stage = sensor["watering_by_stage"]
+    assert set(by_stage) == {stage.value for stage in GrowthStage}
+    assert by_stage["BRANCH"] == sensor["watering"] and sensor["growth_stage"] == "BRANCH"
+    assert by_stage["FRUIT_GROWTH"]["should_take_minutes"] == pytest.approx(sensor["watering"]["should_take_minutes"] / 0.75)
+    assert by_stage["FIRST_WATERING"]["first_minutes_low"] == 75
+
+    path = f"farms/{orchard.farm_id}/watering-plan"
+    numbers = "&".join(f"{field}={value}" for field, value in known.items())
+    assert (await orchard.get(f"{path}?{numbers}&growth_stage=YOUNG_FRUIT")).json() == by_stage["YOUNG_FRUIT"]
+    assert (await orchard.get(path)).json()["should_take_minutes"] is None
+    assert (await orchard.get(f"{path}?emitter_lph=0")).status_code == 422
+    assert (await orchard.forecast())["growth_stage"] == "BRANCH"  # asking changes nothing
+    client.cookies.clear()
+    assert (await orchard.get(path)).status_code == 401
+    await register_and_activate(client, {**REGISTRATION, "email": "farmer3@example.com", "farm_name": "Orchard Three"})
+    assert (await login(client, email="farmer3@example.com")).status_code == 200
+    assert (await orchard.get(path)).status_code == 404
+
+
+@pytest.mark.asyncio
 async def test_no_advice_to_water_while_water_is_held_back(orchard):
     levels = drying_soil(HISTORY, last_wetting_ago=60)
     await orchard.measure(levels)
@@ -574,6 +598,12 @@ async def test_plot_knows_since_when_it_is_in_a_stage(orchard):
     assert (await orchard.change_plot(canopy_width_m=6)).json()["growth_stage"] == "FLOWER_INDUCTION"
     next_stage = (await orchard.change_plot(growth_stage="FLOWERING")).json()
     assert since(next_stage) > since(first)
+    # Taking the change back keeps the days counted so far; nobody can start a stage in the future.
+    back = (await orchard.change_plot(growth_stage="FLOWER_INDUCTION", growth_stage_since=since(first).isoformat())).json()
+    assert since(back) == since(first)
+    await orchard.change_plot(growth_stage="FLOWERING")
+    ahead = (await orchard.change_plot(growth_stage="RIPENING", growth_stage_since="2100-01-01T00:00:00Z")).json()
+    assert since(ahead) <= datetime.now(timezone.utc)
     cleared = (await orchard.change_plot(growth_stage=None)).json()
     assert (cleared["growth_stage"], cleared["growth_stage_since"]) == (None, None)
     assert (await orchard.change_plot(growth_stage="SLEEPING")).status_code == 422

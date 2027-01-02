@@ -2,6 +2,7 @@ from datetime import datetime
 from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.domains.registry.models import GrowthStage
 from app.domains.weather.tmd_status import TmdState
 
 
@@ -110,6 +111,17 @@ class AirLevelItem(BaseModel):
     default_limit_becomes: float  # an example: what the default limit for watering is raised to
 
 
+class WateringNumbers(BaseModel):
+    """What a form for a plot holds at the moment; the limits are those of the plot itself."""
+
+    canopy_width_m: float | None = Field(default=None, ge=0.5, le=30)
+    emitters_per_tree: int | None = Field(default=None, ge=1, le=50)
+    emitter_lph: float | None = Field(default=None, ge=1, le=5000)
+    watering_minutes: int | None = Field(default=None, ge=1, le=1440)
+    watering_every_days: int | None = Field(default=None, ge=1, le=30)
+    growth_stage: GrowthStage | None = None
+
+
 class WateringPlanItem(BaseModel):
     """Per tree, by the month and by what is set for the plot; empty where the plot lacks a number."""
 
@@ -158,6 +170,8 @@ class SoilMoistureForecast(BaseModel):
     water_below_is_default: bool
     water_below_today: float  # higher than water_below when the air is dry
     watering: WateringPlanItem | None = None  # only for a sensor in a plot
+    # The same for every growth stage, to show what a change of the stage would mean.
+    watering_by_stage: dict[str, WateringPlanItem] = Field(default_factory=dict)
     # Only with the advice to water, and where people do it. The advice itself does not look at the forecast.
     rain: RainForWatering | None = None
     growth_stage: str | None = None

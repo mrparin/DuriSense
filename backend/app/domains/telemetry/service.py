@@ -1,6 +1,6 @@
 import asyncio
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone, tzinfo
+from datetime import date, datetime, timedelta, timezone, tzinfo
 import math
 from statistics import fmean
 from uuid import UUID
@@ -68,6 +68,7 @@ from app.domains.telemetry.schemas import (
     TimeSeriesPoint,
     TimeSeriesResponse,
     TmdOverview,
+    WateringNumbers,
     WateringPlanItem,
 )
 from app.domains.weather import rain_ahead, tmd_status
@@ -453,6 +454,20 @@ async def _daytime_vpd(db: AsyncSession, farm: Farm, now: datetime) -> dict[UUID
     }
 
 
+def _watering_plan(numbers: Plot | WateringNumbers, stage: GrowthStage | None, today: date) -> WateringPlanItem:
+    return WateringPlanItem.model_validate(watering.plan_watering(
+        today, numbers.canopy_width_m, numbers.emitters_per_tree, numbers.emitter_lph, numbers.watering_minutes,
+        numbers.watering_every_days, stage,
+    ))
+
+
+async def get_watering_plan(db: AsyncSession, farm_id: UUID, numbers: WateringNumbers, user: User) -> WateringPlanItem | None:
+    farm = await check_farm_access(db, farm_id, user)
+    if not farm:
+        return None
+    return _watering_plan(numbers, numbers.growth_stage, now_utc().astimezone(resolve_tz(farm.timezone)).date())
+
+
 def _forecast_moisture(
     sensor: Device, plot: Plot | None, hours: dict[int, float], vpd_kpa: float | None, now: datetime, tz: tzinfo
 ) -> SoilMoistureForecast:
@@ -469,10 +484,9 @@ def _forecast_moisture(
     if vpd_kpa is not None:
         result.air = DaytimeAir(vpd_kpa=round(vpd_kpa, 2), level=forecast.air_level(vpd_kpa).pull.value)
     if plot:
-        result.watering = WateringPlanItem.model_validate(watering.plan_watering(
-            now.astimezone(tz).date(), plot.canopy_width_m, plot.emitters_per_tree, plot.emitter_lph,
-            plot.watering_minutes, plot.watering_every_days, plot.growth_stage,
-        ))
+        today = now.astimezone(tz).date()
+        result.watering = _watering_plan(plot, plot.growth_stage, today)
+        result.watering_by_stage = {stage.value: _watering_plan(plot, stage, today) for stage in GrowthStage}
         result.growth_stage = stage.value if stage else None
         result.growth_stage_since = plot.growth_stage_since and as_utc(plot.growth_stage_since)
     if not hours:

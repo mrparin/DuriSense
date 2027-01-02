@@ -19,7 +19,9 @@ import { FormEvent, useCallback, useEffect, useState } from "react";
 import { ApiError, apiFetch } from "@/lib/api";
 import { farmToOpen, rememberFarm } from "@/lib/farms";
 import { GROWTH_STAGES, type GrowthStage } from "@/lib/growth-stages";
+import { everyText } from "@/lib/watering";
 import { FarmMembershipPanel } from "@/components/farmer/farm-membership-panel";
+import { emittersText, plotDetails, PlotFields, type Plot } from "@/components/farmer/plot-fields";
 import { ResearchConsentPanel } from "@/components/farmer/research-consent-panel";
 import { ThaiAddressFields } from "@/components/common/thai-address-fields";
 
@@ -34,23 +36,6 @@ type Farm = {
   subdistrict?: string | null;
   status: "ACTIVE" | "ARCHIVED";
   membership_role: "OWNER" | "MANAGER" | "MEMBER" | "TECHNICIAN";
-};
-
-type Plot = {
-  id: string;
-  name: string;
-  area_rai?: number | null;
-  crop_variety?: string | null;
-  water_below_pct?: number | null;
-  canopy_width_m?: number | null;
-  emitters_per_tree?: number | null;
-  emitter_lph?: number | null;
-  watering_minutes?: number | null;
-  watering_every_days?: number | null;
-  growth_stage?: GrowthStage | null;
-  growth_stage_since?: string | null;
-  notes?: string | null;
-  active: boolean;
 };
 
 type ViewState = "loading" | "ready" | "unauthorized" | "error";
@@ -364,14 +349,7 @@ export function FarmWorkspace() {
                   </div>
                   <button className="text-action" type="button" onClick={() => setShowPlotForm(false)}>ปิด</button>
                 </div>
-                <div className="registry-form__grid">
-                  <div className="form-field"><label htmlFor="plot-name">ชื่อแปลง</label><input id="plot-name" name="name" required /></div>
-                  <div className="form-field"><label htmlFor="area-rai">พื้นที่ (ไร่)</label><input id="area-rai" name="area_rai" type="number" min="0" step="0.01" /></div>
-                  <div className="form-field"><label htmlFor="crop-variety">พันธุ์ทุเรียน</label><input id="crop-variety" name="crop_variety" placeholder="เช่น หมอนทอง" /></div>
-                  <WaterBelowField id="water-below" />
-                  <div className="form-field registry-form__wide"><label htmlFor="plot-notes">หมายเหตุ</label><input id="plot-notes" name="notes" /></div>
-                  <WateringFields id="plot" />
-                </div>
+                <PlotFields id="plot" farmId={selectedFarmId} />
                 <div className="registry-form__actions">
                   <button className="button button--primary" type="submit">บันทึกแปลง</button>
                   <button className="button button--secondary" type="button" onClick={() => setShowPlotForm(false)}>ยกเลิก</button>
@@ -388,14 +366,7 @@ export function FarmWorkspace() {
                   </div>
                   <button className="text-action" type="button" onClick={() => setEditingPlot(null)}>ปิด</button>
                 </div>
-                <div className="registry-form__grid">
-                  <div className="form-field"><label htmlFor="edit-plot-name">ชื่อแปลง</label><input id="edit-plot-name" name="name" defaultValue={editingPlot.name} required /></div>
-                  <div className="form-field"><label htmlFor="edit-area-rai">พื้นที่ (ไร่)</label><input id="edit-area-rai" name="area_rai" type="number" min="0" step="0.01" defaultValue={editingPlot.area_rai ?? ""} /></div>
-                  <div className="form-field"><label htmlFor="edit-crop-variety">พันธุ์ทุเรียน</label><input id="edit-crop-variety" name="crop_variety" defaultValue={editingPlot.crop_variety ?? ""} /></div>
-                  <WaterBelowField id="edit-water-below" value={editingPlot.water_below_pct} />
-                  <div className="form-field registry-form__wide"><label htmlFor="edit-plot-notes">หมายเหตุ</label><input id="edit-plot-notes" name="notes" defaultValue={editingPlot.notes ?? ""} /></div>
-                  <WateringFields id="edit-plot" plot={editingPlot} />
-                </div>
+                <PlotFields id="edit-plot" farmId={selectedFarmId} plot={editingPlot} />
                 <div className="registry-form__actions">
                   <button className="button button--primary" type="submit">บันทึกการแก้ไข</button>
                   <button className="button button--secondary" type="button" onClick={() => setEditingPlot(null)}>ยกเลิก</button>
@@ -459,23 +430,6 @@ export function FarmWorkspace() {
   );
 }
 
-function plotDetails(form: FormData) {
-  const number = (field: string) => (form.get(field) ? Number(form.get(field)) : null);
-  return {
-    name: form.get("name"),
-    area_rai: number("area_rai"),
-    crop_variety: form.get("crop_variety") || null,
-    water_below_pct: number("water_below_pct"),
-    canopy_width_m: number("canopy_width_m"),
-    emitters_per_tree: number("emitters_per_tree"),
-    emitter_lph: number("emitter_lph"),
-    watering_minutes: number("watering_minutes"),
-    watering_every_days: number("watering_every_days"),
-    growth_stage: form.get("growth_stage") || null,
-    notes: form.get("notes") || null,
-  };
-}
-
 function stageText(stage: GrowthStage, since?: string | null): string {
   const day = since && new Date(since).toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "2-digit" });
   return `ระยะของต้น: ${GROWTH_STAGES[stage]}${day ? ` (ตั้งไว้เมื่อ ${day})` : ""}`;
@@ -483,66 +437,10 @@ function stageText(stage: GrowthStage, since?: string | null): string {
 
 function wateringText(plot: Plot): string {
   return [
-    plot.emitters_per_tree != null && `หัวจ่ายน้ำ ${plot.emitters_per_tree} หัวต่อต้น`,
-    plot.emitter_lph != null && `หัวละ ${plot.emitter_lph.toLocaleString("th-TH")} ลิตรต่อชั่วโมง`,
-    plot.watering_minutes != null && `เปิดครั้งละ ${plot.watering_minutes} นาที`,
-    plot.watering_every_days != null && (plot.watering_every_days === 1 ? "ให้น้ำทุกวัน" : `ให้น้ำทุก ${plot.watering_every_days} วัน`),
-    plot.canopy_width_m != null && `พุ่มใบกว้าง ${plot.canopy_width_m} เมตร`,
+    plot.watering_minutes != null && `เปิดน้ำครั้งละ ${plot.watering_minutes} นาที`,
+    plot.watering_every_days != null && `ให้น้ำ${everyText(plot.watering_every_days)}`,
+    emittersText(plot),
   ].filter(Boolean).join(" · ");
-}
-
-// Every orchard waters in its own way, so nothing here has a default.
-function WateringFields({ id, plot }: { id: string; plot?: Plot }) {
-  return (
-    <fieldset className="plot-watering">
-      <legend>หัวจ่ายน้ำและการให้น้ำ</legend>
-      <p>กรอกตามที่ใช้จริงในแปลงนี้ ระบบจะบอกได้ว่าต้นหนึ่งได้น้ำกี่ลิตร พอใช้กี่วัน และควรเปิดครั้งละกี่นาที ข้อไหนยังไม่รู้ให้เว้นไว้ก่อน</p>
-      <div className="form-field form-field--stage">
-        <label htmlFor={`${id}-stage`}>ระยะของต้นตอนนี้</label>
-        <select id={`${id}-stage`} name="growth_stage" defaultValue={plot?.growth_stage ?? ""} aria-describedby={`${id}-stage-hint`}>
-          <option value="">ยังไม่ระบุ</option>
-          {Object.entries(GROWTH_STAGES).map(([stage, name]) => <option key={stage} value={stage}>{name}</option>)}
-        </select>
-        <span className="form-field__hint" id={`${id}-stage-hint`}>
-          แต่ละระยะใช้น้ำไม่เท่ากัน จึงต้องกลับมาเปลี่ยนเมื่อต้นเข้าระยะใหม่ ช่วงกักโศก ระบบจะไม่เตือนให้น้ำ และเตือนให้ดูใบเมื่อครบ 10 วัน
-          แต่เวลาเปิดปิดปั๊มและการแจ้งเตือนที่ตั้งเองยังทำงานตามเดิม
-        </span>
-      </div>
-      <div className="form-field">
-        <label htmlFor={`${id}-emitters`}>จำนวนหัวต่อต้น</label>
-        <input id={`${id}-emitters`} name="emitters_per_tree" type="number" min="1" max="50" step="1" defaultValue={plot?.emitters_per_tree ?? ""} />
-      </div>
-      <div className="form-field">
-        <label htmlFor={`${id}-flow`}>น้ำที่ออกต่อหัว (ลิตรต่อชั่วโมง)</label>
-        <input id={`${id}-flow`} name="emitter_lph" type="number" min="1" max="5000" step="any" defaultValue={plot?.emitter_lph ?? ""} aria-describedby={`${id}-flow-hint`} />
-        <span className="form-field__hint" id={`${id}-flow-hint`}>ดูจากสเปกของหัว หรือรองน้ำจากหัวเดียว 1 นาที แล้วเอาจำนวนลิตรคูณ 60</span>
-      </div>
-      <div className="form-field">
-        <label htmlFor={`${id}-minutes`}>เปิดน้ำครั้งละ (นาที)</label>
-        <input id={`${id}-minutes`} name="watering_minutes" type="number" min="1" max="1440" step="1" defaultValue={plot?.watering_minutes ?? ""} />
-      </div>
-      <div className="form-field">
-        <label htmlFor={`${id}-every`}>ให้น้ำทุกกี่วัน</label>
-        <input id={`${id}-every`} name="watering_every_days" type="number" min="1" max="30" step="1" defaultValue={plot?.watering_every_days ?? ""} aria-describedby={`${id}-every-hint`} />
-        <span className="form-field__hint" id={`${id}-every-hint`}>เช่น ให้น้ำทุกวันกรอก 1 ให้วันเว้นวันกรอก 2</span>
-      </div>
-      <div className="form-field">
-        <label htmlFor={`${id}-canopy`}>ความกว้างของพุ่มใบ (เมตร)</label>
-        <input id={`${id}-canopy`} name="canopy_width_m" type="number" min="0.5" max="30" step="0.1" defaultValue={plot?.canopy_width_m ?? ""} aria-describedby={`${id}-canopy-hint`} />
-        <span className="form-field__hint" id={`${id}-canopy-hint`}>วัดจากปลายกิ่งด้านหนึ่งผ่านลำต้นไปถึงปลายกิ่งอีกด้าน ไม่ใช่ความกว้างของโคก ใช้ต้นขนาดกลาง ๆ ของแปลง</span>
-      </div>
-    </fieldset>
-  );
-}
-
-function WaterBelowField({ id, value }: { id: string; value?: number | null }) {
-  return (
-    <div className="form-field">
-      <label htmlFor={id}>ให้น้ำเมื่อความชื้นดินต่ำกว่า (%)</label>
-      <input id={id} name="water_below_pct" type="number" min="5" max="59.5" step="0.5" defaultValue={value ?? ""} placeholder="ถ้าไม่ระบุ ใช้ 45" aria-describedby={`${id}-hint`} />
-      <span className="form-field__hint" id={`${id}-hint`}>ใช้ในคำแนะนำให้น้ำของหน้าอากาศและดิน ลองดูจากกราฟว่าปกติคุณให้น้ำตอนความชื้นเท่าไร</span>
-    </div>
-  );
 }
 
 function WorkspaceState({ icon: Icon, title, detail, action, danger = false, spinning = false }: { icon: typeof LandPlot; title: string; detail?: string; action?: React.ReactNode; danger?: boolean; spinning?: boolean }) {

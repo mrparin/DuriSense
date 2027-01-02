@@ -462,8 +462,10 @@ async def update_plot(plot_id: UUID, payload: PlotUpdate, request: Request, auth
     for field in ("crop_variety", "notes"):
         if field in changes:
             changes[field] = clean(changes[field])
+    since = changes.pop("growth_stage_since", None)
     if "growth_stage" in changes and changes["growth_stage"] != plot.growth_stage:
-        plot.growth_stage_since = datetime.now(timezone.utc) if changes["growth_stage"] else None
+        now = datetime.now(timezone.utc)
+        plot.growth_stage_since = min(since or now, now) if changes["growth_stage"] else None
     for field, value in changes.items():
         setattr(plot, field, value)
     await audit(db, request.state.request_id, "registry.plot_updated", "plot", plot.id, actor_id=auth.user.id, tenant_id=farm.tenant_id, detail={"fields": list(changes)})

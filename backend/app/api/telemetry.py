@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
@@ -20,6 +21,8 @@ from app.domains.telemetry.schemas import (
     OfflineCheckResult,
     SoilMoistureForecastResponse,
     TimeSeriesResponse,
+    WateringNumbers,
+    WateringPlanItem,
 )
 
 router = APIRouter(tags=["telemetry"])
@@ -64,6 +67,20 @@ async def get_soil_moisture_forecast(
     auth: AuthContext = Depends(current_auth),
 ):
     result = await service.get_soil_moisture_forecast(db, farm_id, auth.user)
+    if not result:
+        raise APIError(404, "FARM_NOT_FOUND", "Farm not found or access denied")
+    return result
+
+
+@router.get("/farms/{farm_id}/watering-plan", response_model=WateringPlanItem)
+async def get_watering_plan(
+    farm_id: UUID,
+    numbers: Annotated[WateringNumbers, Query()],
+    db: AsyncSession = Depends(get_db),
+    auth: AuthContext = Depends(current_auth),
+):
+    """How long to water with the numbers in a form that is not saved yet."""
+    result = await service.get_watering_plan(db, farm_id, numbers, auth.user)
     if not result:
         raise APIError(404, "FARM_NOT_FOUND", "Farm not found or access denied")
     return result
