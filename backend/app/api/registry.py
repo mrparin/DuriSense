@@ -9,6 +9,7 @@ from app.api.dependencies import AuthContext, csrf_protected, current_auth
 from app.api.errors import APIError
 from app.core.config import Settings, get_settings
 from app.db.session import get_db
+from app.domains.alerts.defaults import silent_station_rule
 from app.domains.identity.models import AccountStatus, Membership, User
 from app.domains.identity.schemas import GenericResponse
 from app.domains.identity.service import audit, now_utc
@@ -242,6 +243,7 @@ async def create_farm(payload: FarmCreate, request: Request, auth: AuthContext =
     await db.flush()
     membership = FarmMembership(tenant_id=farm.tenant_id, farm_id=farm.id, user_id=auth.user.id, role=FarmRole.OWNER)
     db.add(membership)
+    db.add(silent_station_rule(farm, auth.user.id))
     await audit(db, request.state.request_id, "registry.farm_created", "farm", farm.id, actor_id=auth.user.id, tenant_id=farm.tenant_id)
     await db.commit()
     return farm_response(farm, membership)

@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import APIError
 from app.core.config import Settings
+from app.domains.alerts.defaults import silent_station_rule
 from app.domains.identity.models import AccountStatus, Membership, RoleCode, Tenant, TermsAcceptance, User
 from app.domains.identity.service import audit, change_status, ensure_roles, issue_token, now_utc, queue_email
 from app.domains.registry.models import Farm, FarmMembership, FarmRole
@@ -34,6 +35,7 @@ async def add_farmer(
     db.add(farm)
     await db.flush()
     db.add(FarmMembership(tenant_id=tenant.id, farm_id=farm.id, user_id=user.id, role=FarmRole.OWNER))
+    db.add(silent_station_rule(farm, user.id))
     await change_status(db, user, AccountStatus.PENDING_VERIFICATION, None, "registration")
     await audit(
         db, request_id, "identity.registered", "user", user.id, tenant_id=tenant.id,

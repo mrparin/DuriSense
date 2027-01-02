@@ -223,10 +223,6 @@ async def test_maintenance_raises_and_resolves_offline_alerts(client, ingestor):
 async def test_a_station_that_never_reported_is_not_said_to_have_lost_contact(client, ingestor):
     farm, headers = await set_up_farm(client)
     site = await add_station(client, headers, farm, "Plot", "A")
-    await create_rule(
-        client, headers, farm, name="offline", metric_type="OFFLINE_TIMEOUT",
-        operator="OFFLINE_TIMEOUT", threshold_min=None, duration_seconds=300,
-    )
     now = datetime.now(timezone.utc)
     async with SessionLocal() as db:
         (await db.get(Device, UUID(site["station"]["id"]))).created_at = now - timedelta(days=1)
@@ -235,6 +231,29 @@ async def test_a_station_that_never_reported_is_not_said_to_have_lost_contact(cl
     [event] = (await client.get(f"/api/v1/farms/{farm['id']}/alerts/events")).json()
     assert event["title"] == "สถานี WS-A ยังไม่เคยส่งข้อมูล"
     assert "ยังไม่เคยส่งข้อมูลเข้ามา รอมาแล้ว 1 ชม." in event["message"]
+
+
+async def test_every_new_farm_hears_of_a_silent_station(client, ingestor):
+    first, headers = await set_up_farm(client)
+    second = (await client.post("/api/v1/farms", json={"tenant_id": first["tenant_id"], "name": "สวนที่สอง"}, headers=headers)).json()
+    now = datetime.now(timezone.utc)
+    for farm, code in ((first, "A"), (second, "B")):
+        [rule] = (await client.get(f"/api/v1/farms/{farm['id']}/alerts/rules")).json()
+        assert {name: rule[name] for name in ("name", "operator", "duration_seconds", "severity", "is_active", "notify_channels")} == {
+            "name": "สถานีขาดการติดต่อ", "operator": "OFFLINE_TIMEOUT", "duration_seconds": 1800, "severity": "WARNING", "is_active": True,
+            "notify_channels": ["IN_APP", "EMAIL"],
+        }
+        site = await add_station(client, headers, farm, "Plot", code)
+        await report_moisture(ingestor, site, 40.0, now - timedelta(minutes=29 if farm is first else 31))
+    await ingestor.run_maintenance_once(now - timedelta(hours=1))
+    assert await alert_states(client, first) == []
+    assert [state for _, state in await alert_states(client, second)] == ["OPEN"]
+
+    # It is a rule like any other: who deletes it does not get it back.
+    assert (await client.delete(f"/api/v1/farms/{first['id']}/alerts/rules/{rule['id']}", headers=headers)).status_code == 404
+    [rule] = (await client.get(f"/api/v1/farms/{first['id']}/alerts/rules")).json()
+    assert (await client.delete(f"/api/v1/farms/{first['id']}/alerts/rules/{rule['id']}", headers=headers)).status_code == 204
+    assert (await client.get(f"/api/v1/farms/{first['id']}/alerts/rules")).json() == []
 
 
 async def test_a_calibration_changes_only_the_value_it_was_made_for(client, ingestor):

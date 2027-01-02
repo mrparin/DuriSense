@@ -869,15 +869,17 @@ export function AlertsManager() {
                           {rule.operator === "OUT_OF_RANGE" && `ต่ำกว่า ${rule.threshold_min} หรือสูงกว่า ${rule.threshold_max}`}
                           {rule.operator === "OFFLINE_TIMEOUT" && `ไม่ส่งข้อมูลเกิน ${durationText(rule.duration_seconds)}`}
                         </div>
-                        <div>
-                          <strong>ค่าเผื่อก่อนถือว่ากลับมาปกติ:</strong> {rule.hysteresis}
-                        </div>
+                        {rule.operator !== "OFFLINE_TIMEOUT" && (
+                          <div>
+                            <strong>ค่าเผื่อก่อนถือว่ากลับมาปกติ:</strong> {rule.hysteresis}
+                          </div>
+                        )}
                       </div>
                     </div>
 
                     <div style={{ borderTop: "1px solid #f3f4f6", paddingTop: "0.75rem", marginTop: "1rem", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                       <span style={{ fontSize: "0.75rem", color: "#9ca3af" }}>
-                        แจ้งผ่านกระดิ่งบนเว็บ
+                        {rule.notify_channels.includes("EMAIL") ? "แจ้งที่กระดิ่งบนเว็บและอีเมล" : "แจ้งที่กระดิ่งบนเว็บ"}
                       </span>
 
                       <button
