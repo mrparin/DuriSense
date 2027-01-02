@@ -1995,6 +1995,7 @@ h3 {
   color: var(--info);
 }
 
+.form-status--action { grid-template-columns: 24px 1fr auto; align-items: center; }
 .form-status svg {
   width: 22px;
   height: 22px;
@@ -2366,6 +2367,7 @@ h3 {
 .soil-forecast__heading > svg { flex: none; width: 24px; height: 24px; color: var(--brand-700); }
 .soil-forecast__heading h2 { margin: 0; font-size: 18px; }
 .soil-forecast__heading p { max-width: 80ch; margin: 2px 0 0; color: var(--ink-600); font-size: 13px; }
+.soil-forecast__old { margin: 0 0 var(--space-3); color: var(--warning); font-size: 14px; }
 .soil-forecast__loading { display: flex; align-items: center; justify-content: center; gap: var(--space-2); min-height: 120px; color: var(--ink-600); }
 .soil-forecast__sensor { display: grid; gap: var(--space-4); min-width: 0; padding: var(--space-4); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); }
 .soil-forecast__sensor + .soil-forecast__sensor { margin-top: var(--space-4); }
@@ -2424,12 +2426,20 @@ h3 {
 .air-newest { display: inline-block; margin-left: var(--space-2); padding: 0 8px; border-radius: 999px; background: var(--tone); color: #fff; font-size: 12px; font-weight: 700; }
 .registry-empty { min-height: 240px; display: grid; place-items: center; align-content: center; gap: var(--space-2); padding: var(--space-8); color: var(--ink-600); text-align: center; }
 .registry-empty svg { width: 36px; height: 36px; color: var(--brand-600); }
+.registry-empty .button svg { width: 18px; height: 18px; color: inherit; }
 .registry-empty h3, .registry-empty p { margin-bottom: 0; }
 .plot-list { padding: 0 var(--space-8) var(--space-8); }
 .plot-row { min-height: 106px; display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: var(--space-5); align-items: center; border-bottom: 1px solid var(--line); }
 .plot-row__index { color: var(--brand-700); font-size: 14px; font-weight: 850; }
+/* Opened in the place of its plot, and the message of a save stays with the plot as well. */
+.plot-row--open { display: block; }
+.plot-list .plot-row { scroll-margin-top: var(--space-4); }
+.plot-row__form { margin-inline: calc(-1 * var(--space-8)); }
+.in-view:focus { outline: none; }
+.plot-row__message { grid-column: 1 / -1; }
+.plot-row__message .form-status { margin: 0 0 var(--space-4); }
 .plot-row h3 { margin-bottom: 2px; }
-.plot-row p, .plot-row small { margin-bottom: 0; color: var(--ink-600); }
+.plot-row:not(.plot-row--open) p, .plot-row:not(.plot-row--open) small { margin-bottom: 0; color: var(--ink-600); }
 .membership-panel { margin: var(--space-4) var(--space-8) var(--space-8); padding-top: var(--space-8); border-top: 1px solid var(--line-strong); }
 .membership-panel__heading { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-6); margin-bottom: var(--space-6); }
 .membership-panel__heading h3 { margin: var(--space-2) 0; font-size: 24px; }
@@ -3195,6 +3205,9 @@ h3 {
   .plot-list { padding-inline: var(--space-5); }
   .plot-row { grid-template-columns: 36px minmax(0, 1fr); padding-block: var(--space-4); }
   .plot-row .registry-status { grid-column: 2; }
+  .plot-row__form { margin-inline: calc(-1 * var(--space-5)); }
+  .form-status--action { grid-template-columns: 24px 1fr; }
+  .form-status--action .button { grid-column: 1 / -1; }
   .membership-panel { margin-inline: var(--space-5); }
   .membership-invite { grid-template-columns: 1fr; }
   .membership-invite .button { grid-column: auto; width: 100%; }

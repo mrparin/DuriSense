@@ -3,9 +3,11 @@
 import {
   Battery,
   CloudRain,
+  CircleAlert,
   CloudSun,
   Cpu,
   Droplets,
+  LandPlot,
   Leaf,
   LineChart,
   LoaderCircle,
@@ -18,13 +20,13 @@ import {
   Zap,
 } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, apiFetch } from "@/lib/api";
 import { farmLabel, farmToOpen, rememberFarm } from "@/lib/farms";
 import { DEVICE_STATUS_LABELS } from "./device-labels";
 import { OtherFarm } from "./owner-link";
 import { SimulatedNotice } from "./simulated-notice";
-import { acidityLevel, SoilForecast } from "./soil-forecast";
+import { acidityLevel, SoilForecast, useSoilForecast } from "./soil-forecast";
 import { WeatherBanner } from "./weather-banner";
 import { WeatherForecast } from "./weather-forecast";
 
@@ -157,12 +159,15 @@ const chartFor = (metricKey: string) => (AIR_CHART.plots.flat().includes(metricK
 /** With `viewed`, an administrator looks at the farm of somebody else: that one farm, and nothing to change. */
 export function TelemetryDashboard({ viewed, about }: { viewed?: Farm; about?: string }) {
   const [farms, setFarms] = useState<Farm[]>(viewed ? [viewed] : []);
+  const [farmsState, setFarmsState] = useState<"loading" | "ready" | "failed">(viewed ? "ready" : "loading");
+  const [farmsTry, setFarmsTry] = useState(0);
   const [farmId, setFarmId] = useState(viewed?.id ?? "");
-  const [plots, setPlots] = useState<Plot[]>([]);
+  // With the farm they belong to, like the readings: another farm must not show them for a moment.
+  const [loadedPlots, setLoadedPlots] = useState<{ farmId: string; items: Plot[] } | null>(null);
   const [selectedPlotId, setSelectedPlotId] = useState<string>("all");
 
-  const [telemetry, setTelemetry] = useState<LatestTelemetry | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [latest, setLatest] = useState<LatestTelemetry | null>(null);
+  const [failures, setFailures] = useState<{ farmId: string; count: number } | null>(null);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [refreshTick, setRefreshTick] = useState(0);
   const [forecastReloads, setForecastReloads] = useState(0);
@@ -174,8 +179,14 @@ export function TelemetryDashboard({ viewed, about }: { viewed?: Farm; about?: s
   const [seriesInterval, setSeriesInterval] = useState<"auto" | "raw" | "5m" | "15m" | "1h" | "1d">("auto");
   const [seriesData, setSeriesData] = useState<ChartData | null>(null);
   const [seriesError, setSeriesError] = useState("");
-  const [error, setError] = useState("");
   const chartRef = useRef<HTMLElement>(null);
+
+  const plotsHere = loadedPlots?.farmId === farmId ? loadedPlots.items : null;
+  const plots = useMemo(() => plotsHere ?? [], [plotsHere]);
+  const telemetry = latest?.farm_id === farmId ? latest : null;
+  // One failed refresh is no news: the next one follows within seconds.
+  const notLoaded = failures?.farmId === farmId && failures.count >= 2;
+  const forecast = useSoilForecast(farmId, forecastReloads);
 
   // Load farms
   useEffect(() => {
@@ -186,59 +197,57 @@ export function TelemetryDashboard({ viewed, about }: { viewed?: Farm; about?: s
         if (cancelled) return;
         setFarms(items);
         setFarmId(farmToOpen(items));
+        setFarmsState("ready");
       })
       .catch(() => {
-        if (!cancelled) setError("โหลดข้อมูลสวนไม่สำเร็จ");
+        if (!cancelled) setFarmsState("failed");
       });
     return () => { cancelled = true; };
-  }, [viewed]);
+  }, [viewed, farmsTry]);
 
   // Load plots when farmId changes
   useEffect(() => {
     if (!farmId) return;
-    apiFetch<Plot[]>(`/farms/${farmId}/plots`)
-      .then(setPlots)
-      .catch(() => setPlots([]));
-  }, [farmId]);
-
-  // Load latest telemetry
-  const loadLatestTelemetry = useCallback(async () => {
-    if (!farmId) return;
-    try {
-      const data = await apiFetch<LatestTelemetry>(`/farms/${farmId}/telemetry/latest`);
-      setTelemetry(data);
-    } catch {
-      // keep previous telemetry if temporary network hitch
-    } finally {
-      setLoading(false);
-    }
-  }, [farmId]);
-
-  useEffect(() => {
     let active = true;
+    apiFetch<Plot[]>(`/farms/${farmId}/plots`)
+      .then((items) => { if (active) setLoadedPlots({ farmId, items }); })
+      .catch(() => {}); // what was known stays, and the next reload tries again
+    return () => { active = false; };
+  }, [farmId, forecastReloads]);
+
+  // Load the latest readings, and again every ten seconds
+  useEffect(() => {
     if (!farmId) return;
-    apiFetch<LatestTelemetry>(`/farms/${farmId}/telemetry/latest`)
+    let active = true;
+    // Somebody waits for the first answer, so its failure is told at once.
+    const load = (awaited: boolean) => apiFetch<LatestTelemetry>(`/farms/${farmId}/telemetry/latest`)
       .then((data) => {
-        if (active) {
-          setTelemetry(data);
-          setLoading(false);
-        }
+        if (!active) return;
+        setLatest(data);
+        setFailures(null);
       })
       .catch(() => {
-        if (active) setLoading(false);
+        if (!active) return;
+        setFailures((known) => ({ farmId, count: (known?.farmId === farmId ? known.count : 0) + (awaited ? 2 : 1) }));
       });
-    return () => { active = false; };
-  }, [farmId]);
+    load(true);
+    const timer = autoRefresh
+      ? setInterval(() => {
+        load(false);
+        setRefreshTick((t) => t + 1);
+      }, 10_000)
+      : undefined;
+    return () => { active = false; clearInterval(timer); };
+  }, [farmId, autoRefresh, forecastReloads]);
 
-  // Auto-refresh timer
-  useEffect(() => {
-    if (!autoRefresh || !farmId) return;
-    const interval = setInterval(() => {
-      loadLatestTelemetry();
-      setRefreshTick((t) => t + 1);
-    }, 10000); // 10s auto-refresh
-    return () => clearInterval(interval);
-  }, [autoRefresh, farmId, loadLatestTelemetry]);
+  const reload = () => {
+    setRefreshTick((t) => t + 1);
+    setForecastReloads((n) => n + 1);
+  };
+  const reloadFarms = () => {
+    setFarmsState("loading");
+    setFarmsTry((n) => n + 1);
+  };
 
   // Filtered stations and sensors by plot
   const filteredStations = useMemo(() => {
@@ -342,12 +351,30 @@ export function TelemetryDashboard({ viewed, about }: { viewed?: Farm; about?: s
     seriesData !== null
     && (seriesData.farmId !== farmId || seriesData.chart !== selectedMetric || seriesData.deviceId !== chartDeviceId);
 
+  const placeHere = selectedPlotId === "all" ? "สวนนี้" : "แปลงนี้";
   const isAirChart = selectedMetric === AIR_CHART.metric;
   const selectedPer = METRIC_LABELS[selectedMetric]?.per;
 
-  // The same limit as in the watering advice, so that the badge never says otherwise.
-  const driestAllowed = (plotId: string | null | undefined) =>
-    plots.find((plot) => plot.id === plotId)?.water_below_pct ?? SOIL_MOISTURE_RANGE.min;
+  // The limits of the watering advice, so that the badge never says otherwise: dry air raises the one of today.
+  const driestAllowed = (sensorId: string | null, plotId: string | null | undefined) => {
+    const own = plots.find((plot) => plot.id === plotId)?.water_below_pct ?? SOIL_MOISTURE_RANGE.min;
+    const advised = forecast.shown?.sensors.find((sensor) => sensor.sensor_id === sensorId);
+    return {
+      own: advised?.water_below ?? own,
+      today: advised?.water_below_today ?? own,
+      // Dry soil is what the grower wants then, so it is no reason for a red badge.
+      heldBack: advised?.growth_stage === "FLOWER_INDUCTION" || advised?.growth_stage === "FIRST_WATERING",
+    };
+  };
+  const moistureBadge = (sensor: SensorSummary): { badge?: string; badgeTone?: string } => {
+    const moisture = sensor.metrics.soil_moisture?.value;
+    // Not before the limit of today is known: a badge that changes its mind is worse than one that comes later.
+    if (moisture == null || (!forecast.shown && !forecast.failed)) return {};
+    const { own, today, heldBack } = driestAllowed(sensor.sensor_id, sensor.plot_id);
+    if (moisture > SOIL_MOISTURE_RANGE.max) return { badge: "ดินแฉะ", badgeTone: "danger" };
+    if (moisture >= today) return { badge: "เหมาะสม", badgeTone: "success" };
+    return { badge: "ดินแห้ง", badgeTone: heldBack ? "info" : moisture < own ? "danger" : "warning" };
+  };
   const acidity = Object.fromEntries(filteredSensors.flatMap(({ sensor_id: id, metrics: { soil_ph: ph } }) => (
     ph?.value != null && NORMAL_QUALITIES.includes(ph.quality) ? [[id, { ph: ph.value, at: ph.observed_at }]] : []
   )));
@@ -361,7 +388,7 @@ export function TelemetryDashboard({ viewed, about }: { viewed?: Farm; about?: s
   }));
   const chartedPlotId = filteredSensors.find((sensor) => sensor.sensor_id === chartDeviceId)?.plot_id;
   const metricDesc = selectedMetric === "soil_moisture"
-    ? `ช่วงเหมาะสม ${driestAllowed(chartedPlotId)}-${SOIL_MOISTURE_RANGE.max}%`
+    ? `ช่วงเหมาะสม ${Number(driestAllowed(chartDeviceId, chartedPlotId).today.toFixed(1))}-${SOIL_MOISTURE_RANGE.max}%`
     : METRIC_LABELS[selectedMetric]?.desc || "";
 
   // Not every station has these sensors, so there is no empty card without them.
@@ -409,7 +436,7 @@ export function TelemetryDashboard({ viewed, about }: { viewed?: Farm; about?: s
             <p>ดูอากาศ ความชื้นดิน และธาตุอาหารในดินของแต่ละแปลง พร้อมกราฟย้อนหลัง</p>
           </div>
         )}
-        <div className="workspace-heading__actions" style={{ display: "flex", gap: "var(--space-2)", alignItems: "center" }}>
+        {farmId && <div className="workspace-heading__actions" style={{ display: "flex", gap: "var(--space-2)", alignItems: "center" }}>
           <button
             className={`button ${autoRefresh ? "button--secondary" : "button--ghost-light"}`}
             onClick={() => setAutoRefresh((v) => !v)}
@@ -418,14 +445,14 @@ export function TelemetryDashboard({ viewed, about }: { viewed?: Farm; about?: s
             <Radio style={{ width: 16, color: autoRefresh ? "var(--brand-700)" : "inherit" }} />
             {autoRefresh ? "อัปเดตเองทุก 10 วินาที" : "หยุดอัปเดตอยู่"}
           </button>
-          <button className="button button--secondary" onClick={() => { loadLatestTelemetry(); setRefreshTick((t) => t + 1); setForecastReloads((n) => n + 1); }}>
+          <button className="button button--secondary" onClick={reload}>
             <RefreshCw style={{ width: 16 }} />โหลดข้อมูลใหม่
           </button>
-        </div>
+        </div>}
       </div>
 
       {/* Farm & Plot Selector Bar */}
-      <div className="registry-toolbar" style={{ flexWrap: "wrap", gap: "var(--space-3)" }}>
+      {farmId && <div className="registry-toolbar" style={{ flexWrap: "wrap", gap: "var(--space-3)" }}>
         {!viewed && <div style={{ display: "flex", alignItems: "center", gap: "var(--space-2)" }}>
           <label htmlFor="farm-select"><strong>สวน:</strong></label>
           <select
@@ -445,7 +472,7 @@ export function TelemetryDashboard({ viewed, about }: { viewed?: Farm; about?: s
             value={selectedPlotId}
             onChange={(e) => setSelectedPlotId(e.target.value)}
           >
-            <option value="all">ทุกแปลงในสวน ({plots.length} แปลง)</option>
+            <option value="all">ทุกแปลงในสวน{plotsHere && ` (${plotsHere.length} แปลง)`}</option>
             {plots.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
         </div>
@@ -453,14 +480,35 @@ export function TelemetryDashboard({ viewed, about }: { viewed?: Farm; about?: s
         <span style={{ marginLeft: "auto", fontSize: 13, color: "var(--ink-600)" }}>
           {telemetry?.retrieved_at ? `โหลดข้อมูลเมื่อ: ${new Date(telemetry.retrieved_at).toLocaleTimeString("th-TH")}` : ""}
         </span>
-      </div>
+      </div>}
 
-      {error && <div className="form-status form-status--danger">{error}</div>}
+      {telemetry && notLoaded && (
+        <div className="form-status form-status--warning form-status--action" role="status">
+          <CircleAlert aria-hidden="true" />
+          <div>
+            <strong>โหลดค่าใหม่ไม่สำเร็จ</strong>
+            <span>ค่าที่เห็นโหลดไว้เมื่อ {loadedText(telemetry.retrieved_at)} {autoRefresh ? "ระบบกำลังลองใหม่ให้เอง" : "ตรวจสัญญาณอินเทอร์เน็ตแล้วลองใหม่"}</span>
+          </div>
+          <button type="button" className="button button--secondary" onClick={reload}>ลองอีกครั้ง</button>
+        </div>
+      )}
       <SimulatedNotice farms={farms} farmId={farmId} />
       <WeatherBanner farmId={farmId} reloads={forecastReloads} />
 
-      {loading ? (
-        <div className="workspace-state"><LoaderCircle className="is-spinning" /><h2>กำลังโหลดข้อมูล...</h2></div>
+      {farmsState === "failed" ? (
+        <NothingToShow icon={CircleAlert} danger title="โหลดรายชื่อสวนไม่สำเร็จ" detail="ตรวจสัญญาณอินเทอร์เน็ต แล้วลองอีกครั้ง">
+          <button type="button" className="button button--primary" onClick={reloadFarms}>ลองอีกครั้ง</button>
+        </NothingToShow>
+      ) : farmsState === "ready" && !farmId ? (
+        <NothingToShow icon={LandPlot} title="ยังไม่มีสวนในบัญชีนี้" detail="เพิ่มสวนก่อน แล้วค่าจากอุปกรณ์ในสวนจะแสดงที่หน้านี้">
+          <Link className="button button--primary" href="/farms">ไปเพิ่มสวน</Link>
+        </NothingToShow>
+      ) : !telemetry && notLoaded ? (
+        <NothingToShow icon={CircleAlert} danger title="โหลดค่าล่าสุดของสวนไม่สำเร็จ" detail={`ไม่ได้แปลว่าอุปกรณ์เสีย ${autoRefresh ? "ระบบกำลังลองใหม่ให้เอง" : "ตรวจสัญญาณอินเทอร์เน็ต แล้วลองอีกครั้ง"}`}>
+          <button type="button" className="button button--primary" onClick={reload}>ลองอีกครั้ง</button>
+        </NothingToShow>
+      ) : !telemetry ? (
+        <NothingToShow icon={LoaderCircle} spinning title="กำลังโหลดข้อมูล..." />
       ) : (
         <div style={{ display: "grid", gap: "var(--space-6)", marginTop: "var(--space-4)" }}>
 
@@ -483,7 +531,7 @@ export function TelemetryDashboard({ viewed, about }: { viewed?: Farm; about?: s
             {filteredStations.length === 0 ? (
               <div className="registry-empty" style={{ padding: "var(--space-5)" }}>
                 <CloudSun style={{ opacity: 0.4 }} />
-                <p>แปลงนี้ยังไม่มีสถานีตรวจอากาศ</p>
+                <p>{placeHere}ยังไม่มีสถานีตรวจอากาศ</p>
               </div>
             ) : (
               <div style={{ display: "grid", gap: "var(--space-4)" }}>
@@ -606,7 +654,7 @@ export function TelemetryDashboard({ viewed, about }: { viewed?: Farm; about?: s
             {filteredSensors.length === 0 ? (
               <div className="registry-empty" style={{ padding: "var(--space-6)" }}>
                 <Cpu />
-                <h3>แปลงนี้ยังไม่มีเซนเซอร์วัดดิน</h3>
+                <h3>{placeHere}ยังไม่มีเซนเซอร์วัดดิน</h3>
                 {!viewed && <p>ไปที่เมนู <Link href="/devices" style={{ color: "var(--brand-700)", textDecoration: "underline" }}>อุปกรณ์</Link> เพื่อเพิ่มเซนเซอร์และบันทึกการติดตั้ง</p>}
               </div>
             ) : (
@@ -645,7 +693,7 @@ export function TelemetryDashboard({ viewed, about }: { viewed?: Farm; about?: s
                           unit="%"
                           color="#2563eb"
                           quality={m.soil_moisture?.quality}
-                          badge={moisture != null ? (moisture < driestAllowed(sensor.plot_id) ? "ดินแห้ง" : moisture > SOIL_MOISTURE_RANGE.max ? "ดินแฉะ" : "เหมาะสม") : undefined}
+                          {...moistureBadge(sensor)}
                           deviceName={sensor.display_name}
                           active={isCharted("soil_moisture", sensor.sensor_id)}
                           onClick={() => showChart("soil_moisture", sensor.sensor_id)}
@@ -704,10 +752,9 @@ export function TelemetryDashboard({ viewed, about }: { viewed?: Farm; about?: s
           </section>
 
           <SoilForecast
-            farmId={farmId}
+            forecast={forecast}
             plotId={selectedPlotId}
             canChange={!viewed && ["OWNER", "MANAGER"].includes(farms.find((farm) => farm.id === farmId)?.membership_role ?? "")}
-            reloads={forecastReloads}
             acidity={acidity}
             airNow={airNow}
           />
@@ -839,6 +886,27 @@ export function TelemetryDashboard({ viewed, about }: { viewed?: Farm; about?: s
       )}
     </OtherFarm>
   );
+}
+
+function NothingToShow({ icon: Icon, title, detail, danger = false, spinning = false, children }: {
+  icon: typeof Thermometer; title: string; detail?: string; danger?: boolean; spinning?: boolean; children?: React.ReactNode;
+}) {
+  return (
+    <div className={`workspace-state${danger ? " workspace-state--danger" : ""}`} role={danger ? "alert" : "status"}>
+      <Icon className={spinning ? "is-spinning" : undefined} aria-hidden="true" />
+      <h2>{title}</h2>
+      {detail && <p>{detail}</p>}
+      {children}
+    </div>
+  );
+}
+
+// With the day once it is another one: an old time alone would look like one of today.
+function loadedText(at: string): string {
+  const then = new Date(at);
+  return then.toDateString() === new Date().toDateString()
+    ? `${then.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" })} น.`
+    : `${then.toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} น.`;
 }
 
 function DeviceCaption({ plotName, code }: { plotName: string | null; code: string }) {

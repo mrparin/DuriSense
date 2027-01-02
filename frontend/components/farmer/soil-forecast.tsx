@@ -69,6 +69,7 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 // The forecast changes once an hour, when the average of the next hour is there.
 const RELOAD_MS = HOUR / 6;
+const RETRY_MS = 30_000;
 
 const AIR_LABELS: Record<AirPull, { name: string; meaning: string }> = {
   LOW: { name: "อากาศชื้น", meaning: "ใบเสียน้ำน้อย" },
@@ -124,9 +125,8 @@ function formatDay(time: number): string {
 
 const formatMoment = (at: string) => `${formatDay(Date.parse(at))} ${formatTime(Date.parse(at))}`;
 
-export function SoilForecast({ farmId, plotId, canChange, reloads, acidity, airNow }: {
-  farmId: string; plotId: string; canChange: boolean; reloads: number; acidity: Record<string, Acidity>; airNow: Record<string, AirNow>;
-}) {
+/** Loaded by the page and not by the card below: the badge of the soil moisture needs the limit of today as well. */
+export function useSoilForecast(farmId: string, reloads: number) {
   const [data, setData] = useState<ForecastData | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -135,15 +135,21 @@ export function SoilForecast({ farmId, plotId, canChange, reloads, acidity, airN
   useEffect(() => {
     if (!farmId) return;
     let active = true;
+    let timer: ReturnType<typeof setTimeout>;
     const load = () => fetchForecast()
-      .then((result) => { if (active) { setData(result); setFailed(false); } })
-      .catch(() => { if (active) setFailed(true); });
+      .then((result) => { if (active) { setData(result); setFailed(false); } return RELOAD_MS; })
+      .catch(() => { if (active) setFailed(true); return RETRY_MS; })
+      .then((wait) => { if (active) timer = setTimeout(load, wait); });
     load();
-    const timer = setInterval(load, RELOAD_MS);
-    return () => { active = false; clearInterval(timer); };
+    return () => { active = false; clearTimeout(timer); };
   }, [farmId, fetchForecast, reloads]);
 
-  const shown = data?.farm_id === farmId ? data : null;
+  return { shown: data?.farm_id === farmId ? data : null, failed, reload: () => fetchForecast().then(setData) };
+}
+
+export function SoilForecast({ forecast: { shown, failed, reload }, plotId, canChange, acidity, airNow }: {
+  forecast: ReturnType<typeof useSoilForecast>; plotId: string; canChange: boolean; acidity: Record<string, Acidity>; airNow: Record<string, AirNow>;
+}) {
   const sensors = shown?.sensors.filter((sensor) => plotId === "all" || sensor.plot_id === plotId) ?? [];
   // The section with the sensors themselves already says that there are none.
   if (shown && sensors.length === 0) return null;
@@ -163,7 +169,8 @@ export function SoilForecast({ farmId, plotId, canChange, reloads, acidity, airN
         </div>
       ) : (
         <>
-          {sensors.map((sensor) => <SensorCard key={sensor.sensor_id} sensor={sensor} canChange={canChange} onSaved={() => fetchForecast().then(setData)} acidity={acidity[sensor.sensor_id]} airNow={airNow[sensor.sensor_id]} airHours={`${shown.air_from_hour}:00-${shown.air_until_hour}:00 น.`} />)}
+          {failed && <p className="soil-forecast__old" role="status">โหลดคำแนะนำใหม่ไม่สำเร็จ ที่เห็นเป็นของเดิม ระบบจะลองใหม่ให้เอง</p>}
+          {sensors.map((sensor) => <SensorCard key={sensor.sensor_id} sensor={sensor} canChange={canChange} onSaved={reload} acidity={acidity[sensor.sensor_id]} airNow={airNow[sensor.sensor_id]} airHours={`${shown.air_from_hour}:00-${shown.air_until_hour}:00 น.`} />)}
           <AirLevels data={shown} newest={new Set(sensors.flatMap((sensor) => sensor.air?.level ?? []))} />
         </>
       )}

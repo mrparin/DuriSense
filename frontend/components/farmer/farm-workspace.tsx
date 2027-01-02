@@ -15,7 +15,7 @@ import {
   Trash2,
 } from "lucide-react";
 import Link from "next/link";
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, apiFetch } from "@/lib/api";
 import { farmToOpen, rememberFarm } from "@/lib/farms";
 import { GROWTH_STAGES, type GrowthStage } from "@/lib/growth-stages";
@@ -39,6 +39,8 @@ type Farm = {
 };
 
 type ViewState = "loading" | "ready" | "unauthorized" | "error";
+// Where it is shown: above the page, above the farm, or at the plot it is about, which may be far below.
+type Message = { at: "page" | "farm" | "new-plot" | (string & {}); text: string; failed?: boolean };
 type SessionContext = { id: string; tenants: Array<{ id: string; name: string }> };
 
 export function FarmWorkspace() {
@@ -46,15 +48,23 @@ export function FarmWorkspace() {
   const [tenantId, setTenantId] = useState("");
   const [currentUserId, setCurrentUserId] = useState("");
   const [selectedFarmId, setSelectedFarmId] = useState("");
-  const [plots, setPlots] = useState<Plot[]>([]);
+  // With the farm they belong to: the plots of another farm must never stand under this one's name.
+  const [loadedPlots, setLoadedPlots] = useState<{ farmId: string; items: Plot[] } | null>(null);
+  const [plotsFailedFor, setPlotsFailedFor] = useState("");
+  const [plotsTry, setPlotsTry] = useState(0);
   const [state, setState] = useState<ViewState>("loading");
-  const [plotsLoading, setPlotsLoading] = useState(false);
   const [showFarmForm, setShowFarmForm] = useState(false);
   const [showEditFarm, setShowEditFarm] = useState(false);
   const [showPlotForm, setShowPlotForm] = useState(false);
   const [editingPlot, setEditingPlot] = useState<Plot | null>(null);
-  const [notice, setNotice] = useState("");
-  const [error, setError] = useState("");
+  const [message, setMessage] = useState<Message | null>(null);
+
+  const plots = loadedPlots?.farmId === selectedFarmId ? loadedPlots.items : null;
+  // Only of the farm that was open when the request began.
+  const changePlots = (farmId: string, change: (items: Plot[]) => Plot[]) =>
+    setLoadedPlots((current) => current?.farmId === farmId ? { farmId, items: change(current.items) } : current);
+  const failed = (at: Message["at"], reason: unknown, otherwise: string) =>
+    setMessage({ at, text: reason instanceof ApiError ? reason.body.message : otherwise, failed: true });
 
   const loadFarms = useCallback(async () => {
     setState("loading");
@@ -91,19 +101,22 @@ export function FarmWorkspace() {
     if (!selectedFarmId) return;
     let cancelled = false;
     apiFetch<Plot[]>(`/farms/${selectedFarmId}/plots`)
-      .then((items) => { if (!cancelled) setPlots(items); })
-      .catch(() => { if (!cancelled) setError("โหลดข้อมูลแปลงไม่สำเร็จ กรุณาลองอีกครั้ง"); })
-      .finally(() => { if (!cancelled) setPlotsLoading(false); });
+      .then((items) => {
+        if (cancelled) return;
+        setLoadedPlots({ farmId: selectedFarmId, items });
+        setPlotsFailedFor("");
+      })
+      .catch(() => { if (!cancelled) setPlotsFailedFor(selectedFarmId); });
     return () => { cancelled = true; };
-  }, [selectedFarmId]);
+  }, [selectedFarmId, plotsTry]);
 
   async function createFarm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const formElement = event.currentTarget;
     const form = new FormData(formElement);
     const firstTenant = tenantId || farms[0]?.tenant_id;
-    if (!firstTenant) { setError("บัญชีนี้ยังไม่ได้อยู่ในองค์กรใด จึงเพิ่มสวนไม่ได้"); return; }
-    setError("");
+    if (!firstTenant) { setMessage({ at: "page", text: "บัญชีนี้ยังไม่ได้อยู่ในองค์กรใด จึงเพิ่มสวนไม่ได้", failed: true }); return; }
+    setMessage(null);
     try {
       const farm = await apiFetch<Farm>("/farms", { method: "POST", body: JSON.stringify({
         tenant_id: firstTenant,
@@ -117,16 +130,16 @@ export function FarmWorkspace() {
       setSelectedFarmId(farm.id);
       rememberFarm(farm.id);
       setShowFarmForm(false);
-      setNotice(`เพิ่มสวน “${farm.name}” แล้ว`);
+      setMessage({ at: "page", text: `เพิ่มสวน “${farm.name}” แล้ว` });
       formElement.reset();
-    } catch (reason) { setError(reason instanceof ApiError ? reason.body.message : "เพิ่มสวนไม่สำเร็จ"); }
+    } catch (reason) { failed("page", reason, "เพิ่มสวนไม่สำเร็จ"); }
   }
 
   async function updateFarm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selectedFarmId) return;
     const form = new FormData(event.currentTarget);
-    setError("");
+    setMessage(null);
     try {
       const updated = await apiFetch<Farm>(`/farms/${selectedFarmId}`, {
         method: "PATCH",
@@ -139,23 +152,23 @@ export function FarmWorkspace() {
       });
       setFarms((current) => current.map((f) => f.id === updated.id ? updated : f));
       setShowEditFarm(false);
-      setNotice(`บันทึกการแก้ไขสวน “${updated.name}” แล้ว`);
+      setMessage({ at: "farm", text: `บันทึกการแก้ไขสวน “${updated.name}” แล้ว` });
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason.body.message : "แก้ไขข้อมูลสวนไม่สำเร็จ");
+      failed("farm", reason, "แก้ไขข้อมูลสวนไม่สำเร็จ");
     }
   }
 
   async function archiveFarm(farm: Farm) {
     if (!window.confirm(`เลิกใช้สวน “${farm.name}” หรือไม่?\n\nสวนนี้จะหายไปจากทุกหน้าและหยุดแจ้งเตือน ข้อมูลเดิมยังเก็บไว้ ถ้าต้องการใช้อีก ให้แจ้งผู้ดูแลระบบเปิดให้`)) return;
-    setError("");
+    setMessage(null);
     try {
       await apiFetch(`/farms/${farm.id}`, { method: "DELETE" });
       setFarms((current) => current.filter((f) => f.id !== farm.id));
       const remaining = farms.filter((f) => f.id !== farm.id);
       setSelectedFarmId(remaining[0]?.id ?? "");
-      setNotice(`เลิกใช้สวน “${farm.name}” แล้ว`);
+      setMessage({ at: "page", text: `เลิกใช้สวน “${farm.name}” แล้ว` });
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason.body.message : "เลิกใช้สวนไม่สำเร็จ");
+      failed("farm", reason, "เลิกใช้สวนไม่สำเร็จ");
     }
   }
 
@@ -163,43 +176,50 @@ export function FarmWorkspace() {
     event.preventDefault();
     const formElement = event.currentTarget;
     const form = new FormData(formElement);
-    setError("");
+    const farmId = selectedFarmId;
+    setMessage(null);
     try {
-      const plot = await apiFetch<Plot>(`/farms/${selectedFarmId}/plots`, { method: "POST", body: JSON.stringify(plotDetails(form)) });
-      setPlots((current) => [...current, plot]);
+      const plot = await apiFetch<Plot>(`/farms/${farmId}/plots`, { method: "POST", body: JSON.stringify(plotDetails(form)) });
+      changePlots(farmId, (current) => [...current, plot]);
       setShowPlotForm(false);
-      setNotice(`เพิ่มแปลง “${plot.name}” แล้ว`);
+      setMessage({ at: plot.id, text: `เพิ่มแปลง “${plot.name}” แล้ว` });
       formElement.reset();
-    } catch (reason) { setError(reason instanceof ApiError ? reason.body.message : "เพิ่มแปลงไม่สำเร็จ"); }
+    } catch (reason) { failed("new-plot", reason, "เพิ่มแปลงไม่สำเร็จ"); }
   }
 
   async function updatePlot(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!editingPlot) return;
     const form = new FormData(event.currentTarget);
-    setError("");
+    const farmId = selectedFarmId;
+    setMessage(null);
     try {
       const updated = await apiFetch<Plot>(`/plots/${editingPlot.id}`, {
         method: "PATCH",
         body: JSON.stringify(plotDetails(form)),
       });
-      setPlots((current) => current.map((p) => p.id === updated.id ? updated : p));
-      setEditingPlot(null);
-      setNotice(`แก้ไขแปลง “${updated.name}” แล้ว`);
+      changePlots(farmId, (current) => current.map((p) => p.id === updated.id ? updated : p));
+      // Another one may be open by now.
+      setEditingPlot((open) => open?.id === updated.id ? null : open);
+      setMessage({ at: updated.id, text: `บันทึกแปลง “${updated.name}” แล้ว` });
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason.body.message : "แก้ไขแปลงไม่สำเร็จ");
+      failed(editingPlot.id, reason, "แก้ไขแปลงไม่สำเร็จ");
     }
   }
 
   async function archivePlot(plot: Plot) {
     if (!window.confirm(`เลิกใช้แปลง “${plot.name}” หรือไม่? ข้อมูลเดิมยังเก็บไว้`)) return;
-    setError("");
+    const farmId = selectedFarmId;
+    // The plot is gone from the list afterwards, so its neighbour tells it: the top of the farm may be far above.
+    const place = plots?.indexOf(plot) ?? -1;
+    const neighbour = plots?.[place - 1] ?? plots?.[place + 1];
+    setMessage(null);
     try {
       await apiFetch(`/plots/${plot.id}`, { method: "DELETE" });
-      setPlots((current) => current.filter((p) => p.id !== plot.id));
-      setNotice(`เลิกใช้แปลง “${plot.name}” แล้ว`);
+      changePlots(farmId, (current) => current.filter((p) => p.id !== plot.id));
+      setMessage({ at: neighbour?.id ?? "farm", text: `เลิกใช้แปลง “${plot.name}” แล้ว` });
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason.body.message : "เลิกใช้แปลงไม่สำเร็จ");
+      failed(plot.id, reason, "เลิกใช้แปลงไม่สำเร็จ");
     }
   }
 
@@ -225,8 +245,7 @@ export function FarmWorkspace() {
         </div>
       </div>
 
-      {notice && <div className="form-status form-status--success" role="status"><CheckCircle2 /><div><strong>{notice}</strong></div></div>}
-      {error && <div className="form-status form-status--danger" role="alert"><AlertCircle /><div><strong>{error}</strong></div></div>}
+      <Told message={message} at="page" />
 
       {showFarmForm && (
         <form className="registry-form" onSubmit={createFarm}>
@@ -261,6 +280,7 @@ export function FarmWorkspace() {
                   setShowEditFarm(false);
                   setShowPlotForm(false);
                   setEditingPlot(null);
+                  setMessage(null);
                   setSelectedFarmId(farm.id);
                   rememberFarm(farm.id);
                 }}
@@ -303,13 +323,15 @@ export function FarmWorkspace() {
                         <Archive style={{ width: 16 }} />เลิกใช้สวน
                       </button>
                     )}
-                    <button className="button button--primary" type="button" onClick={() => setShowPlotForm((value) => !value)}>
+                    <button className="button button--primary" type="button" onClick={() => { setShowPlotForm((value) => !value); setEditingPlot(null); }}>
                       <Plus style={{ width: 16 }} />เพิ่มแปลง
                     </button>
                   </>
                 )}
               </div>
             </div>
+
+            <Told message={message} at="farm" />
 
             {showEditFarm && selectedFarm && canManageFarm && (
               <form className="registry-form registry-form--nested" onSubmit={updateFarm}>
@@ -350,6 +372,7 @@ export function FarmWorkspace() {
                   <button className="text-action" type="button" onClick={() => setShowPlotForm(false)}>ปิด</button>
                 </div>
                 <PlotFields id="plot" farmId={selectedFarmId} />
+                <Told message={message} at="new-plot" />
                 <div className="registry-form__actions">
                   <button className="button button--primary" type="submit">บันทึกแปลง</button>
                   <button className="button button--secondary" type="button" onClick={() => setShowPlotForm(false)}>ยกเลิก</button>
@@ -357,30 +380,40 @@ export function FarmWorkspace() {
               </form>
             )}
 
-            {editingPlot && canManageFarm && (
-              <form className="registry-form registry-form--nested" key={editingPlot.id} onSubmit={updatePlot}>
-                <div className="registry-form__heading">
-                  <div>
-                    <p className="eyebrow">{selectedFarm?.name}</p>
-                    <h3>แก้ไขแปลง “{editingPlot.name}”</h3>
-                  </div>
-                  <button className="text-action" type="button" onClick={() => setEditingPlot(null)}>ปิด</button>
-                </div>
-                <PlotFields id="edit-plot" farmId={selectedFarmId} plot={editingPlot} />
-                <div className="registry-form__actions">
-                  <button className="button button--primary" type="submit">บันทึกการแก้ไข</button>
-                  <button className="button button--secondary" type="button" onClick={() => setEditingPlot(null)}>ยกเลิก</button>
-                </div>
-              </form>
-            )}
-
-            {plotsLoading ? (
+            {plots === null && plotsFailedFor === selectedFarmId ? (
+              <div className="registry-empty" role="alert">
+                <AlertCircle aria-hidden="true" /><h3>โหลดแปลงของสวนนี้ไม่สำเร็จ</h3><p>ตรวจสัญญาณอินเทอร์เน็ต แล้วลองอีกครั้ง</p>
+                <button className="button button--secondary" type="button" onClick={() => { setPlotsFailedFor(""); setPlotsTry((count) => count + 1); }}><RefreshCw />ลองอีกครั้ง</button>
+              </div>
+            ) : plots === null ? (
               <div className="registry-empty"><LoaderCircle className="is-spinning" /><p>กำลังโหลดแปลง...</p></div>
             ) : plots.length === 0 ? (
               <div className="registry-empty"><Sprout /><h3>สวนนี้ยังไม่มีแปลง</h3><p>เพิ่มแปลงเพื่อระบุว่าอุปกรณ์แต่ละตัวติดตั้งอยู่ที่ไหน</p></div>
             ) : (
               <div className="plot-list" role="list">
-                {plots.map((plot, index) => (
+                {plots.map((plot, index) => editingPlot?.id === plot.id && canManageFarm ? (
+                  <article className="plot-row plot-row--open" key={plot.id} role="listitem">
+                    <div className="plot-row__form">
+                      <InView>
+                        <form className="registry-form registry-form--nested" aria-label={`แก้ไขแปลง ${plot.name}`} onSubmit={updatePlot}>
+                          <div className="registry-form__heading">
+                            <div>
+                              <p className="eyebrow">{selectedFarm?.name}</p>
+                              <h3>แก้ไขแปลง “{plot.name}”</h3>
+                            </div>
+                            <button className="text-action" type="button" onClick={() => setEditingPlot(null)}>ปิด</button>
+                          </div>
+                          <PlotFields id="edit-plot" farmId={selectedFarmId} plot={plot} />
+                          <Told message={message} at={plot.id} />
+                          <div className="registry-form__actions">
+                            <button className="button button--primary" type="submit">บันทึกการแก้ไข</button>
+                            <button className="button button--secondary" type="button" onClick={() => setEditingPlot(null)}>ยกเลิก</button>
+                          </div>
+                        </form>
+                      </InView>
+                    </div>
+                  </article>
+                ) : (
                   <article className="plot-row" key={plot.id} role="listitem">
                     <span className="plot-row__index">{String(index + 1).padStart(2, "0")}</span>
                     <div>
@@ -398,8 +431,9 @@ export function FarmWorkspace() {
                             type="button"
                             className="button button--secondary"
                             style={{ minHeight: 38, padding: "4px 10px" }}
-                            onClick={() => { setEditingPlot(plot); setShowPlotForm(false); }}
+                            onClick={() => { setEditingPlot(plot); setShowPlotForm(false); setMessage(null); }}
                             title="แก้ไขแปลง"
+                            aria-label={`แก้ไขแปลง ${plot.name}`}
                           >
                             <Pencil style={{ width: 14 }} />
                           </button>
@@ -409,12 +443,16 @@ export function FarmWorkspace() {
                             style={{ minHeight: 38, padding: "4px 10px" }}
                             onClick={() => archivePlot(plot)}
                             title="เลิกใช้แปลงนี้"
+                            aria-label={`เลิกใช้แปลง ${plot.name}`}
                           >
                             <Trash2 style={{ width: 14 }} />
                           </button>
                         </>
                       )}
                     </div>
+                    {message?.at === plot.id && (
+                      <div className="plot-row__message"><InView key={message.text}><Told message={message} at={plot.id} /></InView></div>
+                    )}
                   </article>
                 ))}
               </div>
@@ -428,6 +466,27 @@ export function FarmWorkspace() {
       )}
     </>
   );
+}
+
+function Told({ message, at }: { message: Message | null; at: Message["at"] }) {
+  if (message?.at !== at) return null;
+  return message.failed
+    ? <div className="form-status form-status--danger" role="alert"><AlertCircle aria-hidden="true" /><div><strong>{message.text}</strong></div></div>
+    : <div className="form-status form-status--success" role="status"><CheckCircle2 aria-hidden="true" /><div><strong>{message.text}</strong></div></div>;
+}
+
+/** Brings the plot with what has just opened onto the screen, and the keyboard with it. */
+function InView({ children }: { children: React.ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // Not smooth: the browser drops a smooth scroll when the page changes partway through it.
+    const plot = box.current?.closest(".plot-row");
+    if (!plot) return;
+    const { top, bottom } = plot.getBoundingClientRect();
+    if (top < 0 || bottom > window.innerHeight) plot.scrollIntoView({ block: bottom - top > window.innerHeight ? "start" : "nearest", behavior: "instant" });
+    box.current?.focus({ preventScroll: true });
+  }, []);
+  return <div ref={box} tabIndex={-1} className="in-view">{children}</div>;
 }
 
 function stageText(stage: GrowthStage, since?: string | null): string {
