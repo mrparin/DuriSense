@@ -15,6 +15,7 @@ from app.domains.registry.models import Farm, FarmStatus
 
 from .models import HourlyForecast, Source
 from .places import find_place
+from .schemas import WeatherWarning
 from .service import day_in_thailand, days_by_source, hours_by_source, rain_periods, row_of, utc
 from .sources import BANGKOK
 
@@ -142,6 +143,21 @@ def _close(event: AlertEvent, reason: str, now: datetime) -> None:
     event.state = AlertState.RESOLVED
     event.resolved_at = event.updated_at = now
     event.resolve_reason = reason
+
+
+async def warnings_ahead(db: AsyncSession, farm_id: UUID, now: datetime) -> list[WeatherWarning]:
+    return [
+        WeatherWarning(
+            id=event.id, kind=event.weather_notice, day=event.notice_day, severity=event.severity, state=event.state,
+            title=event.title, message=event.message,
+        )
+        for event in await db.scalars(
+            select(AlertEvent).where(
+                AlertEvent.farm_id == farm_id, AlertEvent.weather_notice.is_not(None), AlertEvent.state != AlertState.RESOLVED,
+                AlertEvent.notice_day >= day_in_thailand(now),
+            ).order_by(AlertEvent.notice_day, AlertEvent.weather_notice)
+        )
+    ]
 
 
 async def warn_farms(db: AsyncSession, now: datetime) -> int:

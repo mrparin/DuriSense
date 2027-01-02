@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import select, update
 
+from app.api import weather
 from app.core.config import get_settings
 from app.db.session import SessionLocal
 from app.domains.alerts import emails
@@ -225,9 +226,9 @@ async def test_switches_of_a_farm(client, settings, calm, now):  # noqa: F811
     rain_by_day(calm, [0, 50, 0, 0, 0, 0, 0, 0])
     calm.gusts = [0, 70, 0, 0, 0, 0, 0, 0]
     headers = await as_user(client, OWNER)
-    assert (await client.get(path)).json() == {"status": "READY", "can_change": True, "heavy_rain": True, "strong_wind": True}
+    assert (await client.get(path)).json() == {"status": "READY", "can_change": True, "heavy_rain": True, "strong_wind": True, "ahead": []}
     changed = await client.put(path, json={"heavy_rain": True, "strong_wind": False}, headers=headers)
-    assert changed.json() == {"status": "READY", "can_change": True, "heavy_rain": True, "strong_wind": False}
+    assert changed.json() == {"status": "READY", "can_change": True, "heavy_rain": True, "strong_wind": False, "ahead": []}
     assert await a_round(settings, calm, now) == 1
     await client.put(path, json={"heavy_rain": False, "strong_wind": False}, headers=headers)
     await warn(now + timedelta(minutes=2))
@@ -256,11 +257,44 @@ async def test_who_may_switch(client, settings, now):  # noqa: F811
         await db.execute(update(FarmMembership).where(FarmMembership.user_id == owner).values(role=FarmRole.MEMBER))
         await db.commit()
     headers = await as_user(client, OWNER)
-    assert (await client.get(path)).json() == {"status": "NO_ADDRESS", "can_change": False, "heavy_rain": True, "strong_wind": True}
+    assert (await client.get(path)).json() == {"status": "NO_ADDRESS", "can_change": False, "heavy_rain": True, "strong_wind": True, "ahead": []}
     assert (await client.put(path, json=body)).status_code == 403
     assert (await client.put(path, json=body, headers=headers)).json()["code"] == "FARM_MANAGER_REQUIRED"
     settings.weather_forecast = False
     assert (await client.get(path)).json()["status"] == "OFF"
+
+
+async def test_what_the_page_shows(client, settings, calm, now, monkeypatch):  # noqa: F811
+    farm_id = await set_up(client)
+    await move(farm_id, **ADDRESS)
+    clock = [now]
+    monkeypatch.setattr(weather, "now_utc", lambda: clock[0])
+    rain_by_day(calm, [0, 0, 50, 0, 0, 0, 0, 0])
+    calm.gusts = [0, 70, 0, 0, 0, 0, 0, 0]
+    assert await a_round(settings, calm, now) == 2
+
+    async def shown() -> list[dict]:
+        return (await client.get(f"/api/v1/farms/{farm_id}/weather-warnings")).json()["ahead"]
+
+    headers = await as_user(client, OWNER)
+    wind, rain = await shown()
+    assert (wind["kind"], wind["day"], wind["severity"], wind["state"]) == ("STRONG_WIND", str(calm.today + timedelta(days=1)), "WARNING", "OPEN")
+    assert (rain["kind"], rain["day"], rain["severity"]) == ("HEAVY_RAIN", str(calm.today + timedelta(days=2)), "INFO")
+    assert wind["title"].startswith("คาดว่าจะมีลมกระโชกแรง") and "70 กม./ชม." in wind["message"]
+    event = f"/api/v1/farms/{farm_id}/alerts/events/{{}}"
+    # Seen is not over: it still comes.
+    assert (await client.post(f"{event.format(wind['id'])}/acknowledge", json={}, headers=headers)).status_code == 200
+    assert [item["state"] for item in await shown()] == ["ACKNOWLEDGED", "OPEN"]
+    await client.post(f"{event.format(rain['id'])}/resolve", json={}, headers=headers)
+    assert [item["id"] for item in await shown()] == [wind["id"]]
+    await as_user(client, ADMIN)
+    assert len(await shown()) == 1
+    # Over at midnight, also before the worker has closed it.
+    clock[0] = now + timedelta(days=2)
+    assert await shown() == []
+    clock[0] = now
+    settings.weather_forecast = False
+    assert await shown() == []
 
 
 async def test_closed_farms_and_farms_without_an_address(client, settings, calm, now):  # noqa: F811

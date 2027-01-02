@@ -1,7 +1,10 @@
 from datetime import date, datetime
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel
+
+from app.domains.alerts.models import AlertSeverity, AlertState
 
 from .models import Source
 from .sources import Condition
@@ -53,10 +56,24 @@ class WeatherWarnings(BaseModel):
     strong_wind: bool
 
 
+class WeatherWarning(BaseModel):
+    """An alert that is not closed yet, about today or a day to come."""
+
+    id: UUID
+    kind: Literal["HEAVY_RAIN", "STRONG_WIND"]
+    day: date
+    severity: AlertSeverity
+    state: AlertState
+    title: str
+    message: str
+
+
 class WeatherWarningsResponse(WeatherWarnings):
     # OFF: this system has no forecast. NO_ADDRESS: the district of the farm is not known.
     status: Literal["OFF", "NO_ADDRESS", "READY"]
     can_change: bool
+    # The nearest day first.
+    ahead: list[WeatherWarning] = []
 
 
 class WeatherForecastResponse(BaseModel):

@@ -25,6 +25,7 @@ import { DEVICE_STATUS_LABELS } from "./device-labels";
 import { OtherFarm } from "./owner-link";
 import { SimulatedNotice } from "./simulated-notice";
 import { acidityLevel, SoilForecast } from "./soil-forecast";
+import { WeatherBanner } from "./weather-banner";
 import { WeatherForecast } from "./weather-forecast";
 
 type Farm = { id: string; name: string; simulated: boolean };
@@ -456,6 +457,7 @@ export function TelemetryDashboard({ viewed, about }: { viewed?: Farm; about?: s
 
       {error && <div className="form-status form-status--danger">{error}</div>}
       <SimulatedNotice farms={farms} farmId={farmId} />
+      <WeatherBanner farmId={farmId} reloads={forecastReloads} />
 
       {loading ? (
         <div className="workspace-state"><LoaderCircle className="is-spinning" /><h2>กำลังโหลดข้อมูล...</h2></div>

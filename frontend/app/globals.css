@@ -2330,6 +2330,20 @@ h3 {
   .weather-forecast__temperature { grid-row: 1 / 3; grid-column: 2; }
   .weather-forecast__day dl { grid-row: 3; grid-column: 1 / -1; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+.weather-banner { display: grid; gap: var(--space-2); margin-block: var(--space-4); padding: var(--space-4); border: 1px solid #a8cee6; border-left: 5px solid var(--info); border-radius: var(--radius-sm); background: var(--info-soft); }
+.weather-banner--warning { border-color: #e9c46a; border-left-color: var(--warning); background: var(--warning-soft); }
+.weather-banner--critical { border-color: #e6aaaa; border-left-color: var(--danger); background: var(--danger-soft); }
+.weather-banner h2 { margin: 0; font-size: 16px; }
+.weather-banner ul { display: grid; margin: 0; padding: 0; list-style: none; }
+.weather-banner li + li { border-top: 1px solid rgb(0 0 0 / 10%); }
+.weather-banner summary { display: flex; align-items: flex-start; gap: var(--space-2); padding: var(--space-2) 0; font-weight: 600; cursor: pointer; list-style: none; }
+.weather-banner summary::-webkit-details-marker { display: none; }
+.weather-banner summary::after { content: "ดูรายละเอียด"; flex: none; margin-left: auto; color: var(--brand-700); font-size: 13px; line-height: 24px; text-decoration: underline; }
+.weather-banner details[open] summary::after { content: "ย่อ"; }
+.weather-banner summary svg { flex: none; width: 22px; height: 22px; margin-top: 1px; }
+.weather-banner summary small { color: var(--ink-600); font-size: 13px; font-weight: 400; }
+.weather-banner p { max-width: 80ch; margin: 0 0 var(--space-3) 30px; font-size: 14px; }
+.weather-banner > a { justify-self: start; color: var(--brand-700); font-size: 14px; text-decoration: underline; }
 .weather-warnings { margin-bottom: var(--space-5); padding: var(--space-4); }
 .weather-warnings h2 { margin: 0; font-size: 18px; }
 .weather-warnings p { max-width: 80ch; margin: 4px 0 0; color: var(--ink-600); font-size: 14px; }

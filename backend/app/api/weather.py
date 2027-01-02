@@ -14,6 +14,7 @@ from app.domains.registry.models import Farm, FarmStatus
 from app.domains.weather.places import find_place
 from app.domains.weather.schemas import WeatherForecastResponse, WeatherWarnings, WeatherWarningsResponse
 from app.domains.weather.service import get_weather_forecast
+from app.domains.weather.warnings import warnings_ahead
 
 router = APIRouter(tags=["weather"])
 
@@ -31,12 +32,13 @@ async def weather_forecast(
     return result
 
 
-def _warnings_of(farm: Farm, can_change: bool, settings: Settings) -> WeatherWarningsResponse:
+async def _warnings_of(db: AsyncSession, farm: Farm, can_change: bool, settings: Settings) -> WeatherWarningsResponse:
     status = "READY" if find_place(farm.province, farm.district, farm.subdistrict) else "NO_ADDRESS"
     if not settings.weather_forecast or farm.status != FarmStatus.ACTIVE:
         status = "OFF"
     return WeatherWarningsResponse(
         status=status, can_change=can_change, heavy_rain=farm.warn_heavy_rain, strong_wind=farm.warn_strong_wind,
+        ahead=await warnings_ahead(db, farm.id, now_utc()) if status == "READY" else [],
     )
 
 
@@ -50,7 +52,7 @@ async def weather_warnings(
     farm = await check_farm_access(db, farm_id, auth.user)
     if farm is None:
         raise APIError(404, "FARM_NOT_FOUND", "Farm not found or access denied")
-    return _warnings_of(farm, await active_farm_role(db, farm_id, auth.user) in MANAGER_ROLES, settings)
+    return await _warnings_of(db, farm, await active_farm_role(db, farm_id, auth.user) in MANAGER_ROLES, settings)
 
 
 @router.put("/farms/{farm_id}/weather-warnings", response_model=WeatherWarningsResponse)
@@ -70,4 +72,4 @@ async def change_weather_warnings(
         detail=payload.model_dump(),
     )
     await db.commit()
-    return _warnings_of(farm, True, settings)
+    return await _warnings_of(db, farm, True, settings)
