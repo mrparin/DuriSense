@@ -104,9 +104,9 @@ type TimeSeriesData = {
 
 type ChartData = { request: string; farmId: string; chart: string; deviceId: string | null; from: number; to: number; series: TimeSeriesData[] };
 
-// Used by both the card badge and the chart text, and by the watering advice of the API (telemetry/forecast.py).
-// Provisional until a durian specialist confirms it. A plot can have its own lower limit.
-const SOIL_MOISTURE_RANGE = { min: 45, max: 60 };
+// Above this the soil is called too wet, here and in the watering advice of the API (WET_ABOVE in telemetry/forecast.py).
+// Provisional until a durian specialist confirms it. What is too dry is set for each plot.
+const SOIL_WET_ABOVE = 60;
 
 type MetricLabel = {
   label: string;
@@ -135,7 +135,7 @@ const METRIC_LABELS: Record<string, MetricLabel> = {
   vpd_kpa: { label: "แรงดึงระเหยน้ำของอากาศ (VPD)", unit: "kPa", icon: CloudSun, color: "#c2410c", desc: "ยิ่งสูง อากาศยิ่งดึงน้ำออกจากใบมาก", digits: 2, from: AIR_READINGS },
   dew_point: { label: "อุณหภูมิจุดน้ำค้าง", unit: "°C", icon: Droplets, color: "#4f46e5", desc: "เมื่ออากาศเย็นลงถึงอุณหภูมินี้ น้ำค้างจะเริ่มเกาะใบ", from: AIR_READINGS },
   soil_temperature: { label: "อุณหภูมิดิน", unit: "°C", icon: Thermometer, color: "#b36200", desc: "ช่วงเหมาะสม 25-30°C" },
-  soil_moisture: { label: "ความชื้นดิน", unit: "%", icon: Droplets, color: "#2563eb", desc: `ช่วงเหมาะสม ${SOIL_MOISTURE_RANGE.min}-${SOIL_MOISTURE_RANGE.max}%` },
+  soil_moisture: { label: "ความชื้นดิน", unit: "%", icon: Droplets, color: "#2563eb", desc: "" },
   soil_ec: { label: "การนำไฟฟ้าของดิน (EC)", unit: "µS/cm", icon: Zap, color: "#8b5cf6", desc: "ช่วงเหมาะสม 800-1500 µS/cm" },
   soil_ph: { label: "ความเป็นกรด-ด่างของดิน (pH)", unit: "pH", icon: Sliders, color: "#10b981", desc: "ช่วงเหมาะสม 5.5-6.5" },
   soil_n: { label: "ไนโตรเจน (N)", unit: "mg/kg", icon: Leaf, color: "#059669", desc: "ช่วยบำรุงใบและยอด" },
@@ -360,27 +360,26 @@ export function TelemetryDashboard({ viewed, about }: { viewed?: Farm; about?: s
   const isAirChart = selectedMetric === AIR_CHART.metric;
   const selectedPer = METRIC_LABELS[selectedMetric]?.per;
 
-  // The limits of the watering advice, so that the badge never says otherwise: dry air raises the one of today.
+  // The limit of the watering advice, so that the badge never says otherwise. None as long as nobody has set it.
   const driestAllowed = (sensorId: string | null, plotId: string | null | undefined) => {
-    const own = plots.find((plot) => plot.id === plotId)?.water_below_pct ?? SOIL_MOISTURE_RANGE.min;
     const advised = forecast.shown?.sensors.find((sensor) => sensor.sensor_id === sensorId);
     return {
-      own: advised?.water_below ?? own,
-      today: advised?.water_below_today ?? own,
+      limit: advised ? advised.water_below : plots.find((plot) => plot.id === plotId)?.water_below_pct ?? null,
       // Dry soil is what the grower wants then, so it is no reason for a red badge.
       heldBack: advised?.growth_stage === "FLOWER_INDUCTION" || advised?.growth_stage === "FIRST_WATERING",
     };
   };
   const moistureNote = (sensor: SensorSummary): CardNote | null => {
     const moisture = sensor.metrics.soil_moisture?.value;
-    // Not before the limit of today is known: a note that changes its mind is worse than one that comes later.
+    // Not before the limit is known: a note that changes its mind is worse than one that comes later.
     if (moisture == null || (!forecast.shown && !forecast.failed)) return null;
-    const { own, today, heldBack } = driestAllowed(sensor.sensor_id, sensor.plot_id);
-    const limit = `${today > own ? "เกณฑ์วันนี้" : "เกณฑ์"} ${Number(today.toFixed(1))}%`;
-    if (moisture > SOIL_MOISTURE_RANGE.max) return { text: `ดินแฉะ สูงกว่า ${SOIL_MOISTURE_RANGE.max}%`, tone: "danger" };
+    const { limit, heldBack } = driestAllowed(sensor.sensor_id, sensor.plot_id);
+    if (moisture > SOIL_WET_ABOVE) return { text: `ดินแฉะ สูงกว่า ${SOIL_WET_ABOVE}%`, tone: "danger" };
     if (heldBack) return { text: "ระยะนี้ยังไม่ใช้เกณฑ์ให้น้ำ", tone: "info" };
-    if (moisture >= today) return { text: `เหมาะสม ${limit}`, tone: "success" };
-    return { text: `ดินแห้ง ต่ำกว่า${limit}`, tone: moisture < own ? "danger" : "warning" };
+    if (limit === null) return { text: "ยังไม่ได้ตั้งเกณฑ์ให้น้ำ", tone: "info" };
+    return moisture >= limit
+      ? { text: `เหมาะสม เกณฑ์ ${limit}%`, tone: "success" }
+      : { text: `ดินแห้ง ต่ำกว่าเกณฑ์ ${limit}%`, tone: "danger" };
   };
   const acidityNote = (ph: number | null | undefined): CardNote | null => {
     if (ph == null) return null;
@@ -390,8 +389,9 @@ export function TelemetryDashboard({ viewed, about }: { viewed?: Farm; about?: s
     ph?.value != null && NORMAL_QUALITIES.includes(ph.quality) ? [[id, ph.value]] : []
   )));
   const chartedPlotId = filteredSensors.find((sensor) => sensor.sensor_id === chartDeviceId)?.plot_id;
+  const chartedLimit = driestAllowed(chartDeviceId, chartedPlotId).limit;
   const metricDesc = selectedMetric === "soil_moisture"
-    ? `ช่วงเหมาะสม ${Number(driestAllowed(chartDeviceId, chartedPlotId).today.toFixed(1))}-${SOIL_MOISTURE_RANGE.max}%`
+    ? !chartDeviceId ? "" : chartedLimit === null ? "ยังไม่ได้ตั้งเกณฑ์ให้น้ำของแปลงนี้" : `ให้น้ำเมื่อต่ำกว่า ${chartedLimit}% ดินแฉะเมื่อสูงกว่า ${SOIL_WET_ABOVE}%`
     : METRIC_LABELS[selectedMetric]?.desc || "";
 
   // One value of a device. What is wrong with a reading is said before what it means.

@@ -12,6 +12,7 @@ from dataclasses import dataclass
 import enum
 from heapq import nsmallest
 import math
+from statistics import median
 
 METHOD = "เทียบกับช่วงเวลาที่คล้ายกันในอดีตของเซนเซอร์ตัวเดียวกัน (k-nearest neighbours)"
 VERSION = "1.1"  # 1.1 leaves out readings that no soil can cause
@@ -37,9 +38,19 @@ DRAINED_HOURS = 3 * 24
 # The same sensor never kept one value for longer than 16 hours.
 STUCK_HOURS = 48
 
-# The page uses the same two numbers, see SOIL_MOISTURE_RANGE. Provisional until a durian specialist confirms them.
-DEFAULT_WATER_BELOW = 45.0
+# The page uses the same number, see SOIL_WET_ABOVE. Provisional until a durian specialist confirms it.
 WET_ABOVE = 60.0
+
+# There is no limit for watering that suits every orchard: what a sensor shows depends on the soil around it, and one that
+# never falls to the limit never says anything. So a limit is suggested from the sensor itself: a day after the soil got
+# wet it has drained, and that level is as full as this soil gets. Water is due a little below it.
+# A provisional choice: in the orchard it was tried on, the owner opened the water at about this distance.
+FULL_FROM, FULL_UNTIL = 24, 48  # hours after a wetting
+FULL_NEEDED_HOURS = 18
+ONE_WETTING_WITHIN = 6  # hours; the showers of one evening count once
+WETTINGS_NEEDED, WETTINGS_USED = 3, 5
+LIMIT_BELOW_FULL = 1.5
+LOWEST_LIMIT = 5.0  # the lowest that a plot can be given, see Plot.water_below_pct
 
 
 class AirPull(str, enum.Enum):
@@ -51,40 +62,19 @@ class AirPull(str, enum.Enum):
     VERY_HIGH = "VERY_HIGH"
 
 
-@dataclass(frozen=True)
-class AirLevel:
-    pull: AirPull
-    from_kpa: float
-    # The limit for watering moves up by this share of the way to WET_ABOVE. It never moves down, so dry soil is
-    # reported in humid air as well.
-    earlier: float
-
-
 # By the average VPD of the daytime hours below. The levels say how dry the air is, not what durian can stand: no study
 # was found that measured this. They follow the regimes of the air in Chanthaburi, about 0-0.5, 0.5-1.5, 1.5-3 and 2-5 kPa
 # (https://www.mdpi.com/2673-4834/7/3/90, table 1), and macadamia trees in orchards limit their stomata from 1.5 to 2.5 kPa
-# on. The shares are our own choice. The 0.8-1.6 kPa of the Department of Agriculture is for the temperature of the leaf,
-# which no sensor here measures.
-# Trees with half-closed stomata do not drink more, so dry air is a reason to water earlier, never to give more water.
-AIR_LEVELS = (
-    AirLevel(AirPull.LOW, 0.0, 0.0),
-    AirLevel(AirPull.NORMAL, 0.5, 0.0),
-    AirLevel(AirPull.HIGH, 1.5, 0.15),
-    AirLevel(AirPull.VERY_HIGH, 2.5, 0.30),
-)
+# on. The 0.8-1.6 kPa of the Department of Agriculture is for the temperature of the leaf, which no sensor here measures.
+# For people to read only. Nothing measured says how much earlier durian should be watered in dry air, and the sensor of
+# the air may hang in the sun, so this must not decide about water.
+AIR_LEVELS = ((AirPull.LOW, 0.0), (AirPull.NORMAL, 0.5), (AirPull.HIGH, 1.5), (AirPull.VERY_HIGH, 2.5))
 AIR_FROM_HOUR, AIR_UNTIL_HOUR = 10, 16  # local time
 AIR_NEEDED_HOURS = 4
 
 
-def air_level(vpd_kpa: float) -> AirLevel:
-    return next(level for level in reversed(AIR_LEVELS) if vpd_kpa >= level.from_kpa)
-
-
-def limit_in_air(water_below: float, vpd_kpa: float | None) -> float:
-    """The moisture below which to water, given how dry the air is."""
-    if vpd_kpa is None:
-        return water_below
-    return round(water_below + air_level(vpd_kpa).earlier * (WET_ABOVE - water_below), 1)
+def air_level(vpd_kpa: float) -> AirPull:
+    return next(pull for pull, from_kpa in reversed(AIR_LEVELS) if vpd_kpa >= from_kpa)
 
 
 class Advice(str, enum.Enum):
@@ -93,6 +83,7 @@ class Advice(str, enum.Enum):
     CHECK_TOMORROW = "CHECK_TOMORROW"
     NOT_YET = "NOT_YET"
     SOIL_WET = "SOIL_WET"
+    NO_LIMIT = "NO_LIMIT"  # nobody has said yet below which moisture this plot needs water
     # Not for advise() to say. The next five follow the stage of the trees, see watering.advise_in_stage().
     WITHHELD = "WITHHELD"
     LOOK_AT_LEAVES = "LOOK_AT_LEAVES"
@@ -114,6 +105,13 @@ class Expected:
     value: float
     low: float
     high: float
+
+
+@dataclass(frozen=True)
+class SuggestedLimit:
+    water_below: float
+    full_level: float  # what the soil holds a day after it got wet
+    wettings: int  # how many of them this rests on
 
 
 @dataclass(frozen=True)
@@ -205,6 +203,34 @@ class MoistureHistory:
     def first_wetting_from(self, hour: int) -> int | None:
         return next((at for at in range(max(0, hour), len(self.wetted)) if self.wetted[at]), None)
 
+    def full_levels(self) -> list[float]:
+        """What the soil still held one to two days after each time it got wet, oldest first."""
+        wettings: list[list[int]] = []  # first and last hour
+        for hour in (hour for hour, wetted in enumerate(self.wetted) if wetted):
+            if wettings and hour - wettings[-1][1] <= ONE_WETTING_WITHIN:
+                wettings[-1][1] = hour
+            else:
+                wettings.append([hour, hour])
+        found = []
+        for number, (_, end) in enumerate(wettings):
+            until = wettings[number + 1][0] if number + 1 < len(wettings) else len(self.levels)
+            levels = [level for level in self.levels[end + FULL_FROM:min(end + FULL_UNTIL, until)] if level is not None]
+            if len(levels) >= FULL_NEEDED_HOURS:
+                found.append(median(levels))
+        return found
+
+    def suggest_limit(self) -> SuggestedLimit | None:
+        """A limit for watering that fits this sensor, None as long as it has not got wet often enough to tell."""
+        levels = self.full_levels()[-WETTINGS_USED:]
+        if len(levels) < WETTINGS_NEEDED:
+            return None
+        full = median(levels)
+        limit = round(2 * (full - LIMIT_BELOW_FULL)) / 2
+        # Soil that stays above what counts as wet does not drain, or the sensor is not calibrated.
+        if not LOWEST_LIMIT <= limit < WET_ABOVE:
+            return None
+        return SuggestedLimit(water_below=limit, full_level=round(full, 1), wettings=len(levels))
+
     def day_after(self, hour: int) -> str:
         """dry, wet, or unknown when too much of the 24 hours after it is missing or still to come."""
         until = hour + AHEAD
@@ -266,11 +292,13 @@ class MoistureHistory:
         return TrackRecord(len(errors), sum(errors) / len(errors), sum(unchanged) / len(unchanged), in_range, wetted)
 
 
-def advise(current: float, expected: Expected | None, water_below: float) -> Advice | None:
-    if current < water_below:
-        return Advice.WATER_NOW
+def advise(current: float, expected: Expected | None, water_below: float | None) -> Advice | None:
     if current > WET_ABOVE:
         return Advice.SOIL_WET
+    if water_below is None:
+        return Advice.NO_LIMIT
+    if current < water_below:
+        return Advice.WATER_NOW
     if expected is None:
         return None
     if expected.value < water_below:

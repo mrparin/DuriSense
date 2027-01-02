@@ -302,6 +302,15 @@ async def test_a_pump_that_does_not_open_ends_it(farm, refused):
     assert len(farm.sent) == 1
 
 
+async def test_taking_the_limit_away_ends_it_and_says_so(farm):
+    await farm.choose()
+    await farm.orchard.change_plot(water_below_pct=None)
+    await farm.look()
+    plot = await farm.plot()
+    assert (plot["mode"], plot["missing"]) == ("MANUAL", ["WATER_LIMIT"]) and "ไม่ได้ตั้งเกณฑ์ให้น้ำ" in plot["stop_reason"]
+    assert farm.sent == [] and len(await told("AUTO_STOPPED")) == 1
+
+
 async def test_soil_that_stays_dry_ends_it(farm):
     await farm.choose()
     await farm.look()
@@ -379,7 +388,10 @@ async def test_what_is_needed_before_it_can_be_chosen(farm):
     await farm.orchard.change_plot(canopy_width_m=None)
     assert (await farm.plot())["missing"] == ["CANOPY_WIDTH"]
     assert (await farm.choose()).json()["code"] == "AUTO_WATERING_INCOMPLETE"
-    await farm.orchard.change_plot(canopy_width_m=6)
+    await farm.orchard.change_plot(canopy_width_m=6, water_below_pct=None)
+    assert (await farm.plot())["missing"] == ["WATER_LIMIT"]
+    assert (await farm.choose()).json()["code"] == "AUTO_WATERING_INCOMPLETE"
+    await farm.orchard.change_plot(water_below_pct=50)
 
     # On a normally closed contact "on" would stop the pump and "off" would run it.
     async def contact(mode):
@@ -407,7 +419,7 @@ async def test_what_is_needed_before_it_can_be_chosen(farm):
     clash = await farm.orchard.put(f"{times}/{planned.json()['id']}", start_time="06:00", end_time="06:30", days=[0], enabled=True)
     assert (clash.status_code, clash.json()["code"]) == (409, "RELAY_SCHEDULE_AUTO_WATERING")
 
-    plot = await farm.orchard.post(f"{farm.path}/plots", name="แปลงใต้", canopy_width_m=6, emitters_per_tree=2, emitter_lph=120, watering_every_days=3)
+    plot = await farm.orchard.post(f"{farm.path}/plots", name="แปลงใต้", canopy_width_m=6, emitters_per_tree=2, emitter_lph=120, watering_every_days=3, water_below_pct=50)
     assert plot.status_code == 201, plot.text
     await farm.orchard.post("soil-sensors", farm_id=farm.orchard.farm_id, plot_id=plot.json()["id"], device_code="SOIL-S", display_name="ดินใต้", sensor_type="SOIL_7_IN_1", modbus_address=3)
     same_pump = await farm.orchard.put(f"{farm.path}/plots/{plot.json()['id']}/watering-mode", mode="AUTO", channel_id=farm.pump["id"], max_minutes=30)

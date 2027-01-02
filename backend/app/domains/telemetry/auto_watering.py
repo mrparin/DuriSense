@@ -235,7 +235,7 @@ async def start_run(
         triggered_value=dry.current,
         title=f"ระบบกำลังให้น้ำแปลง {plot.name}"[:200],
         message=(
-            f"ความชื้นดิน {dry.current:.1f}% ต่ำกว่าเกณฑ์ {dry.water_below_today:g}% "
+            f"ความชื้นดิน {dry.current:.1f}% ต่ำกว่าเกณฑ์ {dry.water_below:g}% "
             f"ระบบสั่งเปิด {channel.display_name} {minutes} นาที (ราว {round(litres):,} ลิตรต่อต้น) แล้วปั๊มจะปิดเอง{capped} "
             "จากนั้นระบบจะดูว่าดินเปียกขึ้นหรือไม่"
         ),

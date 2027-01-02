@@ -121,6 +121,15 @@ async def test_swinging_around_the_limit_is_no_new_alert(dry_orchard):
 
 
 @pytest.mark.asyncio
+async def test_no_alert_without_a_limit(dry_orchard):
+    await look(dry_orchard)
+    await dry_orchard.change_plot(water_below_pct=None)
+    assert await look(dry_orchard, NOW + timedelta(minutes=15)) == [("WATER_NOW", "RESOLVED")]
+    assert (await alerts())[0].resolve_reason == "แปลงนี้ไม่ได้ตั้งเกณฑ์ให้น้ำแล้ว"
+    assert await look(dry_orchard, NOW + timedelta(days=3)) == []
+
+
+@pytest.mark.asyncio
 async def test_alert_closed_by_hand_returns_after_two_days(dry_orchard):
     await look(dry_orchard)
     async with SessionLocal() as db:

@@ -42,6 +42,7 @@ def _missing(plot: Plot, has_sensor: bool) -> list[str]:
         "EMITTERS": plot.emitters_per_tree and plot.emitter_lph,
         "CANOPY_WIDTH": plot.canopy_width_m,
         "WATERING_INTERVAL": plot.watering_every_days,
+        "WATER_LIMIT": plot.water_below_pct,
     }
     return [name for name, value in known.items() if not value]
 
@@ -149,7 +150,7 @@ async def _check_auto(db: AsyncSession, plot: Plot, channel: RelayChannel) -> No
     if channel.contact_mode != "NO":
         raise APIError(409, "AUTO_WATERING_NEEDS_NO", "On a normally closed contact the pump would run while the relay is off")
     if _missing(plot, plot.id in await _plots_with_sensor(db, plot.farm_id)):
-        raise APIError(409, "AUTO_WATERING_INCOMPLETE", "The plot lacks a soil sensor or the figures of its emitters")
+        raise APIError(409, "AUTO_WATERING_INCOMPLETE", "The plot lacks a soil sensor, its limit for watering or the figures of its emitters")
     if await db.scalar(select(AutoWatering.id).where(
         AutoWatering.channel_id == channel.id, AutoWatering.plot_id != plot.id, AutoWatering.enabled.is_(True),
     ).limit(1)):

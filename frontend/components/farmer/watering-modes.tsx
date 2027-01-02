@@ -7,7 +7,7 @@ import { formatMoment, type RelaySchedule } from "@/components/farmer/relay-sche
 import { ApiError, apiFetch } from "@/lib/api";
 import { GROWTH_STAGES, type GrowthStage } from "@/lib/growth-stages";
 
-type Missing = "SOIL_SENSOR" | "EMITTERS" | "CANOPY_WIDTH" | "WATERING_INTERVAL";
+type Missing = "SOIL_SENSOR" | "EMITTERS" | "CANOPY_WIDTH" | "WATERING_INTERVAL" | "WATER_LIMIT";
 
 type StageWatering = {
   stage: GrowthStage;
@@ -58,6 +58,7 @@ const MISSING_LABELS: Record<Missing, string> = {
   EMITTERS: "จำนวนและอัตราจ่ายของหัวจ่ายน้ำ",
   CANOPY_WIDTH: "ความกว้างของพุ่มใบ",
   WATERING_INTERVAL: "ให้น้ำทุกกี่วัน",
+  WATER_LIMIT: "เกณฑ์ความชื้นดินที่ต้องให้น้ำ",
 };
 
 // In these stages water is given by the look of the tree, so the system leaves the pump alone.

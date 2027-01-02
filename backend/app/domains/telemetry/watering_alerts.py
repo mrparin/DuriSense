@@ -53,7 +53,7 @@ class WateringRound:
 # These ask for a look at the tree. Telling it once is enough, and the page goes on saying so.
 REMINDERS = (WateringNotice.LOOK_AT_LEAVES, WateringNotice.LOOK_FOR_BUDS)
 BY_MOISTURE = {
-    Advice.WATER_NOW, Advice.WATER_BY_TOMORROW, Advice.CHECK_TOMORROW, Advice.NOT_YET, Advice.SOIL_WET,
+    Advice.WATER_NOW, Advice.WATER_BY_TOMORROW, Advice.CHECK_TOMORROW, Advice.NOT_YET, Advice.SOIL_WET, Advice.NO_LIMIT,
 }
 
 
@@ -62,7 +62,7 @@ def _advises(sensor: SoilMoistureForecast, *advice: Advice) -> bool:
 
 
 def _is_steady(sensor: SoilMoistureForecast) -> bool:
-    return all(point.value < sensor.water_below_today for point in sensor.measured[-STEADY_HOURS:])
+    return all(point.value < sensor.water_below for point in sensor.measured[-STEADY_HOURS:])
 
 
 def notices_for(sensors: list[SoilMoistureForecast]) -> dict[WateringNotice, list[SoilMoistureForecast]]:
@@ -104,7 +104,7 @@ def _is_over(notice: WateringNotice, sensors: list[SoilMoistureForecast]) -> boo
         short = [
             sensor for sensor in usable
             if (sensor.advice is None or _advises(sensor, *BY_MOISTURE))
-            and sensor.current < sensor.water_below_today + CLEAR_ABOVE
+            and sensor.water_below is not None and sensor.current < sensor.water_below + CLEAR_ABOVE
         ]
         return bool(usable) and 2 * len(short) < len(usable)
     return bool(usable) and notice not in notices_for(sensors)
@@ -150,13 +150,12 @@ def _write(
     sensor = min(saying, key=lambda item: item.current)
     days = (now - sensor.stage_days_from).days if sensor.stage_days_from else 0
     if notice is WateringNotice.WATER_NOW:
-        air = " (เตือนเร็วขึ้นเพราะอากาศแห้ง)" if sensor.water_below_today > sensor.water_below else ""
         others = f" แต่เซนเซอร์อีก {usable - len(saying)} ตัวในแปลงยังไม่ต่ำกว่าเกณฑ์" if usable > len(saying) else ""
         no_order = f"รอบนี้ระบบไม่ได้สั่งปั๊ม เพราะ{why_no_order}" if why_no_order else "ระบบไม่ได้สั่งปั๊มให้"
         rain = f" {sensor.rain.message}" if sensor.rain else ""
         wait = " แต่รอดูฝนก่อนได้" if sensor.rain and sensor.rain.can_wait else ""
         return f"ถึงเวลาให้น้ำแปลง {plot.name}{wait}", (
-            f"{sensor.display_name}: ความชื้นดิน {sensor.current:.1f}% ต่ำกว่าเกณฑ์ {sensor.water_below_today:g}%{air}{others} "
+            f"{sensor.display_name}: ความชื้นดิน {sensor.current:.1f}% ต่ำกว่าเกณฑ์ {sensor.water_below:g}%{others} "
             f"{how_long(sensor.watering, plot.growth_stage)}{rain} ตรวจดินจริงก่อนเปิดน้ำ {no_order}"
         )
     if notice is WateringNotice.FIRST_WATERING:
@@ -192,6 +191,8 @@ def _why_over(notice: WateringNotice, event: AlertEvent, sensors: list[SoilMoist
     if wetted and wetted > opened - timedelta(hours=1):
         return f"ดินเปียกแล้วเมื่อ {thai_moment(wetted, tz)}"
     if notice is WateringNotice.WATER_NOW:
+        if all(sensor.water_below is None for sensor in usable):
+            return "แปลงนี้ไม่ได้ตั้งเกณฑ์ให้น้ำแล้ว"
         return f"ความชื้นดิน {min(sensor.current for sensor in usable):.1f}% ไม่ต่ำกว่าเกณฑ์แล้ว"
     return "คำแนะนำของแปลงเปลี่ยนไปแล้ว"
 
@@ -240,7 +241,11 @@ async def report_watering(db: AsyncSession, farm_id: UUID, now: datetime) -> Wat
             )
         autos = {}
     for auto in autos.values():
-        changed += await auto_watering.follow_soil(db, auto, sensors_of.get(auto.plot_id, []), now)
+        sensors = sensors_of.get(auto.plot_id, [])
+        changed += await auto_watering.follow_soil(db, auto, sensors, now)
+        if auto.enabled and auto.last_run_state not in auto_watering.IN_PROGRESS and sensors and sensors[0].water_below is None:
+            # Without a limit no run would ever begin, and everybody would rely on the system.
+            changed += await auto_watering.give_back(db, auto, "แปลงนี้ยังไม่ได้ตั้งเกณฑ์ให้น้ำ", now)
 
     still_open: set[tuple[UUID | None, str]] = set()
     for event in unresolved:

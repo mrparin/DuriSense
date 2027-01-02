@@ -96,28 +96,56 @@ def test_advice(current, expected, advice):
     assert advise(current, expected, 45.0) is advice
 
 
-@pytest.mark.parametrize(("vpd", "pull", "limit"), [
-    (None, None, 50.0),
-    (0.0, "LOW", 50.0),
-    (0.49, "LOW", 50.0),
-    (0.5, "NORMAL", 50.0),
-    (1.49, "NORMAL", 50.0),
-    (1.5, "HIGH", 51.5),
-    (2.49, "HIGH", 51.5),
-    (2.5, "VERY_HIGH", 53.0),
-    (6.0, "VERY_HIGH", 53.0),
+def test_no_word_about_watering_without_a_limit():
+    assert advise(12.0, Expected(11, 10, 12), None) is Advice.NO_LIMIT
+    assert advise(60.1, None, None) is Advice.SOIL_WET
+
+
+@pytest.mark.parametrize(("vpd", "pull"), [
+    (0.0, "LOW"), (0.49, "LOW"), (0.5, "NORMAL"), (1.49, "NORMAL"), (1.5, "HIGH"), (2.49, "HIGH"), (2.5, "VERY_HIGH"), (6.0, "VERY_HIGH"),
 ])
-def test_dry_air_moves_the_limit_up_and_never_down(vpd, pull, limit):
-    if vpd is not None:
-        assert forecast.air_level(vpd).pull == pull
-    assert forecast.limit_in_air(50.0, vpd) == limit
+def test_how_dry_the_air_is(vpd, pull):
+    assert forecast.air_level(vpd) == pull
 
 
-def test_dry_air_never_asks_for_water_on_wet_soil():
-    for own_limit in (5.0, 45.0, 59.9):
-        limit = forecast.limit_in_air(own_limit, 9.9)
-        assert own_limit <= limit <= forecast.WET_ABOVE
-        assert advise(60.1, None, limit) is Advice.SOIL_WET
+def after_wettings(*full_levels: float, days: int = 4, begin: float = 50.0) -> list[float]:
+    """The soil gets wet once for each level, drains down to it within a day and dries by half a point a day."""
+    levels = [begin] * 24
+    for full in full_levels:
+        levels += [full + 20 * math.exp(-hour / 4) - 0.5 * max(0, hour - 24) / 24 for hour in range(days * 24)]
+    return levels
+
+
+def test_a_limit_is_suggested_a_little_below_full_soil():
+    # Only the last five count, and a single odd one does not move the limit.
+    suggested = MoistureHistory(after_wettings(40.0, 40.0, 40.0, 55.2, 55.2, 48.0, 55.2, 55.2)).suggest_limit()
+    assert (suggested.water_below, suggested.wettings) == (53.5, 5)
+    assert suggested.full_level == pytest.approx(55.0, abs=0.1)
+    # Each sensor speaks for itself: the same rule gives a very different limit where the soil shows less.
+    assert MoistureHistory(after_wettings(32.2, 32.2, 32.2)).suggest_limit().water_below == 30.5
+
+
+def test_no_limit_is_suggested_from_too_little():
+    assert MoistureHistory([]).suggest_limit() is None
+    assert MoistureHistory([50.0] * 600).suggest_limit() is None  # never got wet
+    assert MoistureHistory(after_wettings(55.0, 55.0)).suggest_limit() is None
+    # The last one is not a day and a half ago yet.
+    assert MoistureHistory(after_wettings(55.0, 55.0, 55.0)[:-60]).suggest_limit() is None
+    # Watered every day, so the soil was never left alone for long enough to see what it holds.
+    assert MoistureHistory(after_wettings(*[55.0] * 20, days=1)).suggest_limit() is None
+    # Every other day is enough.
+    assert MoistureHistory(after_wettings(*[55.0] * 10, days=2)).suggest_limit().water_below == 53.5
+
+
+def test_no_limit_is_suggested_that_no_plot_could_be_given():
+    assert MoistureHistory(after_wettings(75.0, 75.0, 75.0)).suggest_limit() is None
+    assert MoistureHistory(after_wettings(5.0, 5.0, 5.0, begin=3.0)).suggest_limit() is None
+
+
+def test_showers_of_one_evening_count_once():
+    evening = [70.0, 66.0, 64.0, 72.0, 66.0, 62.0]
+    levels = [50.0] * 24 + evening + [55.0] * 60 + evening + [55.0] * 60
+    assert len(MoistureHistory(levels).full_levels()) == 2
 
 
 HISTORY = 25 * 24
@@ -214,7 +242,9 @@ async def test_page_gets_forecast_and_advice(orchard):
     assert at - datetime.fromisoformat(result["measured_at"]) == timedelta(hours=24)
     assert at == NOW.replace(minute=0) + timedelta(hours=24)
     assert result["expected"]["value"] == pytest.approx(levels[-1] - 0.9, abs=0.4)
-    assert (result["water_below"], result["water_below_is_default"], result["advice"]) == (45.0, True, "NOT_YET")
+    assert (result["water_below"], result["advice"]) == (None, "NO_LIMIT")
+    # It got wet four times and dried for days after each.
+    assert result["suggested_limit"] == {"water_below": 54.5, "full_level": pytest.approx(56, abs=0.5), "wettings": 4}
     assert result["confidence"] == "HIGH"
     assert datetime.fromisoformat(result["last_wetting_at"]) == NOW.replace(minute=0) - timedelta(hours=60)
     assert result["track_record"]["mean_error"] < result["track_record"]["unchanged_error"]
@@ -233,31 +263,31 @@ async def test_each_plot_has_its_own_limit(orchard):
         limit = round(limit, 1)
         assert (await orchard.change_plot(water_below_pct=limit)).json()["water_below_pct"] == limit
         result = await orchard.forecast()
-        assert (result["water_below"], result["water_below_is_default"], result["advice"]) == (limit, False, advice)
+        assert (result["water_below"], result["advice"]) == (limit, advice)
     assert (await orchard.change_plot(water_below_pct=None)).status_code == 200
-    assert (await orchard.forecast())["water_below_is_default"] is True
+    without = await orchard.forecast()
+    assert (without["water_below"], without["advice"]) == (None, "NO_LIMIT")
+    assert without["expected"] == result["expected"]  # what the soil will do is known all the same
     # A limit in the range that counts as wet would ask for water and forbid it at the same time.
     for impossible in (60, 4.9, -1):
         assert (await orchard.change_plot(water_below_pct=impossible)).status_code == 422
 
 
 @pytest.mark.asyncio
-async def test_dry_daytime_air_brings_the_advice_forward(orchard):
+async def test_dry_daytime_air_is_told_but_does_not_change_the_advice(orchard):
     levels = drying_soil(HISTORY, last_wetting_ago=60)
     await orchard.measure(levels)
     limit = round(levels[-1] - 1.5, 1)
     await orchard.change_plot(water_below_pct=limit)
     without_air = await orchard.forecast()
-    assert (without_air["air"], without_air["water_below_today"]) == (None, limit)
-    assert without_air["advice"] == without_air["advice_by_soil_alone"] != "WATER_NOW"
+    assert (without_air["air"], without_air["water_below"]) == (None, limit)
+    assert without_air["advice"] != "WATER_NOW"
 
     # 36 degC and 50% give 2.97 kPa during the day. The cool night must not lower it.
     await orchard.measure_air(lambda hour: 36.0 if 10 <= hour < 16 else 20.0)
     result = await orchard.forecast()
     assert result["air"] == {"vpd_kpa": pytest.approx(2.97, abs=0.01), "level": "VERY_HIGH"}
-    assert result["water_below"] == limit
-    assert result["water_below_today"] == forecast.limit_in_air(limit, 2.97) > limit
-    assert (result["advice"], result["advice_by_soil_alone"]) == ("WATER_NOW", without_air["advice"])
+    assert (result["water_below"], result["advice"]) == (limit, without_air["advice"])
 
 
 @pytest.mark.asyncio
@@ -312,7 +342,10 @@ async def test_new_sensor_collects_first(orchard):
     assert (empty["status"], empty["advice"], empty["hours_measured"]) == ("COLLECTING", None, 0)
     await orchard.measure(drying_soil(5 * 24, last_wetting_ago=60))
     result = await orchard.forecast()
-    assert (result["status"], result["expected"], result["advice"]) == ("COLLECTING", None, None)
+    assert (result["status"], result["expected"], result["advice"]) == ("COLLECTING", None, "NO_LIMIT")
+    assert result["suggested_limit"] is None
+    await orchard.change_plot(water_below_pct=45)
+    assert (await orchard.forecast())["advice"] is None  # not below the limit, and nobody can say for how long
     assert (result["hours_measured"], result["hours_needed"]) == (120, 336)
 
 
@@ -488,9 +521,8 @@ async def test_no_advice_to_water_while_water_is_held_back(orchard):
 
     await orchard.change_plot(growth_stage="FLOWER_INDUCTION")
     held_back = await orchard.forecast()
-    assert (held_back["advice"], held_back["advice_by_soil_alone"]) == ("WITHHELD", "WITHHELD")
-    # Dry air is no reason to water earlier either; what is measured and expected stays.
-    assert held_back["water_below_today"] == limit < result["water_below_today"]
+    assert held_back["advice"] == "WITHHELD"
+    # What is measured and expected stays.
     assert (held_back["air"], held_back["expected"]) == (result["air"], result["expected"])
     assert held_back["watering"]["give_litres_a_day"] == 0
 
@@ -501,6 +533,7 @@ async def test_no_advice_to_water_while_water_is_held_back(orchard):
 @pytest.mark.parametrize("fault", ["reads nothing", "stands still"])
 @pytest.mark.asyncio
 async def test_faulty_sensor_gives_no_advice_to_water(orchard, fault):
+    await orchard.change_plot(water_below_pct=45)
     levels = drying_soil(HISTORY, last_wetting_ago=60)
     levels[-5:] = [0.0] * 5
     if fault == "stands still":
@@ -511,7 +544,7 @@ async def test_faulty_sensor_gives_no_advice_to_water(orchard, fault):
     # Far below the limit, and still not a word about watering.
     assert result["current"] < result["water_below"]
     assert (result["status"], result["advice"]) == ("DOUBTFUL", "CHECK_READING")
-    assert (result["expected"], result["confidence"], result["advice_by_soil_alone"]) == (None, None, None)
+    assert (result["expected"], result["confidence"], result["suggested_limit"]) == (None, None, None)
     assert result["measured"][-1]["value"] == result["current"]  # the chart shows what came in
 
 
@@ -520,6 +553,7 @@ async def test_fault_of_the_past_is_no_rain(orchard):
     levels = drying_soil(HISTORY, last_wetting_ago=60)
     levels[-40:-30] = [0.0] * 10
     await orchard.measure(levels)
+    await orchard.change_plot(water_below_pct=45)
     result = await orchard.forecast()
     # Coming back from 0 to 55% looks like a downpour, but the last rain was 60 hours ago.
     assert datetime.fromisoformat(result["last_wetting_at"]) == NOW.replace(minute=0) - timedelta(hours=60)
@@ -552,7 +586,7 @@ async def test_bringing_on_the_flowers_step_by_step(orchard, stage, set_days_ago
     await orchard.change_plot(water_below_pct=59, canopy_width_m=6, emitters_per_tree=2, emitter_lph=120)
     await set_stage(orchard, stage, set_days_ago)
     result = await orchard.forecast()
-    assert (result["advice"], result["advice_by_soil_alone"]) == (advice, advice)
+    assert result["advice"] == advice
     if advice in ("WAIT_FOR_BUDS", "LOOK_FOR_BUDS") or wet_hours_ago == 100:
         assert datetime.fromisoformat(result["stage_days_from"]) == NOW.replace(minute=0) - timedelta(hours=wet_hours_ago)
 

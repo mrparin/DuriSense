@@ -105,10 +105,14 @@ class DaytimeAir(BaseModel):
     level: str  # LOW, NORMAL, HIGH, VERY_HIGH
 
 
-class AirLevelItem(BaseModel):
-    level: str
-    from_kpa: float
-    default_limit_becomes: float  # an example: what the default limit for watering is raised to
+class SuggestedLimitItem(BaseModel):
+    """A limit for watering that the sensor itself speaks for. Nothing uses it before somebody accepts it for the plot."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    water_below: float
+    full_level: float  # what the soil held one to two days after it got wet
+    wettings: int
 
 
 class WateringNumbers(BaseModel):
@@ -163,12 +167,10 @@ class SoilMoistureForecast(BaseModel):
     expected: ExpectedMoisture | None = None
     last_wetting_at: datetime | None = None
     advice: str | None = None  # one of forecast.Advice
-    advice_by_soil_alone: str | None = None  # the same without looking at the air
-    air: DaytimeAir | None = None
+    air: DaytimeAir | None = None  # to read only, the advice does not look at it
     confidence: str | None = None  # HIGH, MEDIUM, LOW
-    water_below: float
-    water_below_is_default: bool
-    water_below_today: float  # higher than water_below when the air is dry
+    water_below: float | None = None  # as set for the plot; without it there is no advice to water
+    suggested_limit: SuggestedLimitItem | None = None
     watering: WateringPlanItem | None = None  # only for a sensor in a plot
     # The same for every growth stage, to show what a change of the stage would mean.
     watering_by_stage: dict[str, WateringPlanItem] = Field(default_factory=dict)
@@ -196,7 +198,6 @@ class SoilMoistureForecastResponse(BaseModel):
     version: str
     air_from_hour: int
     air_until_hour: int
-    air_levels: list[AirLevelItem]
     sensors: list[SoilMoistureForecast] = Field(default_factory=list)
 
 

@@ -109,8 +109,8 @@ export function PlotFields({ id, farmId, plot }: { id: string; farmId: string; p
         </div>
         <div className="form-field">
           <label htmlFor={`${id}-below`}>ให้น้ำเมื่อความชื้นดินต่ำกว่า (%)</label>
-          <input id={`${id}-below`} name="water_below_pct" type="number" min="5" max="59.5" step="0.5" defaultValue={plot?.water_below_pct ?? ""} placeholder="ถ้าไม่ระบุ ใช้ 45" aria-describedby={`${id}-below-hint`} />
-          <span className="form-field__hint" id={`${id}-below-hint`}>ใช้ในคำแนะนำให้น้ำของหน้าอากาศและดิน ลองดูจากกราฟว่าปกติคุณให้น้ำตอนความชื้นเท่าไร</span>
+          <input id={`${id}-below`} name="water_below_pct" type="number" min="5" max="59.5" step="0.5" defaultValue={plot?.water_below_pct ?? ""} placeholder="ยังไม่ได้ตั้ง" aria-describedby={`${id}-below-hint`} />
+          <span className="form-field__hint" id={`${id}-below-hint`}>แต่ละแปลงไม่เท่ากัน ดูตัวเลขที่แนะนำได้ที่หน้าอากาศและดิน ถ้าเว้นไว้ ระบบจะไม่เตือนให้น้ำ</span>
         </div>
         <div className="form-field plot-part__wide"><label htmlFor={`${id}-notes`}>หมายเหตุ</label><input id={`${id}-notes`} name="notes" defaultValue={plot?.notes ?? ""} /></div>
       </div>

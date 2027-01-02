@@ -41,7 +41,6 @@ from app.domains.telemetry.queries import (
 from app.domains.telemetry.rain import RAIN_COUNTER, RAINFALL, Rain, rain_at_stations, rain_per_period, total_rain
 from app.domains.telemetry.schemas import (
     AdminTelemetryOverview,
-    AirLevelItem,
     BackupOverview,
     DataGapItem,
     DataGapReportResponse,
@@ -65,6 +64,7 @@ from app.domains.telemetry.schemas import (
     StationHealthSummary,
     StationRainSummary,
     StationTelemetrySummary,
+    SuggestedLimitItem,
     TimeSeriesPoint,
     TimeSeriesResponse,
     TmdOverview,
@@ -471,18 +471,14 @@ async def get_watering_plan(db: AsyncSession, farm_id: UUID, numbers: WateringNu
 def _forecast_moisture(
     sensor: Device, plot: Plot | None, hours: dict[int, float], vpd_kpa: float | None, now: datetime, tz: tzinfo
 ) -> SoilMoistureForecast:
-    own_limit = plot.water_below_pct if plot else None
-    limit = forecast.DEFAULT_WATER_BELOW if own_limit is None else own_limit
     stage = plot.growth_stage if plot else None
-    limit_today = limit if stage in WITHOUT_USUAL_WATERING else forecast.limit_in_air(limit, vpd_kpa)
     result = SoilMoistureForecast(
         sensor_id=sensor.id, sensor_code=sensor.device_code, display_name=sensor.display_name,
         plot_id=sensor.plot_id, plot_name=plot.name if plot else None, status="COLLECTING",
-        water_below=limit, water_below_is_default=own_limit is None, water_below_today=limit_today,
-        hours_needed=forecast.NEEDED_HOURS,
+        water_below=plot.water_below_pct if plot else None, hours_needed=forecast.NEEDED_HOURS,
     )
     if vpd_kpa is not None:
-        result.air = DaytimeAir(vpd_kpa=round(vpd_kpa, 2), level=forecast.air_level(vpd_kpa).pull.value)
+        result.air = DaytimeAir(vpd_kpa=round(vpd_kpa, 2), level=forecast.air_level(vpd_kpa).value)
     if plot:
         today = now.astimezone(tz).date()
         result.watering = _watering_plan(plot, plot.growth_stage, today)
@@ -544,6 +540,8 @@ def _forecast_moisture(
     if end in impossible or forecast.is_stuck(levels):
         result.status, result.advice = "DOUBTFUL", forecast.Advice.CHECK_READING.value
         return result
+    suggested = history.suggest_limit()
+    result.suggested_limit = suggested and SuggestedLimitItem.model_validate(suggested)
     found = history.expect(end)
     if found:
         result.status, result.expected = "READY", expected_at(end)
@@ -553,12 +551,9 @@ def _forecast_moisture(
     if age > ADVICE_NEEDS_VALUE_WITHIN:
         result.advice = forecast.Advice.CHECK_SENSOR.value
     else:
-        advice, by_soil_alone = (
-            watering.advise_in_stage(stage, forecast.advise(result.current, found, below), result.stage_days_from, now)
-            for below in (limit_today, limit)
-        )
+        by_moisture = forecast.advise(result.current, found, result.water_below)
+        advice = watering.advise_in_stage(stage, by_moisture, result.stage_days_from, now)
         result.advice = advice.value if advice else None
-        result.advice_by_soil_alone = by_soil_alone.value if by_soil_alone else None
     return result
 
 
@@ -638,7 +633,7 @@ async def _add_rain(db: AsyncSession, farm: Farm, sensors: list[SoilMoistureFore
         return
     for sensor in to_water:
         dry_for_long = not any(
-            point.value >= sensor.water_below_today for point in sensor.measured if point.timestamp > now - WAIT_FOR_RAIN_AT_MOST
+            point.value >= sensor.water_below for point in sensor.measured if point.timestamp > now - WAIT_FOR_RAIN_AT_MOST
         )
         sensor.rain = RainForWatering(
             rain=outlook.rain.value, can_wait=outlook.rain is rain_ahead.Rain.ENOUGH and not dry_for_long,
@@ -655,13 +650,6 @@ async def get_soil_moisture_forecast(db: AsyncSession, farm_id: UUID, user: User
         farm_id=farm_id, calculated_at=now, method=forecast.METHOD, version=forecast.VERSION,
         sensors=await soil_moisture_forecasts(db, farm, now),
         air_from_hour=forecast.AIR_FROM_HOUR, air_until_hour=forecast.AIR_UNTIL_HOUR,
-        air_levels=[
-            AirLevelItem(
-                level=level.pull.value, from_kpa=level.from_kpa,
-                default_limit_becomes=forecast.limit_in_air(forecast.DEFAULT_WATER_BELOW, level.from_kpa),
-            )
-            for level in forecast.AIR_LEVELS
-        ],
     )
 
 
