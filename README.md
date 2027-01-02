@@ -30,7 +30,7 @@ npm.cmd install
 npm.cmd run dev
 ```
 
-เปิด `http://localhost:3000`
+เปิด `http://127.0.0.1:4173`
 
 เริ่ม PostgreSQL และ FastAPI:
 
