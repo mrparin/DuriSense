@@ -1,14 +1,13 @@
 """Asks the Thai Meteorological Department (TMD) and Open-Meteo for the weather of the coming days."""
 
-import enum
 import math
 from datetime import date, datetime, timezone
 from typing import NamedTuple
-from zoneinfo import ZoneInfo
 
 import httpx
 
-from .models import Source
+from .models import Condition, Source
+from .places import BANGKOK
 
 TMD_URL = "https://data.tmd.go.th/nwpapi/v1/forecast/location"
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
@@ -16,28 +15,10 @@ OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
 DAYS = 8
 # Two days, the most that TMD gives at once: enough for the next 24 hours also when it does not answer for a while.
 HOURS = 48
-# The days and hours of both sources are those of Thailand.
-BANGKOK = ZoneInfo("Asia/Bangkok")
 
 
 class SourceError(Exception):
     """No usable answer. The text is for the log, and never holds the token."""
-
-
-class Condition(str, enum.Enum):
-    CLEAR = "CLEAR"
-    PARTLY_CLOUDY = "PARTLY_CLOUDY"
-    MOSTLY_CLOUDY = "MOSTLY_CLOUDY"
-    OVERCAST = "OVERCAST"
-    FOG = "FOG"
-    LIGHT_RAIN = "LIGHT_RAIN"
-    RAIN = "RAIN"
-    HEAVY_RAIN = "HEAVY_RAIN"
-    THUNDERSTORM = "THUNDERSTORM"
-    VERY_COLD = "VERY_COLD"
-    COLD = "COLD"
-    COOL = "COOL"
-    VERY_HOT = "VERY_HOT"
 
 
 TMD_CONDITIONS = dict(enumerate((

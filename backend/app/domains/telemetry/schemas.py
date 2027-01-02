@@ -127,6 +127,14 @@ class WateringPlanItem(BaseModel):
     first_minutes_high: float | None = None
 
 
+class RainForWatering(BaseModel):
+    """What the rain of the next 24 hours means for a plot that needs water."""
+
+    rain: str  # one of rain_ahead.Rain
+    can_wait: bool
+    message: str
+
+
 class SoilMoistureForecast(BaseModel):
     sensor_id: UUID
     sensor_code: str
@@ -148,6 +156,8 @@ class SoilMoistureForecast(BaseModel):
     water_below_is_default: bool
     water_below_today: float  # higher than water_below when the air is dry
     watering: WateringPlanItem | None = None  # only for a sensor in a plot
+    # Only with the advice to water, and where people do it. The advice itself does not look at the forecast.
+    rain: RainForWatering | None = None
     growth_stage: str | None = None
     growth_stage_since: datetime | None = None
     # While water is held back: since when the soil has not got wet. After that: when the first watering was.

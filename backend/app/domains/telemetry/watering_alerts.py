@@ -153,9 +153,11 @@ def _write(
         air = " (เตือนเร็วขึ้นเพราะอากาศแห้ง)" if sensor.water_below_today > sensor.water_below else ""
         others = f" แต่เซนเซอร์อีก {usable - len(saying)} ตัวในแปลงยังไม่ต่ำกว่าเกณฑ์" if usable > len(saying) else ""
         no_order = f"รอบนี้ระบบไม่ได้สั่งปั๊ม เพราะ{why_no_order}" if why_no_order else "ระบบไม่ได้สั่งปั๊มให้"
-        return f"ถึงเวลาให้น้ำแปลง {plot.name}", (
+        rain = f" {sensor.rain.message}" if sensor.rain else ""
+        wait = " แต่รอดูฝนก่อนได้" if sensor.rain and sensor.rain.can_wait else ""
+        return f"ถึงเวลาให้น้ำแปลง {plot.name}{wait}", (
             f"{sensor.display_name}: ความชื้นดิน {sensor.current:.1f}% ต่ำกว่าเกณฑ์ {sensor.water_below_today:g}%{air}{others} "
-            f"{how_long(sensor.watering, plot.growth_stage)} ตรวจดินจริงก่อนเปิดน้ำ {no_order}"
+            f"{how_long(sensor.watering, plot.growth_stage)}{rain} ตรวจดินจริงก่อนเปิดน้ำ {no_order}"
         )
     if notice is WateringNotice.FIRST_WATERING:
         return f"ให้น้ำครั้งแรกหลังกักโศกที่แปลง {plot.name}", (

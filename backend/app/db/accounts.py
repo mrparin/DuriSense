@@ -31,6 +31,7 @@ RIGHTS: dict[str, dict[str, tuple[str, ...]]] = {
     "ingestor": {
         **dict.fromkeys(("farms", "plots", "weather_stations", "soil_sensors", "alert_rules"), (READ,)),
         **dict.fromkeys(("sensor_assignments", "calibration_records"), (READ,)),
+        **dict.fromkeys(("forecast_places", "hourly_forecasts"), (READ,)),
         "device_credentials (device_id, issued_by, revoked_at)": (READ,),
         "devices": (READ, CHANGE),
         "raw_mqtt_messages": (READ, ADD),

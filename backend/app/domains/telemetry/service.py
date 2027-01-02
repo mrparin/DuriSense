@@ -55,6 +55,7 @@ from app.domains.telemetry.schemas import (
     MetricValue,
     OfflineCheckResult,
     QuarantineLogItem,
+    RainForWatering,
     SensorHealthSummary,
     SensorTelemetrySummary,
     SoilMoistureForecast,
@@ -67,6 +68,7 @@ from app.domains.telemetry.schemas import (
     TimeSeriesResponse,
     WateringPlanItem,
 )
+from app.domains.weather import rain_ahead
 
 # A device that sends every ten minutes may miss one message before it needs attention.
 LATE_AFTER = timedelta(minutes=25)
@@ -75,6 +77,9 @@ SERIES_INTERVAL_SECONDS = {"5m": 300, "15m": 900, "1h": 3600, "1d": 86400}
 MAX_RAW_POINTS = 20_000
 # Someone may have watered since, so an older value is no ground for advice about watering.
 ADVICE_NEEDS_VALUE_WITHIN = timedelta(hours=6)
+# Soil that has been too dry for longer does not wait for rain. Otherwise rain that is announced anew every day, and never
+# falls, would keep a plot dry.
+WAIT_FOR_RAIN_AT_MOST = timedelta(hours=48)
 FORECAST_CHECK_DAYS = 30
 FORECAST_CHART_HOURS = 7 * 24
 # Stages in which water is given by the stage and not when the soil reaches its limit.
@@ -601,7 +606,27 @@ async def soil_moisture_forecasts(db: AsyncSession, farm: Farm, now: datetime) -
         ))
         results[-1].pump_schedules_on = schedules_of.get(sensor.plot_id, 0)
         results[-1].auto_watering = sensor.plot_id in auto_plots
+    await _add_rain(db, farm, results, now)
     return results
+
+
+async def _add_rain(db: AsyncSession, farm: Farm, sensors: list[SoilMoistureForecast], now: datetime) -> None:
+    """Tells where people are to water what the coming rain means for that."""
+    to_water = [
+        sensor for sensor in sensors if not sensor.auto_watering
+        and sensor.advice in (forecast.Advice.WATER_NOW.value, forecast.Advice.WATER_BY_TOMORROW.value)
+    ]
+    outlook = await rain_ahead.rain_ahead(db, (farm.province, farm.district, farm.subdistrict), now) if to_water else None
+    if outlook is None:
+        return
+    for sensor in to_water:
+        dry_for_long = not any(
+            point.value >= sensor.water_below_today for point in sensor.measured if point.timestamp > now - WAIT_FOR_RAIN_AT_MOST
+        )
+        sensor.rain = RainForWatering(
+            rain=outlook.rain.value, can_wait=outlook.rain is rain_ahead.Rain.ENOUGH and not dry_for_long,
+            message=rain_ahead.explain(outlook, dry_for_long, now),
+        )
 
 
 async def get_soil_moisture_forecast(db: AsyncSession, farm_id: UUID, user: User) -> SoilMoistureForecastResponse | None:

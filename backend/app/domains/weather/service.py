@@ -15,42 +15,19 @@ from app.domains.registry.access import check_farm_access
 from app.domains.registry.models import Farm, FarmStatus
 
 from .models import ForecastPlace, HourlyForecast, Source, WeatherForecast
-from .places import Place, find_place
-from .schemas import ForecastDay, ForecastHour, NextHours, RainPeriod, WeatherForecastResponse
-from .sources import BANGKOK, SourceError, ask, ask_days, ask_hours
+from .places import find_place
+from .schemas import ForecastDay, ForecastHour, NextHours, WeatherForecastResponse
+from .sources import SourceError, ask, ask_days, ask_hours
+from .stored import day_in_thailand, days_by_source, full_hour, hours_by_source, rain_periods, row_of, utc
 
 logger = logging.getLogger("durisense-weather")
 
 RENEW_AFTER = timedelta(hours=6)
 RETRY_AFTER = timedelta(minutes=30)
-# An older forecast is not shown: the other source knows better by then.
-TOO_OLD = timedelta(hours=24)
 DAYS_SHOWN = 7
 HOURS_SHOWN = 24
-# An hour counts as rainy from either of these on. Less rain than this hardly wets the leaves.
-RAINY_MM = 0.2
-RAINY_CHANCE_PCT = 50
 # TMD once announced 42 degrees for a day in January, where Open-Meteo said 31.
 DOUBTFUL_DIFFERENCE_C = 5
-
-
-def utc(moment: datetime) -> datetime:
-    """SQLite forgets the time zone."""
-    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
-
-
-def full_hour(now: datetime) -> datetime:
-    return now.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
-
-
-def day_in_thailand(now: datetime) -> date:
-    return now.astimezone(BANGKOK).date()
-
-
-async def row_of(db: AsyncSession, place: Place) -> ForecastPlace | None:
-    return await db.scalar(select(ForecastPlace).where(
-        ForecastPlace.province == place.province, ForecastPlace.district == place.district, ForecastPlace.subdistrict == place.subdistrict,
-    ))
 
 
 async def _places_of_farms(db: AsyncSession) -> list[ForecastPlace]:
@@ -119,31 +96,6 @@ async def refresh_forecasts(
     return renewed
 
 
-async def days_by_source(db: AsyncSession, place_id: UUID, now: datetime, count: int) -> dict[str, dict[date, WeatherForecast]]:
-    """By source, the newest answer about today and the days after it."""
-    today = day_in_thailand(now)
-    found: dict[str, dict[date, WeatherForecast]] = {}
-    for item in await db.scalars(
-        select(WeatherForecast).where(
-            WeatherForecast.place_id == place_id, WeatherForecast.fetched_at > now - TOO_OLD,
-            WeatherForecast.day >= today, WeatherForecast.day < today + timedelta(days=count),
-        ).order_by(WeatherForecast.issued_on)
-    ):
-        found.setdefault(item.source, {})[item.day] = item
-    return found
-
-
-async def hours_by_source(db: AsyncSession, place_id: UUID, now: datetime, until: datetime) -> dict[str, dict[datetime, HourlyForecast]]:
-    """By source, the hours from the one that is running now."""
-    found: dict[str, dict[datetime, HourlyForecast]] = {}
-    for item in await db.scalars(select(HourlyForecast).where(
-        HourlyForecast.place_id == place_id, HourlyForecast.fetched_at > now - TOO_OLD,
-        HourlyForecast.starts_at >= full_hour(now), HourlyForecast.starts_at < until.astimezone(timezone.utc),
-    )):
-        found.setdefault(item.source, {})[utc(item.starts_at)] = item
-    return found
-
-
 def _far_apart(a: float | None, b: float | None) -> bool:
     return a is not None and b is not None and abs(a - b) > DOUBTFUL_DIFFERENCE_C
 
@@ -151,29 +103,6 @@ def _far_apart(a: float | None, b: float | None) -> bool:
 def _temperature_from(item: WeatherForecast, other: WeatherForecast) -> WeatherForecast:
     """The highest and lowest temperature always come from the same source."""
     return other if _far_apart(item.temp_max_c, other.temp_max_c) or _far_apart(item.temp_min_c, other.temp_min_c) else item
-
-
-def rain_periods(hours: list[ForecastHour] | list[HourlyForecast]) -> list[RainPeriod]:
-    """When rain is to be expected. One dry hour does not end a period."""
-    rainy = [
-        hour for hour in hours if (hour.rain_mm or 0) >= RAINY_MM or (hour.rain_chance_pct or 0) >= RAINY_CHANCE_PCT
-    ]
-    groups: list[list[ForecastHour]] = []
-    for hour in rainy:
-        if groups and hour.starts_at - groups[-1][-1].starts_at <= timedelta(hours=2):
-            groups[-1].append(hour)
-        else:
-            groups.append([hour])
-    periods = []
-    for group in groups:
-        start, end = utc(group[0].starts_at), utc(group[-1].starts_at) + timedelta(hours=1)
-        amount = sum(hour.rain_mm or 0 for hour in hours if start <= utc(hour.starts_at) < end)
-        chance = max((hour.rain_chance_pct for hour in group if hour.rain_chance_pct is not None), default=None)
-        periods.append(RainPeriod(
-            starts_at=start, ends_at=end, rain_mm=amount, rain_chance_pct=chance,
-            likely=amount >= RAINY_MM and (chance or 0) >= RAINY_CHANCE_PCT,
-        ))
-    return periods
 
 
 async def _next_hours(db: AsyncSession, place_id: UUID, now: datetime) -> NextHours | None:

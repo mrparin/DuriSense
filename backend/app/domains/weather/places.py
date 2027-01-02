@@ -4,7 +4,10 @@ import json
 from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
+from zoneinfo import ZoneInfo
 
+# The days and hours of both sources of forecasts are those of Thailand.
+BANGKOK = ZoneInfo("Asia/Bangkok")
 POINTS = Path(__file__).with_name("thai_places.json")
 
 

@@ -13,6 +13,22 @@ class Source(str, enum.Enum):
     OPEN_METEO = "open_meteo"
 
 
+class Condition(str, enum.Enum):
+    CLEAR = "CLEAR"
+    PARTLY_CLOUDY = "PARTLY_CLOUDY"
+    MOSTLY_CLOUDY = "MOSTLY_CLOUDY"
+    OVERCAST = "OVERCAST"
+    FOG = "FOG"
+    LIGHT_RAIN = "LIGHT_RAIN"
+    RAIN = "RAIN"
+    HEAVY_RAIN = "HEAVY_RAIN"
+    THUNDERSTORM = "THUNDERSTORM"
+    VERY_COLD = "VERY_COLD"
+    COLD = "COLD"
+    COOL = "COOL"
+    VERY_HOT = "VERY_HOT"
+
+
 class ForecastPlace(IdMixin, Base):
     """A sub-district that has a farm. Which farm is not kept here."""
 

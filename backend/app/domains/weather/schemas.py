@@ -6,8 +6,7 @@ from pydantic import BaseModel
 
 from app.domains.alerts.models import AlertSeverity, AlertState
 
-from .models import Source
-from .sources import Condition
+from .models import Condition, Source
 
 
 class ForecastDay(BaseModel):

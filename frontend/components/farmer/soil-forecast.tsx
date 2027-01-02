@@ -46,6 +46,7 @@ type SensorForecast = {
     first_minutes_low: number | null;
     first_minutes_high: number | null;
   } | null;
+  rain: { rain: "ENOUGH" | "UNSURE" | "TOO_LITTLE" | "NONE"; can_wait: boolean; message: string } | null;
   growth_stage: GrowthStage | null;
   growth_stage_since: string | null;
   stage_days_from: string | null;
@@ -160,7 +161,7 @@ export function SoilForecast({ farmId, plotId, reloads, acidity, airNow }: {
         <Droplets aria-hidden="true" />
         <div>
           <h2 id="soil-forecast-title">พยากรณ์ความชื้นดินและการให้น้ำ</h2>
-          <p>คาดล่วงหน้า 24 ชั่วโมงจากข้อมูลที่ผ่านมาของเซนเซอร์แต่ละตัว ระบบไม่รู้ล่วงหน้าว่าฝนจะตก ตัวเลขจึงหมายถึงกรณีที่ไม่มีฝนและไม่ได้ให้น้ำ ส่วนคำแนะนำดูความชื้นดินคู่กับแรงดึงระเหยน้ำของอากาศ (VPD)</p>
+          <p>คาดล่วงหน้า 24 ชั่วโมงจากข้อมูลที่ผ่านมาของเซนเซอร์แต่ละตัว ตัวเลขหมายถึงกรณีที่ไม่มีฝนและไม่ได้ให้น้ำ ส่วนคำแนะนำดูความชื้นดินคู่กับแรงดึงระเหยน้ำของอากาศ (VPD) และเมื่อถึงเวลาให้น้ำ จะบอกด้วยว่ารอฝนได้ไหม</p>
         </div>
       </div>
       {!shown ? (
@@ -382,7 +383,7 @@ function SensorCard({ sensor, acidity, airNow, airHours }: { sensor: SensorForec
   const howLong = sensor.advice === "WATER_NOW" || sensor.advice === "WATER_BY_TOMORROW" ? howLongFor(sensor.watering) : "";
   const raised = sensor.water_below_today > sensor.water_below;
   // Red is for soil that really is below the limit of the plot.
-  const tone = sensor.advice === "WATER_NOW" && sensor.advice_by_soil_alone !== "WATER_NOW"
+  const tone = sensor.advice === "WATER_NOW" && (sensor.advice_by_soil_alone !== "WATER_NOW" || sensor.rain?.can_wait)
     ? "warning"
     : advice?.tone ?? "info";
   const daysMeasured = Math.floor(sensor.hours_measured / 24);
@@ -398,7 +399,7 @@ function SensorCard({ sensor, acidity, airNow, airHours }: { sensor: SensorForec
       <div className={`form-status form-status--${tone}`}>
         <AdviceIcon aria-hidden="true" />
         <div>
-          <strong>{advice?.title ?? "กำลังเก็บข้อมูล ยังพยากรณ์ไม่ได้"}</strong>
+          <strong>{advice?.title ?? "กำลังเก็บข้อมูล ยังพยากรณ์ไม่ได้"}{sensor.rain?.can_wait && " แต่รอดูฝนก่อนได้"}</strong>
           <span>
             {advice
               ? reasonFor(sensor)
@@ -411,6 +412,7 @@ function SensorCard({ sensor, acidity, airNow, airHours }: { sensor: SensorForec
             <span><strong>แปลงนี้ยังเปิดใช้เวลาปั๊มอยู่ {sensor.pump_schedules_on} รายการ</strong> ปั๊มจะเปิดเองตามเวลา ถ้าเป็นปั๊มให้น้ำ <OwnerLink href="/relays" otherwise="เจ้าของสวนควรปิดเวลานั้นก่อน">ปิดเวลานั้นก่อน</OwnerLink></span>
           )}
           {airReason && <span>{airReason}</span>}
+          {sensor.rain && <span>{sensor.rain.message}</span>}
           {howLong && <span>{howLong}</span>}
           {sensor.auto_watering && sensor.advice === "WATER_NOW"
             ? <span>แปลงนี้ให้ระบบสั่งปั๊มเอง <OwnerLink href="/relays">ดูว่าให้น้ำแล้วหรือยัง</OwnerLink></span>
