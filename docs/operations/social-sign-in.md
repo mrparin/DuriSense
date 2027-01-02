@@ -8,6 +8,7 @@ Google และ LINE แยกจากกัน จะเปิดเพีย
 | ต้องการ | ไปที่ |
 | --- | --- |
 | เปิดบริการครั้งแรก | ทำข้อ 1 ถึง 7 ตามลำดับ |
+| ดูเฉพาะวิธีสมัครขอใช้กับ Google และ LINE ทีละหน้าจอ | [คู่มือขอเปิดใช้บริการทีละขั้น](./social-sign-in-registration.md) |
 | แก้ปัญหา เข้าไม่ได้ ไม่มีปุ่ม | [ข้อ 8](#8-เมื่อใช้ไม่ได้) |
 | รับช่วงต่อ เปลี่ยน secret เปลี่ยนที่อยู่เว็บ หรือปิดปุ่ม | [ข้อ 9](#9-ดูแลต่อเนื่องและรับช่วงงาน) |
 | ลองในเครื่องตัวเอง หรือแก้โค้ด | [ข้อ 10](#10-สำหรับผู้พัฒนา) |
@@ -65,7 +66,7 @@ DuriSense ไม่เห็นรหัสผ่าน Google หรือ LINE
 - [ ] ระบบส่งอีเมลได้ ลองจากปุ่ม "ลืมรหัสผ่าน" เพราะผู้ที่สมัครด้วย LINE ต้องได้รับอีเมลยืนยัน
 - [ ] หน้า `/privacy` และ `/terms` ของเว็บเปิดได้โดยไม่ต้องเข้าสู่ระบบ
 - [ ] บัญชี Google ของโครงการ ไม่ใช่บัญชีส่วนตัว
-- [ ] ตกลงกันแล้วว่าบัญชีใดเป็นเจ้าของ Provider ของ LINE ([อ่านเหตุผล](#41-ตัดสินใจก่อนว่าใครเป็นเจ้าของ))
+- [ ] ตกลงกันแล้วว่าบัญชีใดเป็นเจ้าของ Provider ของ LINE ([อ่านเหตุผล](#ใครควรเป็นเจ้าของ-provider))
 - [ ] บัญชีสมาชิกธรรมดาของ DuriSense 1 บัญชี
 - [ ] ที่เก็บรหัสลับ เช่น โปรแกรมจัดการรหัสผ่าน
 
@@ -98,112 +99,38 @@ DuriSense ไม่เห็นรหัสผ่าน Google หรือ LINE
 
 ## 3. ลงทะเบียนกับ Google
 
-### 3.1 สร้าง project
+ทำตาม[คู่มือขอเปิดใช้บริการทีละขั้น ส่วนที่ 1](./social-sign-in-registration.md#ส่วนที่-1-google) ขั้นที่ 1 ถึง 10 แล้วกลับมา[ข้อ 5](#5-ใส่ค่าใน-server)
 
-1. เปิด [Google Auth Platform](https://console.cloud.google.com/auth/overview) ด้วยบัญชี Google ของโครงการ ดูรูปบัญชีที่มุมขวาบนว่าใช่บัญชีที่ต้องการ
-2. กดชื่อ project ที่แถบบน แล้วสร้าง project ใหม่ เช่น `durisense`
-3. ตรวจว่าแถบบนแสดงชื่อ project ที่เพิ่งสร้าง
+สิ่งที่ได้คือ **Client ID** และ **Client secret** ค่าสำคัญที่ต้องตั้งให้ถูก:
 
-### 3.2 กรอกข้อมูลเริ่มต้น
-
-กด **Get started** แล้วกรอกตามลำดับ
-
-| ส่วน | ค่า |
+| เรื่อง | ค่า |
 | --- | --- |
-| App Information → App name | `DuriSense` |
-| App Information → User support email | อีเมลของโครงการ |
-| Audience | **External** |
-| Contact Information | อีเมลของโครงการ |
-
-อย่าเลือก Personal เพราะใช้ได้เฉพาะเจ้าของบัญชี และเปลี่ยนเป็น External ภายหลังไม่ได้
-
-### 3.3 Branding
-
-เลือก **Branding** ที่เมนูซ้าย กรอกแล้วบันทึก
-
-| ช่อง | ค่า |
-| --- | --- |
-| Application home page | `https://www.farm.example.ac.th/durisense` |
-| Application privacy policy link | `https://www.farm.example.ac.th/durisense/privacy` |
-| Application terms of service link | `https://www.farm.example.ac.th/durisense/terms` |
-| Authorized domains | โดเมนหลักเท่านั้น เช่น `example.ac.th` |
-| Developer contact information | อีเมลของโครงการ |
-
-ยังไม่ต้องใส่โลโก้ เพราะต้องผ่านการตรวจของ Google ก่อน
-
-### 3.4 Data Access
-
-ไม่ต้องเพิ่มอะไร DuriSense ขอเพียง `openid`, `email` และ `profile`
-ถ้าเพิ่มสิทธิ์อื่น ผู้ใช้อาจเห็นคำเตือน และ Google อาจต้องตรวจแอปก่อน
-
-### 3.5 สร้าง client
-
-1. เลือก **Clients** ที่เมนูซ้าย แล้วกด **Create client**
-2. เลือกชนิด **Web application** และตั้งชื่อ เช่น `DuriSense server`
-3. เว้น **Authorized JavaScript origins** ไว้
-4. ที่ **Authorized redirect URIs** เพิ่มที่อยู่นี้ให้ตรงทุกตัวอักษร ไม่มี `/` ต่อท้าย
-
-   ```text
-   https://www.farm.example.ac.th/durisense/api/v1/auth/social/google/callback
-   ```
-
-5. กด **Create**
-6. คัดลอก **Client ID** และ **Client secret** เก็บในที่เก็บรหัสลับทันที **Google แสดง secret ครั้งเดียว** ถ้าหายต้องสร้างใหม่
-
-ไปใส่ค่าใน server ที่[ข้อ 5](#5-ใส่ค่าใน-server) หรือทำ LINE ต่อก่อนก็ได้
+| Audience | External |
+| ชนิดของ client | Web application |
+| Authorized redirect URIs | ที่อยู่เว็บ + `/api/v1/auth/social/google/callback` |
+| สิทธิ์ที่ขอ | ไม่ต้องเพิ่ม ใช้เพียง `openid`, `email` และ `profile` |
 
 ## 4. ลงทะเบียนกับ LINE
 
-### 4.1 ตัดสินใจก่อนว่าใครเป็นเจ้าของ
+ทำตาม[คู่มือขอเปิดใช้บริการทีละขั้น ส่วนที่ 2](./social-sign-in-registration.md#ส่วนที่-2-line) ขั้นที่ 1 ถึง 7 แล้วกลับมา[ข้อ 5](#5-ใส่ค่าใน-server)
+
+สิ่งที่ได้คือ **Channel ID** และ **Channel secret** ค่าสำคัญที่ต้องตั้งให้ถูก:
+
+| เรื่อง | ค่า |
+| --- | --- |
+| ชนิดของ channel | LINE Login แบบ Web app |
+| Region | Thailand |
+| Callback URL | ที่อยู่เว็บ + `/api/v1/auth/social/line/callback` |
+| Email address permission | ไม่ต้องขอ |
+
+### ใครควรเป็นเจ้าของ Provider
 
 LINE ให้รหัสของผู้ใช้คนเดียวกันต่างกันในแต่ละ Provider และ**ย้าย channel ไป Provider อื่นไม่ได้**
-ถ้าวันหน้าต้องสร้าง Provider ใหม่ สมาชิกทุกคนต้องผูก LINE ใหม่ จึงควรเลือกให้ถูกตั้งแต่แรก
+ถ้าวันหน้าต้องสร้าง Provider ใหม่ สมาชิกทุกคนต้องผูก LINE ใหม่ จึงต้องเลือกให้ถูกตั้งแต่แรก
 
 - สร้างด้วยบัญชีของโครงการหรือหน่วยงาน
 - เพิ่ม Admin อย่างน้อย 2 คน ทั้งใน Provider และใน channel ถ้า Admin คนเดียวหายไป จะไม่มีใครแก้การตั้งค่าได้
 - ถ้าอนาคตจะส่งการแจ้งเตือนเข้า LINE ให้สร้าง LINE Official Account ใน Provider เดียวกัน ตอนนี้ยังไม่ต้องทำ
-
-### 4.2 เข้า console และสร้าง Provider
-
-1. เปิด [LINE Developers Console](https://developers.line.biz/console/) แล้วเข้าด้วย LINE account หรือ Business account
-2. ถ้าเข้าครั้งแรก กรอกชื่อผู้พัฒนาและอีเมล แล้วกด **Create my account**
-3. ที่หน้า Providers กด **Create** ใส่ชื่อที่อยากให้ผู้ใช้เห็น เช่น `DuriSense` แล้วกด **Create**
-
-ผู้ที่เข้า console ด้วย Business account ต้องเชื่อมบัญชีนั้นกับ LINE ของตัวเองก่อน จึงจะทดสอบปุ่มในช่วง Developing ได้
-
-### 4.3 สร้าง channel
-
-ใน Provider นั้น เปิดแท็บ **Channels** เลือก **LINE Login** กรอกตามตาราง ยอมรับเงื่อนไข แล้วกด **Create**
-
-| ช่อง | ค่า |
-| --- | --- |
-| Region to provide the service | Thailand |
-| Company or owner's country or region | Thailand |
-| Channel icon | เว้นได้ |
-| Channel name | `DuriSense` (ห้ามมีคำว่า LINE) |
-| Channel description | ระบบดูแลสวนทุเรียน |
-| App types | **Web app** |
-| Email address | อีเมลของโครงการ |
-| Privacy policy URL | `https://www.farm.example.ac.th/durisense/privacy` |
-| Terms of use URL | `https://www.farm.example.ac.th/durisense/terms` |
-
-### 4.4 ใส่ Callback URL
-
-1. เปิดแท็บ **LINE Login** ใน channel
-2. ตรวจว่า **Use LINE Login in your web app** เปิดอยู่ ส่วน **mobile app** ปิดไว้
-3. ใส่ที่อยู่นี้ใน **Callback URL** ให้ตรงทุกตัวอักษร แล้วบันทึก
-
-   ```text
-   https://www.farm.example.ac.th/durisense/api/v1/auth/social/line/callback
-   ```
-
-ตัวเลือกอื่นในแท็บนี้ไม่ต้องเปลี่ยน
-
-### 4.5 คัดลอกรหัส
-
-ที่แท็บ **Basic settings** คัดลอก **Channel ID** (ตัวเลข 10 หลัก) และ **Channel secret** (32 ตัว) เก็บในที่เก็บรหัสลับ
-
-**Email address permission** ปล่อยเป็น Unapplied LINE ไม่ได้บอกว่าอีเมลยืนยันแล้วหรือไม่ DuriSense จึงให้ผู้สมัครยืนยันอีเมลเอง
 
 ## 5. ใส่ค่าใน server
 
@@ -370,7 +297,7 @@ grep -E '^DURISENSE_(GOOGLE|LINE)_' .env | sed -E 's/=.+/=filled in/'
 
 | อาการ | สาเหตุและวิธีแก้ |
 | --- | --- |
-| หน้าของ LINE แจ้งเรื่อง `redirect_uri` | Callback URL ในข้อ 4.4 ไม่ตรง |
+| หน้าของ LINE แจ้งเรื่อง `redirect_uri` | Callback URL ที่แท็บ LINE Login ของ channel ไม่ตรง |
 | ผู้ดูแลเข้าได้ แต่คนอื่นเข้าไม่ได้ | channel ยังเป็น Developing |
 | log มี `InvalidSignatureError` | Channel secret ผิด |
 | บนมือถือ กดแล้วกลับมาที่เบราว์เซอร์คนละตัว และไม่สำเร็จ | แอป LINE เปิดเบราว์เซอร์หลักของเครื่อง ให้กดปุ่ม LINE อีกครั้งในหน้าที่กลับมา |
